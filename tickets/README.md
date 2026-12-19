@@ -1,0 +1,38 @@
+# Implementation tickets
+
+Source of truth for scope: `SPEC.md`. Stack and design rules: `AGENTS.md`. Coding rules: `CLAUDE.md`.
+
+## Process
+One branch and git worktree per ticket. A worker implements it; a separate reviewer approves it; only then is it merged into `main`. Rework goes back to the same worker. Only the orchestrator edits this file.
+
+## Definition of done (every ticket)
+- Every acceptance criterion is met and covered by a test where testable.
+- `pnpm build` and `pnpm test` pass with no new warnings (bundle budgets included). After T01 also `pnpm test:core` and `pnpm e2e`.
+- UI passes axe checks and WCAG AA, and works at 360px and 1280px widths.
+- Tests never call live external services; use fakes or recorded fixtures.
+- Branch is rebased on current `main`. Commits are local only; nothing is pushed.
+
+## Status
+| Ticket | Title | Spec | Depends on | Status |
+|---|---|---|---|---|
+| T01 | Foundation | stack | - | todo |
+| T02 | Trip store and backup | F19 | T01 | todo |
+| T03 | Routing and geocoding providers | F1 | T01 | todo |
+| T04 | Route builder | F1 | T02, T03 | todo |
+| T05 | Daily legs and overnights | F2 | T04 | todo |
+| T06 | Stop details | F5 | T04 | todo |
+| T07 | Cost estimate | F6 | T04 | todo |
+| T08 | Discovery along route | F3, F4 | T04 | todo |
+| T09 | Navigation hand-off and export | F9 | T04 | todo |
+| T10 | Share link and read-only view | F10 | T04 | todo |
+| T11 | Optional server | F10, F6 | T07, T10 | todo |
+| T12 | Installable responsive PWA | F18 | T05-T10 | todo |
+| T13 | License and self-hosting | F20 | T11 | todo |
+| T14 | Vehicle profile and range (v2) | F7 | v1 | todo |
+| T15 | EV charging (v2) | F8 | T14 | todo |
+| T16 | Co-editing (v2) | F11 | T11 | todo |
+| T17 | GPX/KML import (v2) | F12 | v1 | todo |
+| T18 | Typical traffic (v2, tier unconfirmed) | F14 | T05, T11 | todo |
+| T19 | Offline access (v2) | F16 | T12 | todo |
+
+Not ticketed: F13 (cut), F15 (cut), F17 (parked).
