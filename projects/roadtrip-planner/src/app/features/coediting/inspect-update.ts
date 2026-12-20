@@ -1,0 +1,284 @@
+/**
+ * Looks at Yjs updates before they are applied. `Y.applyUpdate` runs to the end once started, and
+ * for a crafted update the time it takes grows with the square of the size, so what it would cost is
+ * worked out first. Used by the server and the app. No Angular and no DOM.
+ *
+ * A trip document is made of maps only, so every other shape (lists, text, other root types) is
+ * refused. That leaves one expensive case: several values written over the same earlier one. Yjs
+ * orders those by client id, and to place one it walks past every value written by, or on top of,
+ * those from lower ids. That walk is counted here, exactly, before anything is applied.
+ */
+import { TripDataError } from '@roadtrip/core';
+import * as Y from 'yjs';
+
+export const UPDATE_LIMITS = {
+  /**
+   * Every page load that edits is a new Yjs client, and a document remembers them all, so this is
+   * the number of editing sessions a shared trip can live through.
+   */
+  clients: 10_000,
+  /** Values ever written, more or less; an edit writes about two. */
+  structs: 100_000,
+  deleteRanges: 100_000,
+  /** Steps Yjs may spend placing concurrent values. Edits by real people cost a few each. */
+  mergeSteps: 2_000_000,
+} as const;
+
+const ROOTS = new Set(['meta', 'settings', 'stops']);
+
+interface Entry {
+  readonly client: number;
+  readonly clock: number;
+  readonly length: number;
+  /** Null for a struct that only fills clocks (deleted and collected). */
+  readonly item: Y.Item | null;
+  /** The front was already known, so Yjs attaches the rest to the clock before. */
+  readonly trimmed: boolean;
+  /** The map and key written to; null if none. Undefined until worked out. */
+  key?: string | null;
+  /** The entry and clock this value was written over. */
+  over?: { readonly entry: Entry; readonly clock: number };
+  resolving?: boolean;
+}
+
+/** A value, or a run of them, in the tree of what was written over what. */
+interface Node {
+  readonly client: number;
+  readonly children: Node[];
+  size: number;
+}
+
+function refuse(problem: string): never {
+  throw new TripDataError(problem);
+}
+
+/**
+ * `updates` in the order they will be applied, the document's own state first. Throws
+ * `TripDataError` for what is not an acceptable change to a trip, and any error for what is not an
+ * update at all.
+ */
+export function inspectUpdates(updates: readonly Uint8Array[]): void {
+  const clients = collect(updates);
+  const entries = [...clients.values()].flat();
+  for (const entry of entries) resolve(clients, entry);
+  if (mergeSteps(clients, entries) > UPDATE_LIMITS.mergeSteps) {
+    refuse('the changes are too tangled to merge');
+  }
+}
+
+/** What each client wrote, in clock order, leaving out what an earlier update already holds. */
+function collect(updates: readonly Uint8Array[]): Map<number, Entry[]> {
+  const clients = new Map<number, Entry[]>();
+  const known = new Map<number, number>();
+  let structCount = 0;
+  for (const update of updates) {
+    const { structs, ds } = Y.decodeUpdate(update);
+    const seen = new Map<number, number>();
+    let current: number | undefined;
+    for (const struct of structs) {
+      const { client, clock } = struct.id;
+      // Yjs keeps only the last section of a client, so there must be one, in order.
+      if (client !== current ? seen.has(client) : clock < seen.get(client)!) {
+        refuse('the update repeats itself');
+      }
+      current = client;
+      const end = clock + struct.length;
+      seen.set(client, end);
+      if (struct instanceof Y.Skip) continue;
+      const have = known.get(client) ?? 0;
+      if (end <= have) continue;
+      let list = clients.get(client);
+      if (!list) {
+        clients.set(client, (list = []));
+        if (clients.size > UPDATE_LIMITS.clients) {
+          refuse('too many editing sessions have changed this trip');
+        }
+      }
+      if (++structCount > UPDATE_LIMITS.structs) refuse('the trip has too long a history');
+      const start = Math.max(clock, have);
+      list.push({
+        client,
+        clock: start,
+        length: end - start,
+        item: struct instanceof Y.Item ? checkItem(struct) : null,
+        trimmed: start > clock,
+      });
+    }
+    for (const [client, end] of seen) known.set(client, Math.max(end, known.get(client) ?? 0));
+    checkDeletions(ds.clients);
+  }
+  return clients;
+}
+
+/** Only what a `Y.Map` of plain values and maps writes. */
+function checkItem(item: Y.Item): Y.Item {
+  const { content, parent, parentSub, origin, rightOrigin, length } = item;
+  const plain =
+    content instanceof Y.ContentDeleted ||
+    // One value: a longer run could be cut up by deletions, at a high price.
+    (content instanceof Y.ContentAny && length === 1) ||
+    (content instanceof Y.ContentType && content.type instanceof Y.Map);
+  // `rightOrigin` is only set by insertions into lists.
+  if (!plain || rightOrigin) refuse('the update holds something a trip does not');
+  if (!origin) {
+    if (typeof parent === 'string' && !ROOTS.has(parent)) {
+      refuse('the update holds something a trip does not');
+    }
+    if (parent === null || parentSub === null) refuse('the update writes to a list');
+  }
+  return item;
+}
+
+function checkDeletions(clients: Map<number, { clock: number; len: number }[]>): void {
+  let count = 0;
+  for (const ranges of clients.values()) {
+    count += ranges.length;
+    if (count > UPDATE_LIMITS.deleteRanges) refuse('the update deletes in too many places');
+    let end = 0;
+    for (const { clock, len } of [...ranges].sort((a, b) => a.clock - b.clock)) {
+      // Overlapping ranges would have Yjs walk the same values again and again.
+      if (clock < end) refuse('the update repeats itself');
+      end = clock + len;
+    }
+  }
+}
+
+function find(clients: Map<number, Entry[]>, client: number, clock: number): Entry | undefined {
+  const list = clients.get(client);
+  if (!list) return undefined;
+  let low = 0;
+  let high = list.length - 1;
+  while (low <= high) {
+    const middle = (low + high) >> 1;
+    const entry = list[middle];
+    if (clock < entry.clock) high = middle - 1;
+    else if (clock >= entry.clock + entry.length) low = middle + 1;
+    else return entry;
+  }
+  return undefined;
+}
+
+/** Sets `key` and `over`, following what was written over what. No recursion: chains are long. */
+function resolve(clients: Map<number, Entry[]>, first: Entry): void {
+  const stack = [first];
+  while (stack.length) {
+    const entry = stack.at(-1)!;
+    const { item, client, clock } = entry;
+    if (entry.key !== undefined || !item) {
+      entry.key ??= null;
+      stack.pop();
+      continue;
+    }
+    const { origin, parentSub } = item;
+    // As decoded: the root's name or an item's id, never the type itself.
+    const parent = item.parent as Y.ID | string | null;
+    for (const id of [origin, typeof parent === 'string' ? null : parent]) {
+      // Yjs does not expect a client to build on what it has yet to write.
+      if (id && id.client === client && id.clock >= item.id.clock) {
+        refuse('the update is out of order');
+      }
+    }
+    const needed: { entry: Entry; clock: number }[] = [];
+    for (const id of [origin, entry.trimmed ? { client, clock: clock - 1 } : null]) {
+      const target = id && find(clients, id.client, id.clock);
+      if (target) needed.push({ entry: target, clock: id.clock });
+    }
+    const waiting = needed.filter(({ entry: target }) => target.key === undefined && target.item);
+    if (waiting.length && !entry.resolving) {
+      entry.resolving = true;
+      stack.push(...waiting.map(({ entry: target }) => target));
+      continue;
+    }
+    stack.pop();
+    // Written over something missing, collected or circular: Yjs does not merge it into a map.
+    const over = origin ? needed[0] : undefined;
+    let key: string | null;
+    if (origin) {
+      key = over?.clock === origin.clock ? (over.entry.key ?? null) : null;
+    } else {
+      const map = typeof parent === 'string' ? parent : `${parent!.client}:${parent!.clock}`;
+      key = JSON.stringify([map, parentSub]);
+    }
+    if (entry.trimmed) {
+      const before = needed.at(-1);
+      if (before && before.entry.key !== key) refuse('the update repeats itself');
+      entry.over = before;
+    } else {
+      entry.over = over;
+    }
+    entry.key = key;
+  }
+}
+
+/** How many values Yjs may walk past, in all, to put these in order. */
+function mergeSteps(clients: Map<number, Entry[]>, entries: readonly Entry[]): number {
+  let steps = 0;
+  // Where runs must be cut, as something was written over a value inside them.
+  const cuts = new Map<Entry, Set<number>>();
+  for (const { key, over } of entries) {
+    if (!key || !over || over.clock === over.entry.clock + over.entry.length - 1) continue;
+    let set = cuts.get(over.entry);
+    if (!set) cuts.set(over.entry, (set = new Set()));
+    if (!set.has(over.clock)) {
+      set.add(over.clock);
+      // Cutting shifts the rest of that client's list.
+      steps += clients.get(over.entry.client)!.length;
+    }
+  }
+
+  const roots = new Map<string, Node>();
+  const heads = new Map<Entry, Node>();
+  const ends = new Map<Entry, Map<number, Node>>();
+  const node = (client: number): Node => ({ client, children: [], size: 1 });
+  for (const entry of entries) {
+    if (!entry.key) continue;
+    const head = node(entry.client);
+    heads.set(entry, head);
+    const byEnd = new Map<number, Node>();
+    let last = head;
+    for (const clock of [...(cuts.get(entry) ?? [])].sort((a, b) => a - b)) {
+      byEnd.set(clock, last);
+      const rest = node(entry.client);
+      last.children.push(rest);
+      last = rest;
+    }
+    byEnd.set(entry.clock + entry.length - 1, last);
+    ends.set(entry, byEnd);
+  }
+  for (const entry of entries) {
+    const head = heads.get(entry);
+    if (!head) continue;
+    const below = entry.over && ends.get(entry.over.entry)?.get(entry.over.clock);
+    if (below) {
+      below.children.push(head);
+    } else {
+      let root = roots.get(entry.key!);
+      if (!root) roots.set(entry.key!, (root = node(0)));
+      root.children.push(head);
+    }
+  }
+
+  for (const root of roots.values()) {
+    // Parents before children; summed up in reverse.
+    const order = [root];
+    for (let i = 0; i < order.length; i++) {
+      for (const child of order[i].children) order.push(child);
+    }
+    for (let i = order.length - 1; i >= 0; i--) {
+      const { children } = order[i];
+      if (!children.length) continue;
+      children.sort((a, b) => a.client - b.client);
+      let total = 0;
+      let lower = 0;
+      for (let j = 0; j < children.length; j++) {
+        if (j && children[j].client !== children[j - 1].client) lower = total;
+        steps += lower;
+        total += children[j].size;
+      }
+      order[i].size += total;
+    }
+    // Each further first value of a key has Yjs walk back to the start of them all.
+    steps += (root.children.length - 1) * (root.size - 1);
+  }
+  return steps;
+}

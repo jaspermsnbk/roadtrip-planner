@@ -82,7 +82,10 @@ One document per trip (IndexedDB `roadtrip:trip:<id>`) and one index of summarie
 
 ## Co-editing
 
-`app/features/coediting` (lazy code only). `CoEditing` starts a `SyncSession` for the open trip when this browser holds a key for it; the session exchanges Yjs updates with the server's room over HTTP and applies the answers to `TripStore.doc`, which saves and publishes them. `shared-doc.ts` (`checkSharedDoc`) and `protocol.ts` are also imported by the server, so they, `trip-doc.ts` and `order-key.ts` must stay free of Angular and the DOM. A change to the document layout must be allowed in `checkSharedDoc`, or the server refuses it.
+`app/features/coediting` (lazy code only). `CoEditing` starts a `SyncSession` for the open trip when this browser holds a key for it; the session exchanges Yjs updates with the server's room over HTTP and applies the answers to `TripStore.doc`, which saves and publishes them. `shared-doc.ts` (`checkSharedDoc`) and `protocol.ts` are also imported by the server, so they, `trip-doc.ts` and `order-key.ts` must stay free of Angular and the DOM. A change to the document layout must be allowed in `checkSharedDoc` and `inspectUpdates`, or the server refuses it.
+
+- `inspectUpdates` runs before any `Y.applyUpdate` of bytes from elsewhere. Applying cannot be interrupted and can take quadratic time, so it refuses whatever a trip does not use (lists, text, other root types) and bounds editing sessions, history and concurrent writes (`UPDATE_LIMITS`). A document that needs a `Y.Array` or `Y.Text` needs a new bound there first.
+- Delete trips through `CoEditing.deleteTrip`, not `TripStore`, so that a shared trip's room is ended or stays listed.
 
 ## Adding things
 

@@ -79,7 +79,7 @@ const STATUS: Record<SyncStatus, string> = {
         @if (recent().length) {
           <h3 class="mt-2 text-sm font-medium">Recent changes</h3>
           <ol class="flex flex-col gap-1">
-            @for (entry of recent(); track entry.at + entry.name + entry.text) {
+            @for (entry of recent(); track $index) {
               <li class="text-sm break-words">
                 <span class="font-medium">{{ entry.name }}</span> {{ entry.text }}
                 <span class="text-muted-color block text-xs">{{ when(entry.at) }}</span>

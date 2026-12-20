@@ -1,9 +1,19 @@
-import { Component, DOCUMENT, ElementRef, inject, signal, viewChild } from '@angular/core';
+import {
+  Component,
+  DOCUMENT,
+  ElementRef,
+  computed,
+  inject,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { Router } from '@angular/router';
 import { MAX_TRIP_FILE_BYTES, TRIP_LIMITS, TripDataError } from '@roadtrip/core';
 import { Button } from '../../ui/button';
 import { Dialog } from '../../ui/dialog';
 import { InputText } from '../../ui/input-text';
+import { CoEditing, type StillShared } from '../coediting/co-editing';
+import { ShareServerError } from '../share/share-server';
 import { UNSAVED_MESSAGE, describeProblem } from './messages';
 import { TripStore, type TripSummary } from './trip-store';
 
@@ -78,6 +88,26 @@ import { TripStore, type TripSummary } from './trip-store';
           </li>
         }
       </ul>
+
+      @if (coEditing.stillShared().length) {
+        <h2 class="mt-4 font-semibold">Deleted, but still shared</h2>
+        <p class="text-muted-color mb-2 text-sm">
+          Others can still edit these. End the sharing when the share server answers.
+        </p>
+        <ul aria-label="Deleted trips still shared">
+          @for (shared of coEditing.stillShared(); track shared.tripId) {
+            <li class="border-surface flex flex-wrap items-center gap-2 border-t py-3">
+              <span class="min-w-0 flex-1 break-words">{{ shared.name }}</span>
+              <app-button
+                label="Stop sharing"
+                variant="secondary"
+                [ariaLabel]="'Stop sharing ' + shared.name"
+                (pressed)="stopSharing(shared)"
+              />
+            </li>
+          }
+        </ul>
+      }
     }
 
     <app-dialog header="Rename trip" [(visible)]="renaming">
@@ -99,6 +129,14 @@ import { TripStore, type TripSummary } from './trip-store';
       <p class="mb-3 break-words">
         “{{ target()?.label }}” will be deleted. This cannot be undone.
       </p>
+      @if (role() === 'owner') {
+        <p class="mb-3">
+          You are sharing this trip. Deleting it also ends the sharing for everyone; their copies
+          stay.
+        </p>
+      } @else if (role() === 'guest') {
+        <p class="mb-3">You will stop editing it with the others. Their trip does not change.</p>
+      }
       <div class="flex justify-end gap-2">
         <app-button label="Cancel" variant="secondary" (pressed)="deleting.set(false)" />
         <app-button label="Delete trip" (pressed)="delete()" />
@@ -108,6 +146,7 @@ import { TripStore, type TripSummary } from './trip-store';
 })
 export default class TripsPage {
   protected readonly store = inject(TripStore);
+  protected readonly coEditing = inject(CoEditing);
   private readonly router = inject(Router);
   private readonly document = inject(DOCUMENT);
   private readonly heading = viewChild.required<ElementRef<HTMLElement>>('heading');
@@ -120,6 +159,11 @@ export default class TripsPage {
   protected readonly renaming = signal(false);
   protected readonly deleting = signal(false);
   protected readonly name = signal('');
+
+  protected readonly role = computed(() => {
+    const target = this.target();
+    return target ? this.coEditing.roleIn(target.id) : null;
+  });
 
   protected create(): Promise<void> {
     return this.attempt(async () => {
@@ -163,9 +207,29 @@ export default class TripsPage {
     this.deleting.set(false);
     if (!trip) return Promise.resolve();
     return this.attempt(async () => {
-      await this.store.deleteTrip(trip.id);
+      const ended = await this.coEditing.deleteTrip(trip.id, trip.name);
       this.message.set(`Deleted ${trip.name}.`);
+      if (!ended) {
+        this.problem.set(
+          'The share server could not be reached, so others can still edit that trip. ' +
+            'End the sharing below.',
+        );
+      }
       // The button that opened the dialog went away with its trip.
+      this.heading().nativeElement.focus();
+    });
+  }
+
+  protected stopSharing({ tripId, name }: StillShared): Promise<void> {
+    return this.attempt(async () => {
+      try {
+        await this.coEditing.stop(tripId);
+      } catch (error) {
+        if (!(error instanceof ShareServerError)) throw error;
+        this.problem.set(error.message);
+        return;
+      }
+      this.message.set(`Sharing of ${name} ended.`);
       this.heading().nativeElement.focus();
     });
   }

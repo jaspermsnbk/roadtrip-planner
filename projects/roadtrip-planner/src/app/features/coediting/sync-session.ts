@@ -3,6 +3,7 @@
  * local edits soon after they are made. No Angular and no DOM.
  */
 import * as Y from 'yjs';
+import { inspectUpdates } from './inspect-update';
 import {
   fromBase64,
   toBase64,
@@ -148,7 +149,10 @@ export class SyncSession {
     const { doc, tripId } = this.options;
     const trial = new Y.Doc();
     try {
-      Y.applyUpdate(trial, Y.encodeStateAsUpdate(doc));
+      const state = Y.encodeStateAsUpdate(doc);
+      // First: an update can be made to freeze whoever applies it.
+      inspectUpdates([state, update]);
+      Y.applyUpdate(trial, state);
       Y.applyUpdate(trial, update);
       checkSharedDoc(trial, tripId);
     } catch {

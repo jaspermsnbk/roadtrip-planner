@@ -11,6 +11,7 @@ import {
 import * as Y from 'yjs';
 import { ShareServer, ShareServerError, serverAddress } from '../share/share-server';
 import { TripStore } from '../trips/trip-store';
+import { inspectUpdates } from './inspect-update';
 import { MAX_EDITOR_NAME, fromBase64, toBase64, type Activity } from './protocol';
 import { checkSharedDoc } from './shared-doc';
 import { SyncSession, type SyncStatus } from './sync-session';
@@ -29,6 +30,14 @@ export interface RoomLink {
   readonly key?: string;
   /** Ends the sharing for everyone; only whoever started it has one. */
   readonly owner?: string;
+  /** The trip's name, kept when it is deleted, for the list of what is still shared. */
+  readonly name?: string;
+}
+
+/** A trip that was deleted here while its sharing could not be ended. */
+export interface StillShared {
+  readonly tripId: string;
+  readonly name: string;
 }
 
 export interface Invite {
@@ -71,6 +80,15 @@ export class CoEditing {
     return link?.key ? link : null;
   });
   readonly status = this.statusState.asReadonly();
+  /** Sharing this browser started for trips it no longer has. */
+  readonly stillShared = computed<readonly StillShared[]>(() => {
+    // Until a trip is open, the list of trips is not known.
+    if (!this.store.trip()) return [];
+    const saved = new Set(this.store.trips().map(({ id }) => id));
+    return Object.entries(this.links())
+      .filter(([tripId, { owner }]) => owner && !saved.has(tripId))
+      .map(([tripId, { name }]) => ({ tripId, name: name ?? 'A deleted trip' }));
+  });
   /** Oldest first. */
   readonly activity = this.activityState.asReadonly();
   /** What others see this editor as. */
@@ -113,6 +131,35 @@ export class CoEditing {
   inviteLink({ server, room, key }: RoomLink): string {
     const elsewhere = this.shareServer.isDeployment(server) ? '' : `&server=${server}`;
     return `${new URL('join', this.document.baseURI).href}#id=${room}&key=${key}${elsewhere}`;
+  }
+
+  /** 'owner' when this browser can end the sharing, 'guest' when it can only leave. */
+  roleIn(tripId: string): 'owner' | 'guest' | null {
+    const link = this.links()[tripId];
+    if (link?.owner) return 'owner';
+    return link?.key ? 'guest' : null;
+  }
+
+  /**
+   * Deletes a trip, ending its sharing first if this browser started it, and leaving it otherwise.
+   * Resolves false when the sharing could not be ended: it is then listed in `stillShared`.
+   */
+  async deleteTrip(tripId: string, name: string): Promise<boolean> {
+    let ended = true;
+    const link = this.links()[tripId];
+    if (link?.owner) {
+      // For `stillShared`. The token is already saved, so this failing loses only the name.
+      this.save(tripId, { ...link, name });
+      try {
+        await this.stop(tripId);
+      } catch {
+        ended = false;
+      }
+    } else if (link?.key) {
+      this.leave(tripId);
+    }
+    await this.store.deleteTrip(tripId);
+    return ended;
   }
 
   /** Puts the open trip on the share server, ready to invite others. */
@@ -172,6 +219,7 @@ export class CoEditing {
     let tripId: string;
     try {
       update = fromBase64(((await response.json()) as { update: string }).update);
+      inspectUpdates([update]);
       const doc = new Y.Doc();
       Y.applyUpdate(doc, update);
       tripId = checkSharedDoc(doc).id;
@@ -181,6 +229,12 @@ export class CoEditing {
     await this.store.ready;
     const old = this.links()[tripId];
     const sameRoom = old?.server === server && old.room === room;
+    // Replacing the link would lose the only key that ends that sharing.
+    if (old?.owner && !sameRoom) {
+      throw new ShareServerError(
+        'This browser still shares a trip with the same identity. To join, end that sharing first.',
+      );
+    }
     const saved = this.store.trips().some(({ id }) => id === tripId);
     if (saved && !sameRoom) {
       throw new ShareServerError(

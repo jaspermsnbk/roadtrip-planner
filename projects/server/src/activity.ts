@@ -25,11 +25,11 @@ const STOP_FIELDS: readonly (readonly [keyof Stop, string])[] = [
 function movedStop(before: readonly string[], after: readonly string[]): string | null {
   const first = before.findIndex((id, index) => after[index] !== id);
   // A single move takes the stop that was, or now is, at the first difference.
-  return (
-    [before[first], after[first]].find((id) =>
-      before.filter((x) => x !== id).every((x, i) => after.filter((y) => y !== id)[i] === x),
-    ) ?? null
-  );
+  const explains = (id: string) => {
+    const rest = after.filter((other) => other !== id);
+    return before.filter((other) => other !== id).every((other, index) => rest[index] === other);
+  };
+  return [before[first], after[first]].find(explains) ?? null;
 }
 
 export function describeChanges(before: Trip, after: Trip): string[] {

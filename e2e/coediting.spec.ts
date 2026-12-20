@@ -68,7 +68,14 @@ test('two people edit one trip through an invite link', async ({ page, browser }
   await expectNoAxeViolations(page);
   await expectNoAxeViolations(friend);
 
-  await page.getByRole('button', { name: 'Stop sharing' }).click();
+  // Deleting a shared trip ends the sharing too.
+  await page.getByRole('link', { name: 'Trips', exact: true }).click();
+  await page.getByRole('button', { name: /^Delete / }).click();
+  const dialog = page.getByRole('dialog', { name: 'Delete trip?' });
+  await expect(dialog).toContainText('also ends the sharing for everyone');
+  await expectNoAxeViolations(page);
+  await dialog.getByRole('button', { name: 'Delete trip' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Deleted' })).toBeVisible();
   await expect(friend.getByText('This trip is no longer shared.')).toBeVisible({
     timeout: 10_000,
   });

@@ -240,6 +240,178 @@ describe('co-editing rooms', () => {
   });
 });
 
+/** An update of items written by hand, in ways an editor never would. */
+type Crafted = {
+  client: number;
+  clock?: number;
+  /** `gc` is the length of a struct that stands for collected values. */
+  items: readonly { origin?: [number, number]; map?: string; key?: string; gc?: number }[];
+};
+
+function craft(sections: readonly Crafted[]): string {
+  const out: number[] = [];
+  const uint = (value: number) => {
+    for (; value > 0x7f; value = Math.floor(value / 128)) out.push(0x80 | (value % 128));
+    out.push(value);
+  };
+  const text = (value: string) => {
+    uint(value.length);
+    out.push(...Buffer.from(value));
+  };
+  uint(sections.length);
+  for (const { client, clock = 0, items } of sections) {
+    uint(items.length);
+    uint(client);
+    uint(clock);
+    for (const { origin, map = 'meta', key = 'name', gc } of items) {
+      if (gc) {
+        out.push(0);
+        uint(gc);
+        continue;
+      }
+      // ContentAny, with the bit for an origin or for a key in a map.
+      out.push(origin ? 0x88 : 0x28);
+      if (origin) origin.forEach(uint);
+      else {
+        uint(1);
+        text(map);
+        text(key);
+      }
+      // One value: the string "x".
+      uint(1);
+      out.push(119);
+      text('x');
+    }
+  }
+  uint(0);
+  return toBase64(new Uint8Array(out));
+}
+
+const many = <T>(count: number, make: (index: number) => T) =>
+  Array.from({ length: count }, (_, i) => make(i));
+
+describe('updates made to be slow to merge', () => {
+  /** Sends the batches to a room in turn; the last must be refused, and everything fast. */
+  async function refused(...batches: string[]) {
+    const server = setUp();
+    const room = await server.create();
+    const statuses: number[] = [];
+    for (const update of batches) {
+      const started = performance.now();
+      statuses.push((await server.sync(room, { update })).status);
+      expect(performance.now() - started).toBeLessThan(2000);
+    }
+    expect(statuses.at(-1)).toBe(422);
+    return statuses;
+  }
+
+  it('many clients at one position, low ids first and then higher ones', async () => {
+    const clients = (first: number) =>
+      many(4000, (i) => ({ client: first + i, items: [{ key: 'k' }] }));
+    await refused(craft(clients(1000)), craft(clients(100_000)));
+  });
+
+  it('a long chain from low ids, then many values over its start from a high one', async () => {
+    // Two clients take turns, so that Yjs cannot join the chain into one struct.
+    const links = 2000;
+    const chain = [5, 6].map((client) => ({
+      client,
+      items: many(links, (i) => {
+        if (client === 6) return { origin: [5, i] as [number, number] };
+        return i ? { origin: [6, i - 1] as [number, number] } : { key: 'k' };
+      }),
+    }));
+    const forks = many(2000, () => ({ origin: [5, 0] as [number, number] }));
+    const statuses = await refused(craft(chain), craft([{ client: 2 ** 31, items: forks }]));
+    expect(statuses[0]).toBe(200);
+  });
+
+  it('one client writing the first value of a key over and over', async () => {
+    await refused(craft([{ client: 7, items: many(20_000, () => ({ key: 'k' })) }]));
+  });
+
+  it('more clients, or more values, than a trip has', async () => {
+    const lone = many(10_001, (i) => ({ client: 1000 + i, items: [{ key: `k${i}` }] }));
+    await refused(craft(lone));
+    await refused(craft([{ client: 7, items: many(100_001, () => ({ gc: 1 })) }]));
+  });
+
+  it('other root types, and lists', async () => {
+    await refused(craft([{ client: 7, items: [{ map: 'junk' }] }]));
+    const extra = (make: (doc: Y.Doc) => void) => {
+      const doc = docOf(trip());
+      make(doc);
+      return encoded(doc);
+    };
+    await refused(extra((doc) => doc.getArray('junk').insert(0, [1])));
+    await refused(extra((doc) => doc.getMap('meta').set('list', new Y.Array())));
+    const list = new Y.Doc();
+    list.getArray('stops').insert(0, ['b']);
+    list.getArray('stops').insert(0, ['a']);
+    await refused(encoded(list));
+  });
+
+  it('a repeated client section, or deletions that overlap', async () => {
+    const section = { client: 7, items: [{ key: 'k' }] };
+    await refused(craft([section, { client: 8, items: [{ key: 'k' }] }, section]));
+    // No structs; client 9 deletes clocks 0 to 4 twice.
+    await refused(toBase64(new Uint8Array([0, 1, 9, 2, 0, 5, 0, 5])));
+  });
+
+  it('also when a new room is made', async () => {
+    const server = setUp();
+    const update = craft([{ client: 7, items: many(20_000, () => ({ key: 'k' })) }]);
+    expect((await server.call('POST', '/api/rooms', { update })).status).toBe(422);
+  });
+
+  it('accepts a trip that many sessions edited, some at the same time', async () => {
+    const server = setUp();
+    const main = docOf(trip());
+    for (let session = 0; session < 1500; session++) {
+      // A new page load is a new client; every tenth one edits without seeing the one before.
+      const page = new Y.Doc();
+      Y.applyUpdate(page, Y.encodeStateAsUpdate(main));
+      const other = session % 10 ? null : new Y.Doc();
+      if (other) Y.applyUpdate(other, Y.encodeStateAsUpdate(main));
+      for (const doc of other ? [page, other] : [page]) {
+        tripDoc.editTrip(doc, new Date(Date.parse(NOW) + session).toISOString(), (d) =>
+          tripDoc.setStopFields(d, 'denver', { note: `${session} ${doc.clientID}` }),
+        );
+        Y.applyUpdate(main, Y.encodeStateAsUpdate(doc, Y.encodeStateVector(main)));
+        doc.destroy();
+      }
+    }
+    const room = await server.create(main);
+    const added = await push(server, room, (doc) =>
+      tripDoc.insertStop(doc, createStop({ ...MOAB, id: 'moab' })),
+    );
+    expect(added.status).toBe(200);
+  }, 60_000);
+
+  it('does not freeze a co-editor whose server sends one', async () => {
+    const doc = docOf(trip());
+    const answer: SyncResponse = {
+      revision: 2,
+      sv: toBase64(Y.encodeStateVector(doc)),
+      update: craft([{ client: 7, items: many(20_000, () => ({ key: 'k' })) }]),
+      activity: [],
+    };
+    const seen: SyncStatus[] = [];
+    const session = new SyncSession({
+      doc,
+      tripId: 'trip-1',
+      name: () => '',
+      send: async () => Response.json(answer),
+      status: (status) => seen.push(status),
+      activity: () => undefined,
+    });
+    const started = performance.now();
+    session.start();
+    await vi.waitFor(() => expect(seen).toContain('rejected'));
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+});
+
 describe('two editors', () => {
   async function editors() {
     const server = setUp();

@@ -94,6 +94,8 @@ With a share server set (Share → "Share server (optional)", or `shareServerUrl
 
 - **Anyone who has the invite link can edit the trip**, and read all of it, notes and costs included. Its key cannot be changed: to shut someone out, whoever started the sharing uses "Stop sharing" and shares again.
 - Names are what people type; there are no accounts. What changed is worked out by the server.
+- Deleting a trip you are sharing ends the sharing. If the server cannot be reached then, the Trips page keeps a "Stop sharing" button for it.
+- A shared trip can be changed in 10,000 editing sessions (each time the app is opened and edits counts as one). After that, export it, import the file and share the new trip.
 - Each browser keeps its own copy, which stays after sharing ends. Changes made while the server is unreachable are sent later.
 - Changes to different fields merge. Changes to the same field, such as two edits of one note at once, keep one of them.
 - The server must be reachable over HTTPS from an HTTPS app, and the app's host must serve `index.html` for `/join`.

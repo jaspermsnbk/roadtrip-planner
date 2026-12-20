@@ -4,6 +4,7 @@ import { createStop, createTrip, type Trip } from '@roadtrip/core';
 import * as Y from 'yjs';
 import { DENVER, MOAB, setUp } from '../route-builder/test-setup.spec-helper';
 import { writeTrip } from '../trips/trip-doc';
+import TripsPage from '../trips/trips-page';
 import { CoEditing, parseInvite } from './co-editing';
 import { CoEditingPanel } from './co-editing-panel';
 import JoinPage from './join-page';
@@ -153,6 +154,85 @@ describe('CoEditing', () => {
     expect(store.trip()).toEqual(own);
     expect(sent).toHaveLength(1);
     expect(sent[0].body).not.toContain('Denver');
+  });
+
+  it('ends the sharing when its owner deletes the trip', async () => {
+    const sent = fakeServer();
+    const { store, coEditing } = await start();
+    await coEditing.start();
+    const { id, name } = store.trip()!;
+    expect(coEditing.roleIn(id)).toBe('owner');
+
+    expect(await coEditing.deleteTrip(id, name)).toBe(true);
+    const ended = sent.filter(({ method }) => method === 'DELETE');
+    expect(ended.map(({ url }) => url)).toEqual([`${SERVER}/api/rooms/${ROOM}`]);
+    expect(ended[0].headers['Authorization']).toBe(`Bearer ${OWNER}`);
+    expect(store.trips().map((trip) => trip.id)).not.toContain(id);
+    expect(coEditing.stillShared()).toEqual([]);
+    expect(localStorage.getItem('roadtrip:rooms')).not.toContain(OWNER);
+  });
+
+  it('keeps a way to end the sharing when the server cannot be reached', async () => {
+    fakeServer();
+    const { store, coEditing } = await start();
+    await coEditing.start();
+    const { id } = store.trip()!;
+    vi.stubGlobal('fetch', async () => Promise.reject(new TypeError('offline')));
+    // jsdom has no modal dialogs.
+    HTMLDialogElement.prototype.showModal = function () {
+      this.setAttribute('open', '');
+    };
+    HTMLDialogElement.prototype.close = function () {
+      this.removeAttribute('open');
+    };
+    const fixture = TestBed.createComponent(TripsPage);
+    await fixture.whenStable();
+    const element = fixture.nativeElement as HTMLElement;
+    const button = (label: string) =>
+      [...element.querySelectorAll('button')].find(
+        (b) => (b.getAttribute('aria-label') ?? b.textContent!.trim()) === label,
+      )!;
+
+    button(`Delete ${store.trips()[0].label}`).click();
+    await fixture.whenStable();
+    expect(element.textContent).toContain('also ends the sharing for everyone');
+    button('Delete trip').click();
+    await vi.waitFor(() => expect(element.textContent).toContain('still shared'));
+    expect(store.trips().map((trip) => trip.id)).not.toContain(id);
+    expect(coEditing.stillShared()).toEqual([{ tripId: id, name: 'Untitled trip' }]);
+
+    // Reloaded later, with the server back.
+    const sent = fakeServer();
+    button('Stop sharing Untitled trip').click();
+    await vi.waitFor(() => expect(coEditing.stillShared()).toEqual([]));
+    expect(sent.at(-1)!.method).toBe('DELETE');
+    expect(sent.at(-1)!.headers['Authorization']).toBe(`Bearer ${OWNER}`);
+  });
+
+  it('drops the key when a guest deletes the trip', async () => {
+    const trip = theirs();
+    const sent = fakeServer(trip);
+    const { coEditing } = await start();
+    await coEditing.join(SERVER, { server: null, room: ROOM, key: KEY });
+    expect(coEditing.roleIn(trip.id)).toBe('guest');
+
+    expect(await coEditing.deleteTrip(trip.id, trip.name)).toBe(true);
+    expect(localStorage.getItem('roadtrip:rooms')).not.toContain(KEY);
+    expect(sent.filter(({ method }) => method === 'DELETE')).toEqual([]);
+  });
+
+  it('does not let an invite replace the key that ends a sharing', async () => {
+    fakeServer();
+    const { store, coEditing } = await start();
+    await coEditing.start();
+    const { id, name } = store.trip()!;
+    vi.stubGlobal('fetch', async () => Promise.reject(new TypeError('offline')));
+    await coEditing.deleteTrip(id, name);
+    fakeServer(theirs(id));
+    await expect(
+      coEditing.join(SERVER, { server: null, room: 'x'.repeat(22), key: KEY }),
+    ).rejects.toThrow('still shares');
+    expect(coEditing.stillShared()).toHaveLength(1);
   });
 
   it('shows a panel that starts sharing and then offers the invite', async () => {

@@ -11,6 +11,7 @@ import {
   type Activity,
   type SyncResponse,
 } from '../../roadtrip-planner/src/app/features/coediting/protocol';
+import { inspectUpdates } from '../../roadtrip-planner/src/app/features/coediting/inspect-update';
 import { checkSharedDoc } from '../../roadtrip-planner/src/app/features/coediting/shared-doc';
 import { addActivity, describeChanges } from './activity';
 import { ApiError } from './errors';
@@ -38,8 +39,10 @@ export function addRoomRoutes(
 
   app.post('/api/rooms', limits.create, body, async (context) => {
     const input = await fields(context);
+    const initial = bytes(input['update'], 'update');
+    inspect([initial]);
     const doc = new Y.Doc();
-    apply(doc, bytes(input['update'], 'update'));
+    apply(doc, initial);
     checkComplete(doc);
     check(doc);
     const state = Y.encodeStateAsUpdate(doc);
@@ -62,6 +65,8 @@ export function addRoomRoutes(
     let content: { state: Uint8Array; activity: string } | undefined;
     if (update) {
       content = store.roomContent(id);
+      // Before anything is applied: applying cannot be interrupted, and blocks every request.
+      inspect([content.state, update]);
       const doc = new Y.Doc();
       Y.applyUpdate(doc, content.state);
       const before = checkSharedDoc(doc);
@@ -121,6 +126,16 @@ function apply(doc: Y.Doc, update: Uint8Array): void {
   try {
     Y.applyUpdate(doc, update);
   } catch {
+    throw new ApiError(400, 'invalid-request', 'update is not a Yjs update');
+  }
+}
+
+/** Refuses what a trip cannot hold, or would be slow to merge. */
+function inspect(updates: readonly Uint8Array[]): void {
+  try {
+    inspectUpdates(updates);
+  } catch (error) {
+    if (error instanceof TripDataError) throw new ApiError(422, 'invalid-trip', error.message);
     throw new ApiError(400, 'invalid-request', 'update is not a Yjs update');
   }
 }
