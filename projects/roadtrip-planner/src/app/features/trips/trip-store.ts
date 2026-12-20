@@ -86,6 +86,8 @@ export class TripStore {
   );
   private index: StoredDoc | null = null;
   private current: StoredDoc | null = null;
+  /** Stops following the open document, which may live on until it is saved. */
+  private detach: (() => void) | null = null;
   private queue: Promise<unknown> = Promise.resolve();
 
   private readonly unsavedState = signal(false);
@@ -148,36 +150,37 @@ export class TripStore {
     });
   }
 
-  /** Deletes for good. If the open trip goes, another is opened or a new one made. */
+  /**
+   * Deletes for good. If the open trip goes, another is opened or a new one made. Works with
+   * storage full: removing the trip's database needs no space and frees some.
+   */
   deleteTrip(id: string): Promise<void> {
     return this.task(async () => {
       const index = this.requireIndex();
-      const summary = summaries(index).get(id);
       this.unlist(id);
-      try {
-        await index.flush();
-      } catch (error) {
-        // Not recorded, so the trip would be back after a reload: keep it, data and all.
-        index.doc.transact(() => {
-          tombstones(index).delete(id);
-          if (summary) summaries(index).set(id, summary);
-        });
-        throw error;
-      }
-      if (this.tripState()?.id === id) {
-        await this.release(true);
-        await this.openAny();
-      }
+      const wasOpen = this.tripState()?.id === id;
+      if (wasOpen) await this.release(true);
+      const recorded = await index.flush().then(
+        () => true,
+        () => false,
+      );
       await this.storage.delete(tripDb(id));
+      // Try again with the space just freed. Failing that, it is retried, and a listed trip
+      // without a database is dropped on the next start.
+      if (!recorded) await index.flush().catch(() => undefined);
+      // The deletion stands even if there is no room for a replacement trip.
+      if (wasOpen) await this.openAny().catch(() => undefined);
     });
   }
 
-  /** The contents of a backup file for one trip. */
+  /** The contents of a backup file for one trip. Works while changes cannot be saved. */
   exportTrip(id: string): Promise<string> {
     return this.task(async () => {
-      let content = '';
-      await this.withTrip(id, (_, trip) => (content = serializeTripFile(trip, now())));
-      return content;
+      if (!isListed(this.requireIndex(), id)) throw new Error('That trip no longer exists');
+      const doc = this.tripState()?.id === id ? this.current!.doc : null;
+      const trip = tripDoc.readTrip(doc ?? (await this.storage.read(tripDb(id))));
+      if (!trip) throw new Error('That trip could not be read');
+      return serializeTripFile(trip, now());
     });
   }
 
@@ -328,9 +331,21 @@ export class TripStore {
     const index = await this.storage.load(INDEX_DB);
     index.doc.on('update', () => this.publishTrips());
     this.index = index;
+    await this.dropMissing();
     this.publishTrips();
     const last = readLastTrip();
     if (!last || !(await this.switchTo(last))) await this.openAny();
+  }
+
+  /** Unlists trips whose database is gone: deleted when the list could not be updated. */
+  private async dropMissing(): Promise<void> {
+    if (typeof indexedDB.databases !== 'function') return;
+    // Listed first: a trip is stored before it is listed.
+    const listed = [...summaries(this.requireIndex()).keys()];
+    const stored = new Set((await indexedDB.databases()).map(({ name }) => name));
+    for (const id of listed) {
+      if (!stored.has(tripDb(id))) this.unlist(id);
+    }
   }
 
   private async openAny(): Promise<void> {
@@ -399,13 +414,15 @@ export class TripStore {
       this.tripState.set(trip);
       writeLastTrip(trip.id);
     };
-    stored.doc.on('update', (_: Uint8Array, origin: unknown) => {
+    const onUpdate = (_: Uint8Array, origin: unknown) => {
       const trip = tripDoc.readTrip(stored.doc);
       if (!trip) return;
       publish(trip);
       // The tab that made the edit updates the list.
       if (!fromOtherTab(origin)) this.updateSummary(trip);
-    });
+    };
+    stored.doc.on('update', onUpdate);
+    this.detach = () => stored.doc.off('update', onUpdate);
     const trip = tripDoc.readTrip(stored.doc)!;
     publish(trip);
     this.updateSummary(trip);
@@ -423,6 +440,8 @@ export class TripStore {
 
   private async release(discard = false): Promise<void> {
     const stored = this.current;
+    this.detach?.();
+    this.detach = null;
     this.current = null;
     this.tripState.set(null);
     await stored?.close(discard);
@@ -437,9 +456,9 @@ export class TripStore {
       const trip = tripDoc.readTrip(stored.doc);
       if (!trip) throw new Error('That trip could not be read');
       use(stored.doc, trip);
-      await stored.flush();
       // For the open trip, its update listener has done this.
       if (!open) this.updateSummary(tripDoc.readTrip(stored.doc)!);
+      await stored.flush();
     } finally {
       if (!open) await stored.close();
     }

@@ -35,12 +35,7 @@ import { TripStore } from './trip-store';
               }
             </select>
           </label>
-          <app-button
-            label="New trip"
-            variant="secondary"
-            [disabled]="!store.trip()"
-            (pressed)="create()"
-          />
+          <app-button label="New trip" variant="secondary" (pressed)="create()" />
         </div>
       }
     </app-panel>

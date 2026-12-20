@@ -179,7 +179,7 @@ describe('TripStore', () => {
   }
 
   /** Aborts every transaction that adds data, as a full disk would. */
-  function failWrites() {
+  function failWrites(only?: string) {
     ignoreAbortedWrites();
     const add = IDBObjectStore.prototype.add;
     return vi.spyOn(IDBObjectStore.prototype, 'add').mockImplementation(function (
@@ -187,7 +187,7 @@ describe('TripStore', () => {
       ...args
     ) {
       const request = add.apply(this, args);
-      this.transaction.abort();
+      if (!only || this.transaction.db.name === only) this.transaction.abort();
       return request;
     });
   }
@@ -223,16 +223,90 @@ describe('TripStore', () => {
     expect(store.trip()!.name).toBe('Utah');
   });
 
-  it('keeps a trip whose deletion cannot be saved', async () => {
+  it('saves a kept trip as soon as it is reopened', async () => {
     let store = await load();
-    const id = store.trip()!.id;
-    const failing = failWrites();
-    await expect(store.deleteTrip(id)).rejects.toThrow(StorageError);
-    expect(store.trips().map((t) => t.id)).toEqual([id]);
+    const first = store.trip()!.id;
+    const second = await store.createTrip('Second');
+    const failing = failWrites(`roadtrip:trip:${second}`);
+    store.addStop({ name: 'Precious', location });
+    await store.openTrip(first);
+    expect(store.unsaved()).toBe(true);
 
     failing.mockRestore();
+    await store.openTrip(second);
+    await vi.waitFor(() => expect(store.unsaved()).toBe(false));
     store = await reload();
-    expect(store.trip()!.id).toBe(id);
+    expect(stopNames(store)).toEqual(['Precious']);
+  });
+
+  it('can still delete when nothing can be written', async () => {
+    let store = await load();
+    const first = store.trip()!.id;
+    const second = await store.createTrip('Second');
+    const failing = failWrites();
+    store = await reload();
+    expect(store.error()).toBeNull();
+    expect(store.trip()!.id).toBe(second);
+
+    await store.deleteTrip(first);
+    await store.deleteTrip(second);
+    expect(store.trips()).toEqual([]);
+    expect(store.trip()).toBeNull();
+    expect(store.unsaved()).toBe(true);
+    // The replacement that could not be saved is cleared up too.
+    await vi.waitFor(async () => {
+      const names = (await indexedDB.databases()).map((db) => db.name);
+      expect(names).toEqual(['roadtrip:index']);
+    });
+
+    // The list on disk still has both; without their databases they are dropped.
+    failing.mockRestore();
+    store = await reload();
+    expect(store.trips().map((t) => t.name)).toEqual(['Untitled trip']);
+    expect([first, second]).not.toContain(store.trip()!.id);
+  });
+
+  it('exports while changes cannot be saved', async () => {
+    let store = await load();
+    const first = store.trip()!.id;
+    store.addStop({ name: 'Old', location });
+    const second = await store.createTrip('Second');
+    failWrites();
+    store = await reload();
+    store.addStop({ name: 'New', location });
+    await vi.waitFor(() => expect(store.unsaved()).toBe(true));
+
+    const open = JSON.parse(await store.exportTrip(second));
+    expect(open.trip.stops).toMatchObject([{ name: 'New' }]);
+    const closed = JSON.parse(await store.exportTrip(first));
+    expect(closed.trip.stops).toMatchObject([{ name: 'Old' }]);
+  });
+
+  it('keeps unsaved edits through a trip switch and saves them later', async () => {
+    let store = await load();
+    const first = store.trip()!.id;
+    const second = await store.createTrip('Second');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const failing = failWrites(`roadtrip:trip:${second}`);
+    store.addStop({ name: 'Precious', location });
+    await vi.waitFor(() => expect(store.unsaved()).toBe(true));
+
+    await store.openTrip(first);
+    const exported = JSON.parse(await store.exportTrip(second));
+    expect(exported.trip.stops).toMatchObject([{ name: 'Precious' }]);
+    await store.openTrip(second);
+    expect(stopNames(store)).toEqual(['Precious']);
+    // New trips go through the same release.
+    await store.createTrip('Third');
+    expect(store.unsaved()).toBe(true);
+
+    failing.mockRestore();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.waitFor(() => expect(store.unsaved()).toBe(false));
+    vi.useRealTimers();
+    store = await reload();
+    await store.openTrip(second);
+    expect(stopNames(store)).toEqual(['Precious']);
   });
 
   it('does not bring a deleted trip back when another tab saves it at the same time', async () => {

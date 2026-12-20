@@ -1,15 +1,29 @@
 import { loadMapStyles } from './map-styles';
 
 describe('loadMapStyles', () => {
-  it('links the stylesheet once and resolves when it has loaded or failed', async () => {
+  const link = (page: Document) =>
+    page.head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]');
+
+  it('links the versioned stylesheet once', async () => {
     const page = document.implementation.createHTMLDocument();
     const first = loadMapStyles(page);
     expect(loadMapStyles(page)).toBe(first);
-    const links = page.head.querySelectorAll('link[rel="stylesheet"]');
-    expect(links).toHaveLength(1);
-    expect(links[0].getAttribute('href')).toBe('maplibre.css');
+    expect(link(page)).toHaveLength(1);
+    expect(link(page)[0].getAttribute('href')).toMatch(/^maplibre\.css\?v=\d+\.\d+/);
 
-    links[0].dispatchEvent(new Event('error'));
+    link(page)[0].dispatchEvent(new Event('load'));
     await first;
+    expect(loadMapStyles(page)).toBe(first);
+  });
+
+  it('resolves when loading fails, and tries again next time', async () => {
+    const page = document.implementation.createHTMLDocument();
+    const first = loadMapStyles(page);
+    link(page)[0].dispatchEvent(new Event('error'));
+    await first;
+    expect(link(page)).toHaveLength(0);
+
+    expect(loadMapStyles(page)).not.toBe(first);
+    expect(link(page)).toHaveLength(1);
   });
 });

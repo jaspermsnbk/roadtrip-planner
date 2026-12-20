@@ -3,6 +3,7 @@ import { IndexeddbPersistence, clearDocument } from 'y-indexeddb';
 import * as Y from 'yjs';
 
 const OPEN_TIMEOUT_MS = 10_000;
+const RETRY_MS = 5_000;
 const OTHER_TAB = Symbol('other tab');
 
 type Message =
@@ -23,8 +24,8 @@ export interface StoredDoc {
   /** Resolves once every edit so far is committed; retries, then rejects with `StorageError`. */
   flush(): Promise<void>;
   /**
-   * Flushes if it can, stops syncing and closes the database. Pass `discard` when the document is
-   * being thrown away, so that anything unsaved in it is no longer reported.
+   * Flushes, stops syncing and closes the database. A document that cannot be saved is kept: it
+   * goes on retrying, and `load` returns it again. Pass `discard` to throw it away instead.
    */
   close(discard?: boolean): Promise<void>;
 }
@@ -47,9 +48,42 @@ function commit(persistence: IndexeddbPersistence, update: Uint8Array): Promise<
   });
 }
 
+/** The stored updates of an existing database, read without writing anything. */
+function readUpdates(name: string): Promise<Uint8Array[]> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Storage did not open')), OPEN_TIMEOUT_MS);
+    const fail = (error: unknown) => {
+      clearTimeout(timer);
+      reject(error instanceof Error ? error : new Error('Storage could not be read'));
+    };
+    const request = indexedDB.open(name);
+    // There is no such database: leave none behind.
+    request.onupgradeneeded = () => request.transaction!.abort();
+    request.onerror = () => fail(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      try {
+        const all = db.transaction('updates', 'readonly').objectStore('updates').getAll();
+        all.onsuccess = () => {
+          clearTimeout(timer);
+          resolve(all.result as Uint8Array[]);
+        };
+        all.onerror = () => fail(all.error);
+      } catch (error) {
+        fail(error);
+      } finally {
+        db.close();
+      }
+    };
+  });
+}
+
 export class TripStorage {
-  /** Documents, open or closed, whose latest state did not all reach the database. */
-  private readonly unsaved = new Set<object>();
+  /** Documents whose latest state did not all reach the database, each with its `flush`. */
+  private readonly unsaved = new Map<object, () => Promise<void>>();
+  /** Closed by their user but not yet saved. */
+  private readonly kept = new Map<string, StoredDoc>();
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly open = new Map<string, Set<Y.Doc>>();
   private readonly channel =
     typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('roadtrip:trips');
@@ -60,6 +94,7 @@ export class TripStorage {
   ) {
     this.channel?.addEventListener('message', ({ data }: MessageEvent<Message>) => {
       if (data.type === 'deleted') {
+        void this.discard(data.name);
         onDeleted(data.name);
       } else {
         for (const doc of this.open.get(data.name) ?? []) {
@@ -70,11 +105,18 @@ export class TripStorage {
   }
 
   /**
-   * Resolves once the stored state has loaded. Rejects if the browser will not store data. For a
-   * database that is about to be written for the first time, pass `isNew` to fail at once rather
-   * than after the timeout when writes fail.
+   * Resolves once the stored state has loaded. When writes fail, an existing document still loads,
+   * so that it can be read and deleted; with `isNew` (nothing stored yet) that rejects instead.
+   * Rejects if the browser will not open the database.
    */
   async load(name: string, isNew = false): Promise<StoredDoc> {
+    const kept = this.kept.get(name);
+    if (kept) {
+      this.kept.delete(name);
+      // A good moment to try again; `unsaved` says how it went.
+      void kept.flush().catch(() => undefined);
+      return kept;
+    }
     if (typeof indexedDB === 'undefined') throw new Error('IndexedDB is not available');
     const doc = new Y.Doc();
     const persistence = new IndexeddbPersistence(name, doc);
@@ -84,19 +126,22 @@ export class TripStorage {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       // `whenSynced` never settles when the database cannot be opened or written.
-      await Promise.race([
-        persistence.whenSynced,
-        new Promise((_, reject) => {
+      const writable = await Promise.race([
+        persistence.whenSynced.then(() => true),
+        new Promise<boolean>((resolve, reject) => {
           timer = setTimeout(() => reject(new Error('Storage did not open')), OPEN_TIMEOUT_MS);
-          if (isNew) {
-            // `set` resolves once the database is open; then try a real write.
-            persistence
-              .set('probe', 1)
-              .then(() => commit(persistence, Y.encodeStateAsUpdate(new Y.Doc())))
-              .catch(() => reject(new StorageError()));
-          }
+          // `set` resolves once the database is open; then try a real write.
+          persistence
+            .set('probe', 1)
+            .then(() => commit(persistence, Y.encodeStateAsUpdate(new Y.Doc())))
+            .catch(() => resolve(false));
         }),
       ]);
+      if (!writable) {
+        if (isNew) throw new StorageError();
+        // With the persistence as origin, nothing read here is written or sent again.
+        for (const update of await readUpdates(name)) Y.applyUpdate(doc, update, persistence);
+      }
     } catch (error) {
       docs.delete(doc);
       doc.destroy();
@@ -112,11 +157,11 @@ export class TripStorage {
       const whole = this.unsaved.has(token);
       const write = commit(persistence, whole ? Y.encodeStateAsUpdate(doc) : update).then(
         () => {
-          if (whole) this.setUnsaved(token, false);
+          if (whole) this.setSaved(token);
         },
-        () => this.setUnsaved(token, true),
+        () => this.setUnsaved(token, flush),
       );
-      pending = Promise.all([pending, write]);
+      pending = pending.then(() => write);
     };
     const flush = async () => {
       await pending;
@@ -132,37 +177,83 @@ export class TripStorage {
       save(update);
       this.channel?.postMessage({ type: 'update', name, update } satisfies Message);
     });
-    return {
+    const stored: StoredDoc = {
       name,
       doc,
       flush,
       close: async (discard = false) => {
         if (discard) {
           await pending;
-          this.setUnsaved(token, false);
+          this.setSaved(token);
         } else {
-          await flush().catch(() => undefined);
+          try {
+            await flush();
+          } catch {
+            this.kept.set(name, stored);
+            return;
+          }
         }
         docs.delete(doc);
         await persistence.destroy();
         doc.destroy();
       },
     };
+    return stored;
+  }
+
+  /** The current contents of a saved document that is not open. Writes nothing. */
+  async read(name: string): Promise<Y.Doc> {
+    const kept = this.kept.get(name);
+    if (kept) return kept.doc;
+    const doc = new Y.Doc();
+    for (const update of await readUpdates(name)) Y.applyUpdate(doc, update);
+    return doc;
   }
 
   /** Deletes a database that is closed here; other tabs are told to let go of it. */
   async delete(name: string): Promise<void> {
+    await this.discard(name);
     this.channel?.postMessage({ type: 'deleted', name } satisfies Message);
     await clearDocument(name);
   }
 
-  private setUnsaved(token: object, unsaved: boolean): void {
-    if (unsaved) this.unsaved.add(token);
-    else this.unsaved.delete(token);
+  dispose(): void {
+    clearTimeout(this.retryTimer);
+    this.channel?.close();
+  }
+
+  private async discard(name: string): Promise<void> {
+    const kept = this.kept.get(name);
+    this.kept.delete(name);
+    await kept?.close(true);
+  }
+
+  private setUnsaved(token: object, flush: () => Promise<void>): void {
+    this.unsaved.set(token, flush);
+    this.onUnsaved(true);
+    this.scheduleRetry();
+  }
+
+  private setSaved(token: object): void {
+    this.unsaved.delete(token);
     this.onUnsaved(this.unsaved.size > 0);
   }
 
-  dispose(): void {
-    this.channel?.close();
+  private scheduleRetry(): void {
+    this.retryTimer ??= setTimeout(async () => {
+      await Promise.all([...this.unsaved.values()].map((flush) => flush().catch(() => undefined)));
+      this.retryTimer = undefined;
+      // Those that are saved now can be closed for good.
+      for (const [name, stored] of [...this.kept]) {
+        await stored.flush().then(
+          async () => {
+            // `load` may have taken it back meanwhile.
+            if (this.kept.delete(name)) await stored.close();
+          },
+          () => undefined,
+        );
+      }
+      if (this.unsaved.size > 0) this.scheduleRetry();
+    }, RETRY_MS);
   }
 }

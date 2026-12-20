@@ -40,7 +40,7 @@ Scope is in `SPEC.md`, stack and design rules in `AGENTS.md`. This file says whe
 | `addLink` / `updateLink` / `removeLink`, `addCost` / `updateCost` / `removeCost` | By stop id. `updateStop` does not touch links or costs. |
 | `updateSettings(patch)`, `rename(name)` | |
 
-- Edits save themselves; there is no save call. A failed write sets `unsaved()`; `createTrip`, `importTrip`, `renameTrip` and `deleteTrip` reject with `StorageError`. An edit that breaks the rules below throws `TripDataError` and changes nothing: catch it in forms. Wrap map longitudes to -180..180 (`lngLat.wrap()`), and give whole `visitMinutes`.
+- Edits save themselves; there is no save call. A failed write sets `unsaved()` and is retried; a trip with unsaved changes stays in memory when another is opened. Export and delete work with storage full. `createTrip`, `importTrip` and `renameTrip` reject with `StorageError`. An edit that breaks the rules below throws `TripDataError` and changes nothing: catch it in forms. Wrap map longitudes to -180..180 (`lngLat.wrap()`), and give whole `visitMinutes`.
 - Editing calls throw if no trip is open. Editing a stop that no longer exists does nothing (adding to one throws).
 - An edit applies to whichever trip is open when it is made. After an `await`, check `trip()?.id` if that matters.
 
@@ -114,7 +114,7 @@ About 342 kB of the 500 kB warning budget is used. **T04, T05 and T08 (and anyon
 
 `app/theme/theme.ts` includes only the themes of the Optimus components in use. **The owner of a `ui/` wrapper must add its component's theme there** (`@openng/optimus-ui-themes/aura/<component>`, plus any component it renders inside, such as an overlay list or checkbox), or it renders unstyled. Components with option lists also need Aura's global `css` (`aura/css`).
 
-MapLibre's stylesheet is not in the initial styles: it is built as `maplibre.css` and linked by `loadMapStyles()` in `app/map`. Every map, T10's included, awaits it before creating `<mgl-map>`. The file name is not hashed, so it must not be cached as immutable.
+MapLibre's stylesheet is not in the initial styles: it is built as `maplibre.css` and linked by `loadMapStyles()` in `app/map`. Every map, T10's included, awaits it before creating `<mgl-map>`. The file name is not hashed; the `?v=` MapLibre version on the link busts caches, so cache it by full URL.
 
 ## Runtime configuration
 
