@@ -11,8 +11,9 @@ import {
 import { TRIP_LIMITS, type Stop } from '@roadtrip/core';
 import { InputNumber } from '../../ui/input-number';
 import { Textarea } from '../../ui/textarea';
-import { TripStore, type StopPatch } from '../trips/trip-store';
+import { TripStore } from '../trips/trip-store';
 import { DeferredSave } from './deferred-save';
+import { backUp, type Edit } from './unload-backup';
 
 /** One duration field as typed. `invalid` is text that is not a number, such as `2-`. */
 interface Entry {
@@ -51,11 +52,11 @@ function totalMinutes({ hours, minutes }: Duration): number | null {
 @Component({
   selector: 'app-stop-notes',
   imports: [InputNumber, Textarea],
-  // A write started on `pagehide` is too late for a reload; `beforeunload` is early enough.
+  // `beforeunload` leaves a write more time than `pagehide`, which some browsers send instead.
   host: {
     class: 'flex flex-col gap-3',
-    '(window:beforeunload)': 'flush()',
-    '(window:pagehide)': 'flush()',
+    '(window:beforeunload)': 'unload()',
+    '(window:pagehide)': 'unload()',
   },
   template: `
     <app-textarea
@@ -116,6 +117,7 @@ export class StopNotes {
 
   private readonly durationFields =
     viewChild.required<ElementRef<HTMLFieldSetElement>>('durationFields');
+  private unloading = false;
   private readonly noteSave = new DeferredSave();
   private readonly durationSave = new DeferredSave();
 
@@ -153,17 +155,27 @@ export class StopNotes {
     if (draft && totalMinutes(draft) !== null) this.durationDraft.set(null);
   }
 
-  protected flush(): void {
+  protected unload(): void {
+    this.unloading = true;
+    this.flush();
+    this.unloading = false;
+  }
+
+  private flush(): void {
     this.noteSave.flush();
     this.durationSave.flush();
   }
 
   /** A save for the trip open now: another trip may hold a stop with the same id. */
-  private saveLater(patch: StopPatch): () => void {
+  private saveLater(edit: Edit): () => void {
     const tripId = this.store.trip()?.id;
     const stopId = this.stop().id;
     return () => {
-      if (tripId && this.store.trip()?.id === tripId) this.store.updateStop(stopId, patch);
+      const trip = this.store.trip();
+      const stop = trip?.id === tripId && trip?.stops.find(({ id }) => id === stopId);
+      if (!trip || !stop) return;
+      if (this.unloading) backUp(trip.id, stop, edit);
+      this.store.updateStop(stopId, edit);
     };
   }
 }

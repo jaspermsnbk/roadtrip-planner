@@ -15,8 +15,8 @@ test('keeps a note, visit duration and reference links for a stop', async ({ pag
   const details = page.getByRole('button', { name: 'Details for Moab' });
   await details.click();
   await page.getByRole('textbox', { name: 'Note' }).fill('Sunset at the arch.\nBring water.');
-  await page.getByRole('spinbutton', { name: 'Hours' }).fill('2');
-  await page.getByRole('spinbutton', { name: 'Minutes' }).fill('15');
+  await page.getByRole('spinbutton', { name: 'Hours', exact: true }).fill('2');
+  await page.getByRole('spinbutton', { name: 'Minutes', exact: true }).fill('15');
 
   // The keyboard alone adds a link; focus follows the form.
   const add = page.getByRole('button', { name: 'Add a link' });
@@ -48,8 +48,8 @@ test('keeps a note, visit duration and reference links for a stop', async ({ pag
   await expect(page.getByRole('textbox', { name: 'Note' })).toHaveValue(
     'Sunset at the arch.\nBring water.',
   );
-  await expect(page.getByRole('spinbutton', { name: 'Hours' })).toHaveValue('2');
-  await expect(page.getByRole('spinbutton', { name: 'Minutes' })).toHaveValue('15');
+  await expect(page.getByRole('spinbutton', { name: 'Hours', exact: true })).toHaveValue('2');
+  await expect(page.getByRole('spinbutton', { name: 'Minutes', exact: true })).toHaveValue('15');
 
   await page.getByRole('button', { name: 'Edit link nps.gov' }).click();
   await page.getByRole('textbox', { name: 'Title (optional)' }).fill('Arches');
@@ -70,8 +70,8 @@ async function openDetails(page: Page) {
   await page.getByRole('button', { name: 'Details for Moab' }).click();
   return {
     note: page.getByRole('textbox', { name: 'Note' }),
-    hours: page.getByRole('spinbutton', { name: 'Hours' }),
-    minutes: page.getByRole('spinbutton', { name: 'Minutes' }),
+    hours: page.getByRole('spinbutton', { name: 'Hours', exact: true }),
+    minutes: page.getByRole('spinbutton', { name: 'Minutes', exact: true }),
     summary: page.locator('app-stop-details .summary'),
   };
 }

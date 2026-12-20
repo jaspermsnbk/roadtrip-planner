@@ -1,8 +1,9 @@
-import { Component, computed, inject, input, signal } from '@angular/core';
+import { Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { formatDuration } from '../route-builder/format';
 import { TripStore } from '../trips/trip-store';
 import { StopLinks } from './stop-links';
 import { StopNotes } from './stop-notes';
+import { takeBackup } from './unload-backup';
 
 /** Slot owned by T06. T04 renders one inside each stop-list item. */
 @Component({
@@ -44,6 +45,22 @@ export class StopDetails {
   );
   protected readonly tripId = computed(() => this.store.trip()?.id);
   protected readonly open = signal(false);
+
+  constructor() {
+    // Here rather than in the panel, which is closed after a reload.
+    // Once per trip: later runs would take back the backup that this page has just made.
+    let recovered: string | undefined;
+    effect(() => {
+      const tripId = this.tripId();
+      const stop = this.stop();
+      if (!tripId || !stop || tripId === recovered) return;
+      recovered = tripId;
+      untracked(() => {
+        const edit = takeBackup(tripId, stop);
+        if (edit) this.store.updateStop(stop.id, edit);
+      });
+    });
+  }
 
   protected readonly summary = computed(() => {
     const stop = this.stop();

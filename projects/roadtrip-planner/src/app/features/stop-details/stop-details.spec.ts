@@ -148,6 +148,31 @@ describe('StopDetails', () => {
     expect(stop().note).toBe('');
   });
 
+  it('notes what was typed as the page unloads, for the next load', async () => {
+    const { fixture, element, store, id, stop } = await render();
+    await click(fixture, 'Details');
+    type(element.querySelector('textarea')!, 'last words');
+    window.dispatchEvent(new Event('beforeunload'));
+    // The page is still alive while the store shows the save: the backup must survive that.
+    await fixture.whenStable();
+    const key = `roadtrip:unsaved:${store.trip()!.id}:${id}`;
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ note: ['', 'last words'] });
+    expect(stop().note).toBe('last words');
+  });
+
+  it('restores an edit that was lost, but not over a newer value', async () => {
+    const { store } = await setUp();
+    const id = store.addStop({ ...DENVER, note: 'old', visitMinutes: 30 });
+    const key = `roadtrip:unsaved:${store.trip()!.id}:${id}`;
+    localStorage.setItem(key, JSON.stringify({ note: ['old', 'typed'], visitMinutes: [10, 45] }));
+    const fixture = TestBed.createComponent(StopDetails, {
+      bindings: [inputBinding('stopId', () => id)],
+    });
+    await fixture.whenStable();
+    expect(store.trip()!.stops[0]).toMatchObject({ note: 'typed', visitMinutes: 30 });
+    expect(localStorage.getItem(key)).toBeNull();
+  });
+
   it('adds, edits and removes links, showing each domain', async () => {
     const { fixture, element, stop } = await render();
     await click(fixture, 'Details');
