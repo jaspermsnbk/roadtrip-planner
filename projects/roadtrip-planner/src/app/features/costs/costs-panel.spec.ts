@@ -5,7 +5,7 @@ import { FakeFuelPriceProvider, FakeTollProvider } from '@roadtrip/core/testing'
 import { FUEL_PRICE_PROVIDER } from '../../providers/fuel-price.provider';
 import { ROUTING_PROVIDER } from '../../providers/routing.provider';
 import { TOLL_PROVIDER } from '../../providers/toll.provider';
-import { DENVER, MOAB, setUp } from '../route-builder/test-setup.spec-helper';
+import { DENVER, MOAB, VEGAS, setUp } from '../route-builder/test-setup.spec-helper';
 import { CostsPanel } from './costs-panel';
 
 describe('CostsPanel', () => {
@@ -39,11 +39,11 @@ describe('CostsPanel', () => {
     return { ...context, fixture, host, text, type, press };
   }
 
-  it('estimates fuel by leg, labeled as estimated, and applies the settings', async () => {
+  it('estimates fuel by day, labeled as estimated, and applies the settings', async () => {
     const { store, text, type } = await render();
     store.addStop(DENVER);
     store.addStop(MOAB);
-    await vi.waitFor(() => expect(text()).toContain('Leg 1: Denver to Moab'));
+    await vi.waitFor(() => expect(text()).toContain('By day'));
     expect(text()).toContain('Fuel (estimated)');
     expect(text()).toContain('Fuel, estimated: $4.00 per gallon, Fake test data');
 
@@ -123,6 +123,27 @@ describe('CostsPanel', () => {
     expect(text()).toContain('Enter a number above 0');
     expect(text()).toContain('Enter a whole number');
     expect(store.trip()!.settings).toMatchObject({ mpg: 25, travelers: 1 });
+  });
+
+  it('breaks costs down by the scheduled days, counting each night once', async () => {
+    const { store, host, text } = await render();
+    store.addStop(DENVER);
+    store.addStop({
+      ...MOAB,
+      overnight: true,
+      costs: [{ id: 'a', category: 'lodging', amount: 120 }],
+    });
+    store.addStop(VEGAS);
+    store.updateSettings({ maxDriveMinutesPerDay: 300 });
+    const days = () => [...host.querySelectorAll('ol li')].map((li) => li.textContent!);
+    // Moab is slept at; the drive on to Las Vegas takes more than a day, so is split again.
+    await vi.waitFor(() => expect(days()).toHaveLength(3));
+    expect(days()[0]).toContain('Day 1');
+    expect(days()[0]).toContain('stops $120.00');
+    expect(days()[1]).toContain('stops $0.00');
+    expect(days()[2]).toContain('stops $0.00');
+    expect(text()).toContain('Lodging$120.00');
+    expect(text()).not.toContain('not available yet');
   });
 
   it('adds, edits and removes costs entered by hand', async () => {

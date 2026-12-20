@@ -6,17 +6,19 @@ import {
   GOOGLE_MAPS_MOBILE_BROWSER_MAX_WAYPOINTS,
   GPX_MIME_TYPE,
   KML_MIME_TYPE,
+  dayWaypoints,
   exportFileName,
   navigationLinks,
-  overnightDayEnds,
   toGpx,
   toKml,
   type NavigationApp,
+  type Schedule,
   type Trip,
 } from '@roadtrip/core';
 import { Button } from '../../ui/button';
 import { Panel } from '../../ui/panel';
 import { Toggle } from '../../ui/toggle';
+import { ScheduleState } from '../daily-legs/schedule-state';
 import { RouteState } from '../route-builder/route-state';
 import { TripStore } from '../trips/trip-store';
 
@@ -55,8 +57,8 @@ interface AppLinks {
               </div>
             }
             <p class="text-muted-color">
-              Days end at overnight stops. Long days are split into parts. Apple Maps links need iOS
-              18.4 or macOS 15.4 or later.
+              Days follow the plan under Days, suggested overnights included. Days with many stops
+              are split into parts. Apple Maps links need iOS 18.4 or macOS 15.4 or later.
             </p>
           } @else {
             <p class="text-muted-color">Add at least two stops to open directions.</p>
@@ -92,6 +94,7 @@ export class HandoffPanel {
   protected readonly store = inject(TripStore);
   private readonly routeState = inject(RouteState);
   private readonly document = inject(DOCUMENT);
+  private readonly schedule = inject(ScheduleState);
 
   /** Starts on for touch screens, where a link may open in a browser with the lower limit. */
   protected readonly short = signal(
@@ -105,7 +108,11 @@ export class HandoffPanel {
     const google = this.short()
       ? GOOGLE_MAPS_MOBILE_BROWSER_MAX_WAYPOINTS
       : GOOGLE_MAPS_MAX_WAYPOINTS;
-    return [describe('Google Maps', 'google', trip, google), describe('Apple Maps', 'apple', trip)];
+    const schedule = (!this.schedule.stale() && this.schedule.schedule()) || { days: [] };
+    return [
+      describe('Google Maps', 'google', trip, schedule, google),
+      describe('Apple Maps', 'apple', trip, schedule),
+    ];
   });
 
   protected download(trip: Trip, format: 'gpx' | 'kml'): void {
@@ -132,12 +139,13 @@ function describe(
   app: string,
   id: NavigationApp,
   { stops, settings }: Trip,
+  schedule: Schedule,
   maxWaypoints?: number,
 ): AppLinks {
-  // T05: pass its scheduler's day boundaries as `dayEnds` here.
-  const links = navigationLinks(id, stops, {
+  const { points, dayEnds } = dayWaypoints(stops, schedule);
+  const links = navigationLinks(id, points, {
     roundTrip: settings.roundTrip,
-    dayEnds: overnightDayEnds(stops),
+    dayEnds,
     maxWaypoints,
   });
   const days = links.at(-1)?.day ?? 0;
