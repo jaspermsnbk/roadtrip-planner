@@ -19,13 +19,13 @@ One branch and git worktree per ticket. A worker implements it; a separate revie
 | T02 | Trip store and backup | F19 | T01 | done |
 | T03 | Routing and geocoding providers | F1 | T01 | done |
 | T04 | Route builder | F1 | T02, T03 | done |
-| T05 | Daily legs and overnights | F2 | T04 | in progress |
+| T05 | Daily legs and overnights | F2 | T04 | done |
 | T06 | Stop details | F5 | T04 | in progress |
 | T07 | Cost estimate | F6 | T04 | done |
 | T08 | Discovery along route | F3, F4 | T04 | done |
 | T09 | Navigation hand-off and export | F9 | T04 | done |
 | T10 | Share link and read-only view | F10 | T04 | done |
-| T11 | Optional server | F10, F6 | T07, T10 | todo |
+| T11 | Optional server | F10, F6 | T07, T10 | in progress |
 | T12 | Installable responsive PWA | F18 | T05-T10 | todo |
 | T13 | License and self-hosting | F20 | T11 | todo |
 | T14 | Vehicle profile and range (v2) | F7 | v1 | todo |
