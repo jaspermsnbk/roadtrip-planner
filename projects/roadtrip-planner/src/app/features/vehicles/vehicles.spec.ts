@@ -1,0 +1,121 @@
+import { TestBed } from '@angular/core/testing';
+import { DENVER, MOAB, VEGAS, setUp } from '../route-builder/test-setup.spec-helper';
+import { VehiclePanel } from './vehicle-panel';
+import { VEHICLES_KEY, VehicleStore } from './vehicle-store';
+
+describe('vehicles', () => {
+  async function render(before?: () => void) {
+    const context = await setUp();
+    before?.();
+    const fixture = TestBed.createComponent(VehiclePanel);
+    const host: HTMLElement = fixture.nativeElement;
+    document.body.append(host);
+    const text = () => host.textContent!.replace(/\s+/g, ' ');
+    const press = async (name: string) => {
+      const button = [...host.querySelectorAll('button')].find(
+        (element) => (element.getAttribute('aria-label') ?? element.textContent!.trim()) === name,
+      )!;
+      button.click();
+      await fixture.whenStable();
+    };
+    const type = async (label: string, value: string) => {
+      const id = [...host.querySelectorAll('label')].find(
+        (element) => element.textContent!.trim() === label,
+      )!.htmlFor;
+      const input = host.querySelector<HTMLInputElement>(`#${id}`)!;
+      input.value = value;
+      input.dispatchEvent(new Event('input'));
+      await fixture.whenStable();
+    };
+    const add = async (name: string, mpg: string, tank: string) => {
+      await press('Add vehicle');
+      await type('Vehicle name', name);
+      await type('Vehicle fuel economy (mpg)', mpg);
+      await type('Tank size (US gallons)', tank);
+      await press('Save vehicle');
+    };
+    await fixture.whenStable();
+    return { ...context, fixture, host, text, press, type, add };
+  }
+
+  afterEach(() => document.body.replaceChildren());
+
+  it('saves several vehicles, remembers them and applies the chosen mpg to costs', async () => {
+    const { store, host, text, add, press, fixture } = await render();
+    await add('Wagon', '30', '12');
+    expect(store.trip()!.settings.mpg).toBe(30);
+    await add('Van', '18', '25');
+    expect(store.trip()!.settings.mpg).toBe(18);
+    expect(text()).toContain('Range: about 450 mi');
+
+    const select = host.querySelector('select')!;
+    select.value = [...select.options].find((o) => o.label === 'Wagon')!.value;
+    select.dispatchEvent(new Event('change'));
+    await fixture.whenStable();
+    expect(store.trip()!.settings.mpg).toBe(30);
+
+    const saved = JSON.parse(localStorage.getItem(VEHICLES_KEY)!);
+    expect(saved.vehicles.map((v: { name: string }) => v.name)).toEqual(['Wagon', 'Van']);
+
+    store.updateSettings({ mpg: 25 });
+    await fixture.whenStable();
+    expect(text()).toContain('Costs for this trip use 25 mpg');
+    await press('Use 30 mpg for costs');
+    expect(store.trip()!.settings.mpg).toBe(30);
+
+    await press('Delete Wagon');
+    expect(TestBed.inject(VehicleStore).selected()).toBeNull();
+    expect(text()).toContain('Choose a vehicle');
+    expect(document.activeElement!.textContent!.trim()).toBe('Add vehicle');
+  });
+
+  it('rejects a vehicle with missing or impossible values', async () => {
+    const { host, text, add } = await render();
+    await add(' ', '0', '');
+    expect(text()).toContain('Enter a name.');
+    expect(text()).toContain('Enter a number from 1 to 1000.');
+    expect(localStorage.getItem(VEHICLES_KEY)).toBeNull();
+    expect(host.querySelector('form')).not.toBeNull();
+  });
+
+  it('keeps entries it cannot read, and survives unreadable storage', async () => {
+    const newer = { id: 'e', kind: 'electric', name: 'EV' };
+    const { add } = await render(() =>
+      localStorage.setItem(VEHICLES_KEY, JSON.stringify({ vehicles: [newer], selectedId: 'e' })),
+    );
+    await add('Wagon', '30', '12');
+    expect(JSON.parse(localStorage.getItem(VEHICLES_KEY)!).vehicles).toContainEqual(newer);
+  });
+
+  it('flags a long leg, suggests a fuel stop and adds it', async () => {
+    const { store, text, add, press } = await render();
+    store.addStop(DENVER);
+    store.addStop(MOAB);
+    store.addStop(VEGAS);
+    await add('Bike', '50', '4');
+    await vi.waitFor(() => expect(text()).toContain('longer than your range'));
+    expect(text()).toContain('Fill up about 180 mi from the start, between Denver and Moab.');
+
+    await press('Add fuel stop at 180 mi');
+    const stop = store.trip()!.stops[1];
+    expect(stop.refuel).toBe(true);
+    await vi.waitFor(() => expect(store.trip()!.stops[1].name).toContain('Fuel stop near'));
+    expect(text()).toContain('Fuel stop added.');
+  });
+
+  it('counts the range again from a stop where the traveler fills up', async () => {
+    const { store, host, text, add, fixture } = await render();
+    store.addStop(DENVER);
+    store.addStop(MOAB);
+    store.addStop(VEGAS);
+    await add('Truck', '20', '25');
+    await vi.waitFor(() => expect(text()).toContain('fuel stop suggested'));
+
+    const box = host.querySelector<HTMLInputElement>('input[type=checkbox]')!;
+    expect(box.parentElement!.textContent).toContain('Fill up at Moab');
+    box.click();
+    await fixture.whenStable();
+    expect(store.trip()!.stops[1].refuel).toBe(true);
+    await vi.waitFor(() => expect(text()).toContain('No fuel stop needed.'));
+  });
+});

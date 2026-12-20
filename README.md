@@ -127,6 +127,10 @@ A leg is priced where it starts. The default fuel economy of 25 mpg is an unsour
 
 **Tolls.** 10.6 cents per mile: the Ohio Turnpike's 2026 cash/card rate for passenger cars, from the [Ohio Turnpike](https://www.ohioturnpike.org/) news release of 2026-12-16 (retrieved 2026-12-19), which also announces 10.9 cents from 2027-01-01. It is one road's rate, not an average (no sourced average was found). It is applied to the tolled distance the router reports, which can be far too long, so treat the figure as a rough estimate.
 
+## Vehicle range
+
+Save a vehicle (mpg and tank size) under "Vehicle and range" to flag legs longer than its range and get points to fill up at. It assumes you start full and fill up only at stops you tick and at those points, suggested at 90% of range. The points are on the route, not known gas stations. Vehicles are saved in this browser only, and are not part of trip files or share links.
+
 ## Share links
 
 "Create share link" in the planner puts the whole trip, compressed, in the part of the address after `#`, which browsers do not send to servers. No server or account is involved, and the link opens a read-only view.

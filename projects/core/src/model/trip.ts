@@ -27,6 +27,8 @@ export interface Stop {
   readonly visitMinutes: number;
   readonly links: readonly ReferenceLink[];
   readonly costs: readonly StopCost[];
+  /** The traveler fills up (or recharges) here. Absent means no. */
+  readonly refuel?: boolean;
 }
 
 export interface ReferenceLink {

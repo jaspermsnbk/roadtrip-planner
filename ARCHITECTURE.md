@@ -30,6 +30,10 @@ Scope is in `SPEC.md`, stack and design rules in `AGENTS.md`. This file says whe
 
 The engine is in core `cost`: `priceRoute(route, providers)` asks the providers for each leg's fuel price and toll, and the pure `estimateCosts` adds them to the hand-entered stop costs; `estimateTripCost` does both (for T11). The breakdown is by route leg unless `dayEndsMeters` (where each day ends along the route, from the start) is given. `RegionalFuelPriceProvider` and `PerMileTollProvider` use the bundled defaults.
 
+## Vehicles and range
+
+`VehicleStore` (`features/vehicles/vehicle-store.ts`) keeps the traveler's vehicles and the one in use in `localStorage`, not in the trip: they are not in trip files or share links. Choosing or saving one copies its mpg to `TripSettings.mpg`, which the cost estimate uses. Core `vehicle` has the `Vehicle` type (a union on `kind`, only `fuel` so far), `parseVehicle`, and `planRefuels({ stops, legs, settings, rangeMeters })`, which assumes a full start and refills only at stops with `refuel: true` (optional on `Stop`) and at its suggestions. T15 can add an `electric` kind to `Vehicle` and pass its range to the same planner; `vehicleRangeMeters` must then handle it.
+
 ## Trip store
 
 `TripStore` (`app/features/trips/trip-store.ts`, `providedIn` root) is the only way features read or change saved trips. Import it from lazy code only: it brings in Yjs.
@@ -94,7 +98,7 @@ One document per trip (IndexedDB `roadtrip:trip:<id>`) and one index of summarie
 | `DiscoveryPanel`, `DiscoveryMapLayers`                                                 | T08      |
 | `HandoffPanel`                                                                         | T09      |
 | `SharePanel`                                                                           | T10      |
-| `VehiclePanel` (empty until v2)                                                        | T14, T15 |
+| `VehiclePanel`                                                                         | T14, T15 |
 
 Use `<app-panel heading="...">` for the side-panel section.
 
