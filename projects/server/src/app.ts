@@ -123,7 +123,7 @@ export function createApp({
   });
   app.get('/api/v1/trips/:id/itinerary', upstreamCalls, async (context) => {
     const stored = trip(context);
-    const { route, schedule } = await planner.plan(stored);
+    const { route, schedule } = await planner.plan(stored, context.req.raw.signal);
     return context.json({
       distanceMeters: route?.distanceMeters ?? 0,
       durationSeconds: route?.durationSeconds ?? 0,
@@ -133,7 +133,7 @@ export function createApp({
   });
   app.get('/api/v1/trips/:id/cost', upstreamCalls, async (context) => {
     const stored = trip(context);
-    const estimate = await costOfTrip(stored, planner);
+    const estimate = await costOfTrip(stored, planner, context.req.raw.signal);
     return context.json({ currency: stored.settings.currency, ...estimate });
   });
 

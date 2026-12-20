@@ -521,3 +521,50 @@ describe('configuration', () => {
     expect(clientKey('::ffff:192.0.2.1')).toBe('192.0.2.1');
   });
 });
+
+describe('routing limits', () => {
+  const trip = { stops: [DENVER, MOAB] };
+  /** A router that never answers, until the request is aborted. */
+  function hung(env: Record<string, string> = {}) {
+    const signals: AbortSignal[] = [];
+    const send = ((_: string, { signal }: RequestInit) =>
+      new Promise((_, reject) => {
+        signals.push(signal!);
+        signal!.addEventListener('abort', () => reject(signal!.reason as Error));
+      })) as typeof fetch;
+    const config = readConfig({ ROUTING_URL: 'http://router.test', ...env });
+    const app = createApp({
+      config,
+      store: new Store(':memory:', config.maxStorageBytes),
+      upstream: new Upstream('test', send),
+    });
+    const create = async () => {
+      const response = await app.request('/api/v1/trips', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(trip),
+      });
+      return (await json<Created>(response)).id;
+    };
+    return { app, signals, create };
+  }
+
+  it('gives up on a trip at the deadline', async () => {
+    const { app, signals, create } = hung({ MAX_ROUTING_SECONDS: '1' });
+    const response = await app.request(`/api/v1/trips/${await create()}/itinerary`);
+    expect(response.status).toBe(504);
+    expect(await json(response)).toMatchObject({ error: { code: 'routing-timeout' } });
+    expect(signals.map((signal) => signal.aborted)).toEqual([true]);
+  });
+
+  it('stops routing when the client goes away', async () => {
+    const { app, signals, create } = hung();
+    const id = await create();
+    const client = new AbortController();
+    const answer = app.request(`/api/v1/trips/${id}/cost`, { signal: client.signal });
+    await vi.waitFor(() => expect(signals).toHaveLength(1));
+    client.abort();
+    expect((await answer).status).toBe(504);
+    expect(signals[0].aborted).toBe(true);
+  });
+});
