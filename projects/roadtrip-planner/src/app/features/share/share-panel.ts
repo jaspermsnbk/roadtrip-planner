@@ -3,6 +3,7 @@ import { RouterLink } from '@angular/router';
 import { TripDataError, encodeShareTrip, type Trip } from '@roadtrip/core';
 import { Button } from '../../ui/button';
 import { Panel } from '../../ui/panel';
+import { CoEditingPanel } from '../coediting/co-editing-panel';
 import { TripStore } from '../trips/trip-store';
 import { ShareServerPanel } from './share-server-panel';
 
@@ -19,7 +20,7 @@ interface ShareState {
 /** Planner slot: makes a link holding the whole open trip. */
 @Component({
   selector: 'app-share-panel',
-  imports: [Button, Panel, RouterLink, ShareServerPanel],
+  imports: [Button, CoEditingPanel, Panel, RouterLink, ShareServerPanel],
   template: `
     <app-panel heading="Share">
       <p class="text-muted-color mb-2 text-sm">
@@ -56,6 +57,7 @@ interface ShareState {
         </div>
       }
       <app-share-server-panel />
+      <app-co-editing-panel />
     </app-panel>
   `,
 })

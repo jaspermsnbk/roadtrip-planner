@@ -45,6 +45,7 @@ The engine is in core `cost`: `priceRoute(route, providers)` asks the providers 
 | `unsaved()`                                                                                 | True while a change has not reached storage. The switcher and trips page say so.                                                                |
 | `error()`, `ready`                                                                          | Storage failure message; `ready` settles once loading ends.                                                                                     |
 | `createTrip`, `openTrip`, `renameTrip`, `deleteTrip`, `exportTrip`, `importTrip`            | Async, run one at a time. Import always adds a new trip.                                                                                        |
+| `joinTrip(update)`                                                                          | Stores a co-edited trip with its document history. Refuses one already saved.                                                                   |
 | `addStop(init, index?)`, `updateStop(id, patch)`, `moveStop(id, toIndex)`, `removeStop(id)` | Synchronous edits to the open trip. `toIndex` is where the stop ends up.                                                                        |
 | `addLink` / `updateLink` / `removeLink`, `addCost` / `updateCost` / `removeCost`            | By stop id. `updateStop` does not touch links or costs.                                                                                         |
 | `updateSettings(patch)`, `rename(name)`                                                     |                                                                                                                                                 |
@@ -73,7 +74,7 @@ One document per trip (IndexedDB `roadtrip:trip:<id>`) and one index of summarie
 - Deleted trip ids are kept in the index's `deleted` map, so that a concurrent save cannot list one again.
 - Order is the `order` string (fractional index, `order-key.ts`), ties broken by id; it is not part of `Trip`. Moving a stop rewrites only that key, so a move and an edit made at the same time both survive, and nothing is duplicated. Never use a `Y.Array` for stops.
 - Concurrent changes to different fields merge. Concurrent changes to one field, including a note's text or two moves of one stop, keep one of them. Deleting a stop or item wins over editing it.
-- Co-editing (T16) attaches its provider to `store.doc`, which is replaced when another trip is opened (track `trip()?.id`). Updates from a provider appear in `trip()`. Data from peers is not validated on arrival, except that non-http(s) links are hidden.
+- Sync providers attach to `store.doc`, which is replaced when another trip is opened (track `trip()?.id`). Their updates appear in `trip()`, unvalidated: check them first, as co-editing does.
 
 ### Trip files and validation
 
@@ -86,6 +87,14 @@ One document per trip (IndexedDB `roadtrip:trip:<id>`) and one index of summarie
 ### Share links
 
 `share` in core: `encodeShareTrip(trip)` and `decodeShareTrip(text)`, both async. The text is `<SHARE_VERSION>.<base64url of raw-deflated trip JSON>`; the app's link is `<base>share#<text>`. Decoding validates with `parseTrip`, throws `TripDataError`, and stops at `MAX_SHARE_BYTES` (2 MB) of output. The share page (`features/share`) never touches `TripStore`.
+
+## Co-editing
+
+`app/features/coediting` (lazy code only). `CoEditing` starts a `SyncSession` for the open trip when this browser holds a key for it; the session exchanges Yjs updates with the server's room over HTTP and applies the answers to `TripStore.doc`, which saves and publishes them. `shared-doc.ts` (`checkSharedDoc`) and `protocol.ts` are also imported by the server, so they, `trip-doc.ts` and `order-key.ts` must stay free of Angular and the DOM. A change to the document layout must be allowed in `checkSharedDoc` and `inspectUpdates`, or the server refuses it.
+
+- Bytes from elsewhere go through `newPartOf` (when there is a document to add them to) and then `inspectUpdates`, and only what they return and accept is applied. The server also rehearses the apply in a worker with a time limit (`merge-guard.ts`).
+- `inspectUpdates` runs before any `Y.applyUpdate` of such bytes. Applying cannot be interrupted and can take quadratic time, so it refuses whatever a trip does not use (lists, text, other root types) and bounds editing sessions, history and concurrent writes (`UPDATE_LIMITS`). A document that needs a `Y.Array` or `Y.Text` needs a new bound there first.
+- Delete trips through `CoEditing.deleteTrip`, not `TripStore`, so that a shared trip's room is ended or stays listed.
 
 ## Adding things
 
@@ -112,7 +121,7 @@ Use `<app-panel heading="...">` for the side-panel section.
 
 **The view** is the user's: it is framed when a trip opens, then moves only to show a newly added or selected stop that is out of sight.
 
-**A route.** `/`, `/trips`, `/share` and `/print` exist; replace the page component. For a new one, add a `loadComponent` entry above `**` in `app.routes.ts` and give it a `title` and an `h1`.
+**A route.** `/`, `/trips`, `/share`, `/print` and `/join` exist; replace the page component. For a new one, add a `loadComponent` entry above `**` in `app.routes.ts` and give it a `title` and an `h1`.
 
 **A provider adapter.** Implement the core interface and change only the factory in `app/providers/<service>.provider.ts`; it may `inject(RUNTIME_CONFIG)`. Until then every call rejects with `not-configured`. An adapter the server must share (T11) belongs in core, with its HTTP function passed in.
 
@@ -171,7 +180,7 @@ MapLibre's stylesheet is not in the initial styles: it is built as `maplibre.css
 
 ## Server
 
-`projects/server` (Hono, `node:sqlite`) holds the share service, the public API and the provider proxy, and reuses core for validation, routing, scheduling and costs. It is bundled by esbuild into one file. The proxy forwards only the requests core's adapters make: a change to what an adapter sends must be allowed in `proxy.ts` too. The app's side is `features/share/share-server.ts`.
+`projects/server` (Hono, `node:sqlite`) holds the share service, co-editing sync, the public API and the provider proxy, and reuses core for validation, routing, scheduling and costs. It is bundled by esbuild into one file. The proxy forwards only the requests core's adapters make: a change to what an adapter sends must be allowed in `proxy.ts` too. The app's side is `features/share/share-server.ts`.
 
 ## Runtime configuration
 

@@ -1,45 +1,15 @@
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
 import { expect, expectNoAxeViolations, test } from './fixtures';
+import { startShareServer } from './share-server';
 import { stubServices } from './stubs';
 
-/** The real server, on a port of its own per worker, with a throwaway database. */
-let server: ChildProcess;
-let address: string;
-let directory: string;
+/** The real server, one per worker. */
+let server: Awaited<ReturnType<typeof startShareServer>>;
 
-test.beforeAll(async ({ baseURL }, { workerIndex }) => {
-  directory = mkdtempSync(join(tmpdir(), 'roadtrip-e2e-'));
-  const bundle = join(directory, 'server.mjs');
-  execFileSync(process.execPath, [resolve('projects/server/build.mjs'), bundle], {
-    timeout: 60_000,
-  });
-  server = spawn(process.execPath, [bundle], {
-    env: {
-      PORT: '0',
-      DB_PATH: join(directory, `db-${workerIndex}.sqlite`),
-      CORS_ORIGINS: baseURL!,
-    },
-    stdio: ['ignore', 'pipe', 'inherit'],
-  });
-  address = await new Promise<string>((done, fail) => {
-    const timer = setTimeout(() => fail(new Error('The server did not start')), 20_000);
-    server.stdout!.on('data', (data: Buffer) => {
-      const port = /:(\d+)\s*$/.exec(String(data))?.[1];
-      if (!port) return;
-      clearTimeout(timer);
-      // The fixtures let only `localhost` through.
-      done(`http://localhost:${port}`);
-    });
-  });
+test.beforeAll(async ({ baseURL }, { parallelIndex }) => {
+  server = await startShareServer(baseURL!, parallelIndex);
 });
 
-test.afterAll(() => {
-  server?.kill();
-  rmSync(directory, { recursive: true, force: true });
-});
+test.afterAll(() => server?.stop());
 
 test('stores a trip on a share server, opens it elsewhere and revokes it', async ({
   page,
@@ -49,6 +19,7 @@ test('stores a trip on a share server, opens it elsewhere and revokes it', async
   test.slow();
   await stubServices(page);
   await page.goto('/');
+  const { address } = server;
   const search = page.getByRole('combobox', { name: 'Add a stop by name' });
   await search.fill('Moab');
   await page.getByRole('option', { name: 'Moab' }).click();

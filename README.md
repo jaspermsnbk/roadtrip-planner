@@ -24,13 +24,13 @@ The app is a static single-page app. The simplest deployment is any web server o
 
 **How far this was tested:** `pnpm build` and `pnpm build:server`, `docker compose config`, and the nginx configuration (with nginx 1.28 on the host, not the 1.30 image) in front of the built app, the server (with a stand-in for routing and search) and `pmtiles serve` with a small Andorra extract, where the map drew; and Photon 1.3.0 with its start script and the Andorra database, on Java 21 on the host. **No image was built and no container was started**, so the Dockerfiles, the compose stack and Valhalla have not been run.
 
-| Service    | What it is                                                                            |
-| ---------- | ------------------------------------------------------------------------------------- |
-| `web`      | nginx with the built app; passes `/server/` and `/tiles/` on to the others            |
-| `server`   | the [optional server](projects/server/README.md): share links, API and proxy          |
-| `valhalla` | routing ([Valhalla's image](https://github.com/valhalla/valhalla/tree/master/docker)) |
-| `photon`   | place search (komoot's release jar; its database is downloaded on first start)        |
-| `pmtiles`  | basemap tiles ([go-pmtiles](https://docs.protomaps.com/pmtiles/cli#serve))            |
+| Service    | What it is                                                                               |
+| ---------- | ---------------------------------------------------------------------------------------- |
+| `web`      | nginx with the built app; passes `/server/` and `/tiles/` on to the others               |
+| `server`   | the [optional server](projects/server/README.md): share links, co-editing, API and proxy |
+| `valhalla` | routing ([Valhalla's image](https://github.com/valhalla/valhalla/tree/master/docker))    |
+| `photon`   | place search (komoot's release jar; its database is downloaded on first start)           |
+| `pmtiles`  | basemap tiles ([go-pmtiles](https://docs.protomaps.com/pmtiles/cli#serve))               |
 
 Places along the route are **not** self-hosted: the server forwards those searches to the public Overpass server (set `POI_URL` to your own).
 
@@ -86,7 +86,19 @@ The app cannot read a `.pmtiles` file directly: a style with a `pmtiles://` sour
 
 ## Optional server
 
-Short, revocable share links, a public API and a caching provider proxy: see [`projects/server/README.md`](projects/server/README.md). The app works without it.
+Short, revocable share links, editing a trip together, a public API and a caching provider proxy: see [`projects/server/README.md`](projects/server/README.md). The app works without it.
+
+## Editing together
+
+With a share server set (Share → "Share server (optional)", or `shareServerUrl` in `config.json`), "Edit together" puts the open trip on it and gives an invite link. Everyone who opens the link and agrees to join can change the trip; changes reach the others within a few seconds, with a list of who changed what.
+
+- **Anyone who has the invite link can edit the trip**, and read all of it, notes and costs included. Its key cannot be changed: to shut someone out, whoever started the sharing uses "Stop sharing" and shares again.
+- Names are what people type; there are no accounts. What changed is worked out by the server.
+- Deleting a trip you are sharing ends the sharing. If the server cannot be reached then, the Trips page keeps a "Stop sharing" button for it.
+- A shared trip can be changed in 10,000 editing sessions (each time the app is opened and edits counts as one). After that, export it, import the file and share the new trip.
+- Each browser keeps its own copy, which stays after sharing ends. Changes made while the server is unreachable are sent later.
+- Changes to different fields merge. Changes to the same field, such as two edits of one note at once, keep one of them.
+- The server must be reachable over HTTPS from an HTTPS app, and the app's host must serve `index.html` for `/join`.
 
 ## Routing and place search
 

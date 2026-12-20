@@ -3,7 +3,7 @@ export class ApiError extends Error {
   override readonly name = 'ApiError';
 
   constructor(
-    readonly status: 400 | 403 | 404 | 413 | 415 | 422 | 429 | 502 | 503 | 504 | 507,
+    readonly status: 400 | 403 | 404 | 409 | 413 | 415 | 422 | 429 | 502 | 503 | 504 | 507,
     readonly code: string,
     message: string,
     readonly retryAfterSeconds?: number,

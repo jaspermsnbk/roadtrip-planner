@@ -17,6 +17,11 @@ export const routes: Routes = [
     loadComponent: () => import('./features/share/share-page'),
   },
   {
+    path: 'join',
+    title: 'Join a trip – Road Trip Planner',
+    loadComponent: () => import('./features/coediting/join-page'),
+  },
+  {
     path: 'print',
     title: 'Print – Road Trip Planner',
     loadComponent: () => import('./features/handoff/print-page'),
