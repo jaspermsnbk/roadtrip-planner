@@ -5,7 +5,7 @@ import { InjectionToken } from '@angular/core';
  * After loading, URLs are absolute and service URLs have no trailing slash: append `/path`.
  */
 export interface RuntimeConfig {
-  /** MapLibre style JSON. The bundled default is blank: no tiles. */
+  /** MapLibre style JSON. The bundled default shows OpenStreetMap raster tiles: development only. */
   readonly mapStyleUrl: string;
   /** Valhalla base URL. */
   readonly routingUrl: string;

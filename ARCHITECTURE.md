@@ -167,13 +167,21 @@ MapLibre's stylesheet is not in the initial styles: it is built as `maplibre.css
 
 ## Runtime configuration
 
-`public/config.json` is read at startup; edit the deployed copy, no rebuild. Keys and defaults are in `app/config/runtime-config.ts`. Invalid values, or a file that does not load within 5 seconds, fall back to the defaults. Relative URLs resolve against the app's base URL. Service URLs are base URLs with no trailing slash (one is stripped on load), so adapters append `/path`. A service worker (T12) must not serve it stale.
+`public/config.json` is read at startup; edit the deployed copy, no rebuild. Keys and defaults are in `app/config/runtime-config.ts`. Invalid values, or a file that does not load within 5 seconds, fall back to the defaults. Relative URLs resolve against the app's base URL. Service URLs are base URLs with no trailing slash (one is stripped on load), so adapters append `/path`. The service worker fetches it from the network first: see "Installing and updates".
 
-The default `mapStyleUrl` is a blank local style: **no basemap is chosen yet**. Point it at any MapLibre style JSON. `pmtiles://` sources also need the `pmtiles` protocol registered, which is not done. Routing and geocoding endpoints and their usage terms are in `README.md`. The Overpass default is the public server, for light use only (`README.md`).
+The default `mapStyleUrl` is `public/map-style.json`, raster tiles straight from `tile.openstreetmap.org`: **for development only** (the [tile usage policy](https://operations.osmfoundation.org/policies/tiles/) rules out heavy use and any prefetching or offline caching). Deployments point it at their own MapLibre style JSON. `pmtiles://` sources also need the `pmtiles` protocol registered, which is not done. Routing and geocoding endpoints and their usage terms are in `README.md`. The Overpass default is the public server, for light use only (`README.md`).
 
 ## Hosting
 
-The build output is `dist/roadtrip-planner/browser`. The host must serve `index.html` for unknown paths.
+The build output is `dist/roadtrip-planner/browser`. The host must serve `index.html` for unknown paths, and should have browsers revalidate (`Cache-Control: no-cache`) every file whose name has no hash, `sw.js`, `ngsw-worker.js` and `ngsw.json` above all.
+
+## Installing and updates
+
+Production builds are an installable PWA with `@angular/service-worker` (`ngsw-config.json`). The registered script is `public/sw.js`, which imports Angular's worker and keeps it away from other origins and from `server/` and `tiles/` beside the app, so **map tiles are never cached**. T19's offline tiles need their own handling there.
+
+- App files are cached at install, by content hash. A new build is offered through `app/pwa/update-prompt.ts`; nothing reloads by itself. A new top-level file type must be added to the asset group, and editing a hashed file on the server after the build breaks the cached app.
+- `config.json` and `map-style.json` are not hashed, so a deployment may replace them. They are fetched from the network first; the copy kept is used only when that fails or takes over 3 s, for up to 30 days.
+- The development server has no service worker. `e2e/pwa.spec.ts` builds the app to test it.
 
 ## Tests
 

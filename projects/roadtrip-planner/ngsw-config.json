@@ -1,0 +1,44 @@
+{
+  "$schema": "../../node_modules/@angular/service-worker/config/schema.json",
+  "index": "/index.html",
+  "assetGroups": [
+    {
+      "name": "app",
+      "installMode": "prefetch",
+      "updateMode": "prefetch",
+      "resources": {
+        "files": [
+          "/index.html",
+          "/favicon.ico",
+          "/manifest.webmanifest",
+          "/icons/**",
+          "/*.css",
+          "/*.js",
+          "/*.mjs",
+          "!/sw.js"
+        ]
+      },
+      "cacheQueryOptions": { "ignoreSearch": true }
+    }
+  ],
+  "dataGroups": [
+    {
+      "name": "deployment-settings",
+      "urls": ["/config.json", "/map-style.json"],
+      "cacheConfig": {
+        "strategy": "freshness",
+        "maxSize": 2,
+        "maxAge": "30d",
+        "timeout": "3s"
+      }
+    }
+  ],
+  "navigationUrls": [
+    "/**",
+    "!/**/*.*",
+    "!/**/*__*",
+    "!/**/*__*/**",
+    "!/server/**",
+    "!/tiles/**"
+  ]
+}

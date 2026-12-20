@@ -123,9 +123,6 @@ export function exportFileName(tripName: string, extension: 'gpx' | 'kml'): stri
   // Marks are part of their letters: vowel signs in many scripts, and accents written separately.
   const words = tripName.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '-');
   // By code point, so that no character is cut in half.
-  const slug = [...words]
-    .slice(0, 60)
-    .join('')
-    .replace(/^-|-$/g, '');
+  const slug = [...words].slice(0, 60).join('').replace(/^-|-$/g, '');
   return `${slug || 'trip'}.${extension}`;
 }

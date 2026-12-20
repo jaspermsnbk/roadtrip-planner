@@ -21,8 +21,7 @@ const FORMAT = 'deflate-raw';
 /** Deflate expands at most about 1000 times, which bounds the output of one chunk. */
 const CHUNK_BYTES = 1024;
 const DAMAGED = 'This link is incomplete or damaged.';
-const TOO_LARGE =
-  'This trip is too large for a link (the limit is 2 MB). Export a backup instead.';
+const TOO_LARGE = 'This trip is too large for a link (the limit is 2 MB). Export a backup instead.';
 
 /** Throws `TripDataError` for a trip that `decodeShareTrip` would not accept. */
 export async function encodeShareTrip(trip: Trip): Promise<string> {

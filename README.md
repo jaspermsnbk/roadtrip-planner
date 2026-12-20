@@ -9,12 +9,14 @@ Requires Node 24 and pnpm (and Google Chrome for end-to-end tests).
 ```bash
 pnpm install
 pnpm start       # http://localhost:4200
-pnpm build       # static SPA in dist/roadtrip-planner/browser
+pnpm build       # static, installable SPA in dist/roadtrip-planner/browser
 pnpm test        # web app unit tests
 pnpm test:core   # core library type-check and tests
 pnpm test:server # optional server type-check and tests
 pnpm e2e         # Playwright + axe; set E2E_PORT to change the port
 ```
+
+The default map style, `map-style.json`, loads raster tiles from `tile.openstreetmap.org`: for development only. Point `mapStyleUrl` in `config.json` at another style before deploying.
 
 ## Optional server
 
