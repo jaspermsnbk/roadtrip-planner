@@ -47,15 +47,18 @@ export interface Night extends RoutePoint {
   readonly stopId: string | null;
   /** True for a stop marked `overnight`; false for a suggestion made by the drive limit. */
   readonly chosen: boolean;
+  /** True when a visit ran past the next day's start, which ends the day at that stop. */
+  readonly longVisit: boolean;
 }
 
 export interface Day {
   /** From 1. */
   readonly number: number;
-  /** Calendar days after the first day; more than `number - 1` after a stay longer than a night. */
+  /** Calendar days after the departure date; more than `number - 1` after a long stay. */
   readonly dayOffset: number;
   /** `YYYY-MM-DD`, or null when the trip has no departure date. */
   readonly date: string | null;
+  /** Setting off: `dayStartTime`, or on day 1 once the visit at the start stop is over. */
   readonly startMinutes: number;
   /** Arrival where the day ends: the overnight, or the end of the trip. */
   readonly arrivalMinutes: number;
@@ -88,9 +91,11 @@ function addDays(date: string, days: number): string {
 }
 
 /**
- * Splits a routed trip into days. A day ends at a stop marked `overnight`, or where its driving
- * reaches `maxDriveMinutesPerDay`. Visit durations move the clock but do not count as driving. The
- * next day starts at the first `dayStartTime` after the previous one has ended.
+ * Splits a routed trip into days. A day ends at a stop marked `overnight`, where its driving
+ * reaches `maxDriveMinutesPerDay`, or at a stop whose visit runs past the next day's start. Visit
+ * durations move the clock but do not count as driving. The next day starts at the first
+ * `dayStartTime` after the previous one has ended. A visit at the start stop delays day 1 and ends
+ * no day.
  *
  * Returns no days for fewer than two stops, or when `legs` does not match `stops`.
  */
@@ -106,8 +111,9 @@ export function scheduleTrip({ stops, legs, settings }: ScheduleInput): Schedule
   let fraction = 0;
   let routeDrive = 0;
   let number = 1;
-  let dayOffset = 0;
   let clock = dayStart + stops[0].visitMinutes;
+  let startMinutes = clock;
+  let dayOffset = Math.floor(clock / DAY_MINUTES);
   let startDrive = 0;
   let drive = 0;
   let distance = 0;
@@ -132,7 +138,7 @@ export function scheduleTrip({ stops, legs, settings }: ScheduleInput): Schedule
       number,
       dayOffset,
       date: settings.departureDate && addDays(settings.departureDate, dayOffset),
-      startMinutes: dayOffset * DAY_MINUTES + dayStart,
+      startMinutes,
       arrivalMinutes,
       startDriveSeconds: startDrive,
       driveSeconds: drive,
@@ -148,6 +154,7 @@ export function scheduleTrip({ stops, legs, settings }: ScheduleInput): Schedule
     number++;
     dayOffset = Math.max(dayOffset + 1, Math.ceil((clock - dayStart) / DAY_MINUTES));
     clock = dayOffset * DAY_MINUTES + dayStart;
+    startMinutes = clock;
     startDrive = routeDrive;
     drive = 0;
     distance = 0;
@@ -177,6 +184,7 @@ export function scheduleTrip({ stops, legs, settings }: ScheduleInput): Schedule
         routeDriveSeconds: routeDrive,
         stopId: null,
         chosen: false,
+        longVisit: false,
       });
       continue;
     }
@@ -197,7 +205,10 @@ export function scheduleTrip({ stops, legs, settings }: ScheduleInput): Schedule
     fraction = 0;
     if (last) {
       closeDay(arrival, null);
-    } else if (stop.overnight || budget - drive <= SLACK_SECONDS) {
+      continue;
+    }
+    const longVisit = clock >= (dayOffset + 1) * DAY_MINUTES + dayStart;
+    if (stop.overnight || longVisit || budget - drive <= SLACK_SECONDS) {
       sleep(arrival, {
         legIndex: legIndex - 1,
         legFraction: 1,
@@ -205,6 +216,7 @@ export function scheduleTrip({ stops, legs, settings }: ScheduleInput): Schedule
         routeDriveSeconds: routeDrive,
         stopId: stop.id,
         chosen: stop.overnight,
+        longVisit: longVisit && !stop.overnight,
       });
     }
   }

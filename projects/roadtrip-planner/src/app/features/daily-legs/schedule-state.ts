@@ -1,4 +1,4 @@
-import { computed, inject, linkedSignal, Service, signal } from '@angular/core';
+import { computed, effect, inject, linkedSignal, Service, signal, untracked } from '@angular/core';
 import {
   OVERNIGHT_GRACE_SECONDS,
   TRIP_LIMITS,
@@ -13,13 +13,29 @@ import {
   type Visit,
 } from '@roadtrip/core';
 import { GEOCODING_PROVIDER } from '../../providers/geocoding.provider';
+import { formatDistance } from '../route-builder/format';
 import { RouteState, type RouteStatus } from '../route-builder/route-state';
 import { TripStore } from '../trips/trip-store';
+import { formatClock } from './format';
 
 /** How far one press of "earlier" or "later" moves a night. */
 export const NIGHT_STEP_SECONDS = 30 * 60;
 
 const PLACEHOLDER = 'Overnight';
+
+/** Kept clear of the farthest a night may be, so that rerouting does not tip it over. */
+const MARGIN_SECONDS = 60;
+
+/** A night just moved, waiting for the new route. */
+interface Move {
+  readonly tripId: string;
+  readonly day: number;
+  /** The stop now holding the night. */
+  readonly stopId: string;
+  readonly text: string;
+  /** It may be moved back once. */
+  readonly corrected: boolean;
+}
 
 /** A stop that only marks where to sleep, so it can be moved rather than replaced. */
 function isOnlyOvernight({ overnight, name, note, visitMinutes, links, costs }: Stop): boolean {
@@ -95,8 +111,17 @@ export class ScheduleState {
   });
 
   private readonly message = signal('');
-  /** The last change to a night, for screen readers. */
+  /** What the last move of a night did. */
   readonly announcement = this.message.asReadonly();
+  private readonly pending = signal<Move | null>(null);
+
+  constructor() {
+    effect(() => {
+      const move = this.pending();
+      const schedule = this.current();
+      if (move && schedule) untracked(() => this.settle(move, schedule));
+    });
+  }
 
   canMoveEarlier(day: Day): boolean {
     return !!day.night && day.driveSeconds > NIGHT_STEP_SECONDS;
@@ -117,10 +142,11 @@ export class ScheduleState {
   keep(dayNumber: number): void {
     const found = this.night(dayNumber);
     if (!found || found.night.chosen) return;
-    const { night } = found;
-    if (night.stopId) this.store.updateStop(night.stopId, { overnight: true });
-    else this.addNight(night.legIndex, night.location);
-    this.message.set(`Kept the overnight for day ${dayNumber}.`);
+    const { night, trip } = found;
+    let { stopId } = night;
+    if (stopId) this.store.updateStop(stopId, { overnight: true });
+    else stopId = this.addNight(night.legIndex, night.location);
+    this.await(trip.id, dayNumber, stopId, `Kept the overnight for day ${dayNumber}.`);
   }
 
   /** Moves a night by half an hour of driving along the route. */
@@ -131,30 +157,102 @@ export class ScheduleState {
     if (!(direction < 0 ? this.canMoveEarlier(day) : this.canMoveLater(day))) return;
     const target = night.routeDriveSeconds + direction * NIGHT_STEP_SECONDS;
     const point = locateDriveTime(this.route.route()!.legs, target);
-    this.move(trip, night.stopId, point.legIndex, point.location);
-    this.message.set(
-      `Moved the day ${dayNumber} overnight 30 minutes ${direction < 0 ? 'earlier' : 'later'}.`,
+    const stopId = this.move(trip, night.stopId, point.legIndex, point.location);
+    const way = direction < 0 ? 'earlier' : 'later';
+    this.await(
+      trip.id,
+      dayNumber,
+      stopId,
+      `Moved the day ${dayNumber} overnight 30 minutes ${way}.`,
     );
   }
 
-  /** A night dragged on the map to `location`. Returns false if it cannot move now. */
+  /**
+   * A night dragged on the map to `location`. One dragged farther along than a day may go (or back
+   * to where it starts) is put on the route at that bound. Returns false if it cannot move now.
+   */
   drop(dayNumber: number, { lng, lat }: LngLat): boolean {
     const found = this.night(dayNumber);
     if (!found) return false;
     const { day, night, trip, schedule } = found;
+    const { legs, durationSeconds } = this.route.route()!;
     // The map repeats the world sideways.
-    const location = { lng: ((((lng + 180) % 360) + 360) % 360) - 180, lat };
+    let location = { lng: ((((lng + 180) % 360) + 360) % 360) - 180, lat };
     const next = schedule.days[dayNumber];
     // Its place in the stop order is that of the nearest part of this day or the next.
-    const near = nearestRoutePoint(
-      this.route.route()!.legs,
+    let near = nearestRoutePoint(
+      legs,
       location,
       day.startDriveSeconds,
       next.startDriveSeconds + next.driveSeconds,
     );
-    this.move(trip, night.stopId, near.legIndex, location);
-    this.message.set(`Moved the day ${dayNumber} overnight.`);
+    const first = day.startDriveSeconds + Math.min(NIGHT_STEP_SECONDS, day.driveSeconds);
+    const last = Math.max(
+      first,
+      Math.min(this.farthest(trip, day), durationSeconds - MARGIN_SECONDS),
+    );
+    let text = `Moved the day ${dayNumber} overnight.`;
+    if (near.routeDriveSeconds < first || near.routeDriveSeconds > last) {
+      const tooFar = near.routeDriveSeconds > last;
+      near = locateDriveTime(legs, tooFar ? last : first);
+      location = near.location;
+      text += tooFar
+        ? ' That was too far for one day, so it is as far along the route as it can go.'
+        : ' That was too early for this day, so it is as near the start as it can go.';
+    }
+    const stopId = this.move(trip, night.stopId, near.legIndex, location);
+    this.await(trip.id, dayNumber, stopId, text);
     return true;
+  }
+
+  /** The most driving, from the start of the route, at which this day may still end. */
+  private farthest(trip: Trip, day: Day): number {
+    const limit = trip.settings.maxDriveMinutesPerDay * 60;
+    return day.startDriveSeconds + limit + OVERNIGHT_GRACE_SECONDS - MARGIN_SECONDS;
+  }
+
+  private await(tripId: string, day: number, stopId: string, text: string): void {
+    this.message.set('');
+    this.pending.set({ tripId, day, stopId, text, corrected: false });
+  }
+
+  /** Once the new route is in: moves back a night that a detour put out of reach, then reports. */
+  private settle(move: Move, schedule: Schedule): void {
+    const trip = this.store.trip();
+    const day = schedule.days[move.day - 1];
+    if (trip?.id !== move.tripId || !day) {
+      this.pending.set(null);
+      this.say(move.text);
+      return;
+    }
+    const index = trip.stops.findIndex(({ id }) => id === move.stopId);
+    const stop = trip.stops[index];
+    if (!move.corrected && stop && isOnlyOvernight(stop) && day.night?.stopId !== stop.id) {
+      const { legs } = this.route.route()!;
+      const drive = legs.slice(0, index).reduce((sum, leg) => sum + leg.durationSeconds, 0);
+      const farthest = this.farthest(trip, day);
+      if (drive > farthest) {
+        const point = locateDriveTime(legs, farthest);
+        this.move(trip, stop.id, point.legIndex, point.location);
+        const text = `${move.text} The drive there was too long for one day, so it was moved back.`;
+        this.pending.set({ ...move, text, corrected: true });
+        return;
+      }
+    }
+    this.pending.set(null);
+    this.say(`${move.text} ${this.outcome(trip, day)}`);
+  }
+
+  private outcome(trip: Trip, day: Day): string {
+    const stop = trip.stops.find(({ id }) => id === day.night?.stopId);
+    const place = stop && !stop.name.startsWith(PLACEHOLDER) ? ` at ${stop.name}` : '';
+    const arrival = formatClock(day.arrivalMinutes, day.dayOffset);
+    return `Day ${day.number} now ends${place} at ${arrival}, after ${formatDistance(day.distanceMeters)}.`;
+  }
+
+  /** A repeat of the last message differs by a space, so that it is read out again. */
+  private say(text: string): void {
+    this.message.update((last) => (last === text ? `${text}\u00a0` : text));
   }
 
   private night(dayNumber: number) {
@@ -165,7 +263,7 @@ export class ScheduleState {
   }
 
   /** Puts the night at `location`, on leg `legIndex` of the current route. */
-  private move(trip: Trip, stopId: string | null, legIndex: number, location: LngLat): void {
+  private move(trip: Trip, stopId: string | null, legIndex: number, location: LngLat): string {
     const index = trip.stops.findIndex((stop) => stop.id === stopId);
     const stop = trip.stops[index];
     if (stop && isOnlyOvernight(stop)) {
@@ -173,20 +271,21 @@ export class ScheduleState {
       const to = legIndex < index ? legIndex + 1 : legIndex;
       if (to !== index) this.store.moveStop(stop.id, to);
       void this.name(trip.id, stop.id, location);
-      return;
+      return stop.id;
     }
     // A real place stays on the route; only the night leaves it.
     if (stop?.overnight) this.store.updateStop(stop.id, { overnight: false });
-    this.addNight(legIndex, location);
+    return this.addNight(legIndex, location);
   }
 
-  private addNight(legIndex: number, location: LngLat): void {
+  private addNight(legIndex: number, location: LngLat): string {
     const tripId = this.store.trip()!.id;
     const stopId = this.store.addStop(
       { name: PLACEHOLDER, location, overnight: true },
       legIndex + 1,
     );
     void this.name(tripId, stopId, location);
+    return stopId;
   }
 
   private async name(tripId: string, stopId: string, location: LngLat): Promise<void> {

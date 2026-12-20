@@ -57,7 +57,7 @@ describe('scheduleTrip', () => {
   it('keeps a short trip to one day, with arrival after visits', () => {
     const [day, ...rest] = run([2, 3], [{ visitMinutes: 30 }, { visitMinutes: 60 }]);
     expect(rest).toEqual([]);
-    expect(day.startMinutes).toBe(9 * 60);
+    expect(day.startMinutes).toBe(9 * 60 + 30);
     expect(day.arrivalMinutes).toBe((9 + 5) * 60 + 90);
     expect(day.distanceMeters).toBe(500_000);
     expect(day.night).toBeNull();
@@ -133,6 +133,23 @@ describe('scheduleTrip', () => {
       [2, 3, '2027-01-03'],
     ]);
     expect(days[1].startMinutes).toBe(3 * 1440 + 8 * 60);
+  });
+
+  it('sets off on day 1 after the visit at the start', () => {
+    const [day] = run([2], [{ visitMinutes: 120 }]);
+    expect(day.startMinutes).toBe(11 * 60);
+    expect(day.visits[0].departureMinutes).toBe(11 * 60);
+    const [late] = run([2], [{ visitMinutes: 1440 }], { departureDate: '2026-05-01' });
+    expect([late.dayOffset, late.date, late.startMinutes]).toEqual([1, '2026-05-02', 1980]);
+  });
+
+  it('ends a day at a visit that runs past the next start', () => {
+    const days = run([2, 5, 1], [{}, { visitMinutes: 1440 }]);
+    expect(hoursOf(days)).toEqual([2, 6]);
+    expect(days[0].night).toMatchObject({ chosen: false, longVisit: true, legFraction: 1 });
+    expect(days[1].dayOffset).toBe(2);
+    // Up to the next start, it is only a long day.
+    expect(run([2, 2], [{}, { visitMinutes: 1200 }])).toHaveLength(1);
   });
 
   it('uses the configured limit', () => {

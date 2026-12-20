@@ -20,6 +20,9 @@ import { ScheduleState } from './schedule-state';
         (checkedChange)="setOvernight($event)"
       />
     }
+    @if (idleLodging()) {
+      <p class="font-medium text-amber-800">Has a lodging cost, but no night is spent here.</p>
+    }
     @for (line of breaks(); track $index) {
       <p class="border-primary mt-1 border-t-2 border-dashed pt-1 font-semibold">{{ line }}</p>
     }
@@ -45,6 +48,19 @@ export class StopSchedule {
 
   private readonly days = computed(() => this.state.byStop().get(this.stopId()));
 
+  /** Left behind, say, by a night that moved elsewhere. */
+  protected readonly idleLodging = computed(() => {
+    const stop = this.stop();
+    const days = this.days();
+    return (
+      this.canSleep() &&
+      !!days &&
+      !stop!.overnight &&
+      stop!.costs.some(({ category }) => category === 'lodging') &&
+      !days.visits.some(({ day }) => day.night?.stopId === stop!.id)
+    );
+  });
+
   protected readonly times = computed(() =>
     (this.days()?.visits ?? []).map(({ day, visit }) => {
       const { arrivalMinutes, departureMinutes, stopIndex } = visit;
@@ -68,7 +84,7 @@ export class StopSchedule {
       .map(({ day }) =>
         day.night!.chosen
           ? `End of day ${day.number}`
-          : `End of day ${day.number}: daily driving limit`,
+          : `End of day ${day.number}: ${day.night!.longVisit ? 'long visit' : 'daily driving limit'}`,
       );
     const after = days.nightsAfter.map(
       (day) => `End of day ${day.number} on the way to the next stop`,

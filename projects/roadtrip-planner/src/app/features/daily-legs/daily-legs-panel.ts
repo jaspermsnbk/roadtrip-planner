@@ -1,4 +1,11 @@
-import { afterNextRender, Component, computed, ElementRef, inject, Injector } from '@angular/core';
+import {
+  afterRenderEffect,
+  Component,
+  computed,
+  DOCUMENT,
+  ElementRef,
+  inject,
+} from '@angular/core';
 import { OVERNIGHT_GRACE_SECONDS, type Day } from '@roadtrip/core';
 import { Panel } from '../../ui/panel';
 import { formatDistance, formatDuration } from '../route-builder/format';
@@ -12,6 +19,7 @@ import { ScheduleState } from './schedule-state';
 @Component({
   selector: 'app-daily-legs-panel',
   imports: [DaySettings, Panel],
+  host: { '(focusin)': 'focused($event)' },
   template: `
     <app-panel heading="Days">
       @if (store.trip()) {
@@ -54,7 +62,7 @@ import { ScheduleState } from './schedule-state';
                           class="border-surface min-h-8 rounded border px-2 aria-disabled:opacity-40"
                           [attr.aria-label]="'Keep day ' + day.number + ' overnight'"
                           [attr.aria-disabled]="state.stale()"
-                          (click)="keep(day.number)"
+                          (click)="state.keep(day.number)"
                         >
                           Keep
                         </button>
@@ -73,7 +81,7 @@ import { ScheduleState } from './schedule-state';
           } @else {
             <p class="text-muted-color text-sm">{{ empty() }}</p>
           }
-          <p aria-live="polite" class="sr-only">{{ state.announcement() }}</p>
+          <p aria-live="polite" class="text-muted-color text-xs">{{ state.announcement() }}</p>
         </div>
       } @else {
         <p class="text-muted-color text-sm">
@@ -88,7 +96,33 @@ export class DailyLegsPanel {
   protected readonly state = inject(ScheduleState);
   private readonly route = inject(RouteState);
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
-  private readonly injector = inject(Injector);
+  private readonly document = inject(DOCUMENT);
+  /** The last control focused here, and the day it belongs to. */
+  private last: { element: HTMLElement; day: string | undefined } | null = null;
+
+  constructor() {
+    // Rerouting can take away the focused button, which would drop focus to the page.
+    afterRenderEffect(() => {
+      this.days();
+      const last = this.last;
+      if (!last || last.element.isConnected) return;
+      this.last = null;
+      const active = this.document.activeElement;
+      if (active && active !== this.document.body) return;
+      const find = (selector: string) => this.element.querySelector<HTMLElement>(selector);
+      const buttons = this.element.querySelectorAll<HTMLElement>('[data-day] button');
+      (
+        find(`[data-day="${last.day}"] button`) ??
+        buttons[buttons.length - 1] ??
+        find('input')
+      )?.focus();
+    });
+  }
+
+  protected focused({ target }: FocusEvent): void {
+    const element = target as HTMLElement;
+    this.last = { element, day: element.closest<HTMLElement>('[data-day]')?.dataset['day'] };
+  }
 
   protected readonly grace = formatDuration(OVERNIGHT_GRACE_SECONDS);
 
@@ -106,15 +140,6 @@ export class DailyLegsPanel {
   protected readonly days = computed(() =>
     (this.state.schedule()?.days ?? []).map((day) => this.describe(day)),
   );
-
-  protected keep(dayNumber: number): void {
-    this.state.keep(dayNumber);
-    // The button goes away with the suggestion.
-    afterNextRender(
-      () => this.element.querySelector<HTMLElement>(`[data-day="${dayNumber}"] .earlier`)?.focus(),
-      { injector: this.injector },
-    );
-  }
 
   private describe(day: Day) {
     const { number, date, dayOffset, night, overLimitSeconds } = day;

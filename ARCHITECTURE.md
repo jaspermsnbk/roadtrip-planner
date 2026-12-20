@@ -141,7 +141,7 @@ It re-routes only when stop positions, their order or `roundTrip` change, after 
 Core `scheduleTrip({ stops, legs, settings })` (`schedule/`) splits a routed trip into `days`. It is pure; use it from T07 (per-day costs) and T18 (pass legs with adjusted `durationSeconds`).
 
 - `legs[i]` starts at `stops[i]`, as in `RouteResult`. It returns no days for fewer than two stops or legs that do not match.
-- A day ends at a stop marked `overnight`, or where driving reaches `maxDriveMinutesPerDay`. Visits move the clock, not the drive total. A chosen night up to `OVERNIGHT_GRACE_SECONDS` (2 h) past the limit is driven to, and the day reports `overLimitSeconds`.
+- A day ends at a stop marked `overnight`, where driving reaches `maxDriveMinutesPerDay`, or at a stop whose visit runs past the next day's start (`night.longVisit`). Visits move the clock, not the drive total; one at the start delays day 1. A chosen night up to `OVERNIGHT_GRACE_SECONDS` (2 h) past the limit is driven to, and the day reports `overLimitSeconds`.
 - Each `Day` has `driveSeconds`, `distanceMeters`, `startMinutes`, `arrivalMinutes` (minutes after 00:00 of the first day), `dayOffset`, `date`, `visits` and `night` (null on the last day). A stop slept at is in the day it ends. A night with `stopId: null` is a suggestion, partway along `legs[night.legIndex]`; it has no stop and so no stop costs.
 - `pointAlongLeg`, `locateDriveTime` and `nearestRoutePoint` convert between drive time and places on the route.
 

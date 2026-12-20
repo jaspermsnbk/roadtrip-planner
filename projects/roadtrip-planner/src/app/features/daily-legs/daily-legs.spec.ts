@@ -1,4 +1,5 @@
 import { TestBed } from '@angular/core/testing';
+import { OVERNIGHT_GRACE_SECONDS } from '@roadtrip/core';
 import { DENVER, MOAB, VEGAS, setUp } from '../route-builder/test-setup.spec-helper';
 import { RouteState } from '../route-builder/route-state';
 import { DailyLegsPanel } from './daily-legs-panel';
@@ -53,7 +54,51 @@ describe('ScheduleState', () => {
     expect(stops()[1].overnight).toBe(true);
     await settled();
     expect(days()[0].night).toMatchObject({ chosen: true, stopId: stops()[1].id });
-    expect(state.announcement()).toContain('day 1');
+    await vi.waitFor(() => expect(state.announcement()).toContain('Day 1 now ends'));
+  });
+
+  it('keeps one overnight stop however often a night is dragged too far', async () => {
+    const { state, stops, settled, days } = await start();
+    const farthest = 180 * 60 + OVERNIGHT_GRACE_SECONDS;
+    for (let i = 0; i < 3; i++) {
+      // Las Vegas, far beyond one day.
+      expect(state.drop(1, { lng: -115.1, lat: 36.2 })).toBe(true);
+      await settled();
+      await vi.waitFor(() => expect(state.announcement()).toContain('now ends'));
+      expect(state.announcement()).toContain('too far');
+      expect(stops()).toHaveLength(4);
+      expect(days()[0].night!.stopId).toBe(stops()[2].id);
+      expect(days()[0].driveSeconds).toBeLessThanOrEqual(farthest);
+    }
+  });
+
+  it('brings back a night that a detour puts out of reach', async () => {
+    const { state, stops, settled, days } = await start();
+    const farthest = 180 * 60 + OVERNIGHT_GRACE_SECONDS;
+    for (let i = 0; i < 3; i++) {
+      // Level with the first night, but hundreds of miles north of the road.
+      state.drop(1, { lng: -108.9, lat: 45 });
+      await vi.waitFor(() => expect(state.announcement()).toContain('now ends'));
+      // Once the road goes that way, a repeat is simply too far along it.
+      expect(state.announcement()).toContain(i ? 'too far' : 'moved back');
+      await settled();
+      expect(stops().filter((stop) => stop.overnight)).toHaveLength(1);
+      expect(days()[0].night!.stopId).toBe(stops().find((stop) => stop.overnight)!.id);
+      expect(days()[0].driveSeconds).toBeLessThanOrEqual(farthest);
+    }
+  });
+
+  it('says where each move ended, so that repeats are read', async () => {
+    const { state, settled } = await start();
+    const heard: string[] = [];
+    for (const direction of [1, 1] as const) {
+      state.shift(1, direction);
+      await settled();
+      await vi.waitFor(() => expect(state.announcement()).toContain('now ends'));
+      heard.push(state.announcement());
+    }
+    expect(heard[0]).toContain('30 minutes later');
+    expect(heard[0]).not.toBe(heard[1]);
   });
 
   it('moves a night later and earlier, reusing the overnight stop it made', async () => {
@@ -109,27 +154,27 @@ describe('ScheduleState', () => {
     await settled();
     const id = stops()[1].id;
     expect(state.drop(1, { lng: -110, lat: 38 })).toBe(true);
+    await vi.waitFor(() => expect(state.announcement()).toContain('now ends'));
     await settled();
     expect(stops()).toHaveLength(4);
     expect(stops()[1].name).toBe('Moab');
     expect(stops()[2].id).toBe(id);
-    expect(days()[0].visits.map((visit) => visit.stopIndex)).toEqual([0]);
+    expect(days()[0].night!.stopId).toBe(id);
   });
 
   it('places a dragged night in route order and recomputes', async () => {
     const { state, stops, settled, days } = await start();
-    // Just beyond Moab, on the way to Las Vegas.
-    expect(state.drop(1, { lng: -110 + 360, lat: 38 })).toBe(true);
+    // Just beyond Moab and off the road: in reach as the crow flies, but not by way of Moab.
+    expect(state.drop(1, { lng: -110.3 + 360, lat: 39.4 })).toBe(true);
+    await vi.waitFor(() => expect(state.announcement()).toContain('moved back'));
     await settled();
-    // Too far for the grace, so day 1 now has a suggestion before it.
     expect(stops().map((stop) => stop.name.split(' ')[0])).toEqual([
       'Denver',
       'Moab',
       'Overnight',
       'Las',
     ]);
-    expect(stops()[2].location.lng).toBeCloseTo(-110);
-    expect(days()[0].night!.stopId).toBeNull();
+    expect(days()[0].night!.stopId).toBe(stops()[2].id);
     expect(state.drop(99, { lng: 0, lat: 0 })).toBe(false);
   });
 });
@@ -148,6 +193,16 @@ describe('DailyLegsPanel', () => {
     };
     return { ...context, fixture, element, enter };
   }
+
+  it('keeps focus when the focused button goes away', async () => {
+    const { element, fixture, store } = await render();
+    document.body.append(element);
+    element.querySelector<HTMLElement>('[data-day="1"] .later')!.focus();
+    store.updateSettings({ maxDriveMinutesPerDay: 1440 });
+    await fixture.whenStable();
+    expect(document.activeElement).toBe(element.querySelector('input'));
+    element.remove();
+  });
 
   it('shows distance, drive time and arrival for each day', async () => {
     const { element, days } = await render();

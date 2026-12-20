@@ -52,6 +52,9 @@ export class OvernightMapLayers {
   );
 
   protected dropped(night: { day: number; position: [number, number] }, marker: Marker): void {
-    if (!this.state.drop(night.day, marker.getLngLat())) marker.setLngLat(night.position);
+    const to = marker.getLngLat();
+    // Back where the data says, which moves again if the night does.
+    marker.setLngLat(night.position);
+    this.state.drop(night.day, to);
   }
 }
