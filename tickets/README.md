@@ -28,11 +28,11 @@ One branch and git worktree per ticket. A worker implements it; a separate revie
 | T11 | Optional server | F10, F6 | T07, T10 | done |
 | T12 | Installable responsive PWA | F18 | T05-T10 | done |
 | T13 | License and self-hosting | F20 | T11 | done |
-| T20 | First-run tutorial | usability | T06, T12 | in progress |
-| T14 | Vehicle profile and range (v2) | F7 | v1 | todo |
+| T20 | First-run tutorial | usability | T06, T12 | done |
+| T14 | Vehicle profile and range (v2) | F7 | v1 | in progress |
 | T15 | EV charging (v2) | F8 | T14 | todo |
-| T16 | Co-editing (v2) | F11 | T11 | todo |
-| T17 | GPX/KML import (v2) | F12 | v1 | todo |
+| T16 | Co-editing (v2) | F11 | T11 | in progress |
+| T17 | GPX/KML import (v2) | F12 | v1 | in progress |
 | T18 | Typical traffic (v2, tier unconfirmed) | F14 | T05, T11 | todo |
 | T19 | Offline access (v2) | F16 | T12 | todo |
 
