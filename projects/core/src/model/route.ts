@@ -6,7 +6,7 @@ export interface RouteLeg {
   readonly durationSeconds: number;
   readonly geometry: readonly Position[];
   readonly hasTolls: boolean;
-  /** Length of the tolled part, when the router can tell. */
+  /** Length of the tolled part, when the router can tell. May be an upper bound. */
   readonly tollDistanceMeters?: number;
 }
 

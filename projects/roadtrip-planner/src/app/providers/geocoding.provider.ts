@@ -1,12 +1,16 @@
-import { InjectionToken, type Provider } from '@angular/core';
-import type { GeocodingProvider } from '@roadtrip/core';
-import { notConfigured } from './not-configured';
+import { inject, InjectionToken, type Provider } from '@angular/core';
+import { PhotonGeocodingProvider, type GeocodingProvider } from '@roadtrip/core';
+import { RUNTIME_CONFIG } from '../config/runtime-config';
 
 export const GEOCODING_PROVIDER = new InjectionToken<GeocodingProvider>('GeocodingProvider');
 
 export function provideGeocoding(): Provider {
   return {
     provide: GEOCODING_PROVIDER,
-    useFactory: () => notConfigured<GeocodingProvider>('Geocoding', ['search', 'reverse']),
+    useFactory: () =>
+      new PhotonGeocodingProvider({
+        baseUrl: inject(RUNTIME_CONFIG).geocodingUrl,
+        send: (url, init) => fetch(url, init),
+      }),
   };
 }

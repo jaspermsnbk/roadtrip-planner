@@ -71,7 +71,7 @@ About 458 kB of the 500 kB warning budget is used. **T04, T05 and T08 (and anyon
 
 `public/config.json` is read at startup; edit the deployed copy, no rebuild. Keys and defaults are in `app/config/runtime-config.ts`. Invalid values, or a file that does not load within 5 seconds, fall back to the defaults. Relative URLs resolve against the app's base URL. Service URLs are base URLs with no trailing slash (one is stripped on load), so adapters append `/path`. A service worker (T12) must not serve it stale.
 
-The default `mapStyleUrl` is a blank local style: **no basemap is chosen yet**. Point it at any MapLibre style JSON. `pmtiles://` sources also need the `pmtiles` protocol registered, which is not done. The service URL defaults are placeholders until T03 and T08 confirm them and their usage terms.
+The default `mapStyleUrl` is a blank local style: **no basemap is chosen yet**. Point it at any MapLibre style JSON. `pmtiles://` sources also need the `pmtiles` protocol registered, which is not done. Routing and geocoding endpoints and their usage terms are in `README.md`. The Overpass default is a placeholder until T08 confirms it.
 
 ## Hosting
 
