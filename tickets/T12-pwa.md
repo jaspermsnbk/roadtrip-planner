@@ -13,3 +13,12 @@ Follow-ups from T09 review (non-blocking):
 - Clear the "Downloaded" status when the trip changes.
 
 From T09: once daily legs exist, pass the scheduler day boundaries as `dayEnds` in handoff-panel.ts `describe()` (today it splits only at `stop.overnight`).
+
+From merging: `app.spec.ts` "lazy-loads every page route" exceeds its 5 s timeout on a loaded machine; give it a longer timeout.
+From T10 review: e2e "says so when the browser stops saving changes" (trips.spec.ts) has been flaky under load.
+
+Follow-ups from T10 review (non-blocking):
+- A broken percent escape in the share fragment shows the planner instead of the damaged-link message.
+- Share panel: show a status if the trip changes while the link is encoding.
+- Map framing goes the long way round across the antimeridian (planner and share maps).
+- Consider a lower decompression limit for share links.
