@@ -27,6 +27,6 @@ From T07: Anna Maria, FL (-82.73, 27.53) falls outside the fuel region outline; 
 
 From T08 review (WCAG 4.1.3): put the discovery "could not be searched", "Incomplete" and "route has changed" notices in an always-present live region.
 
-The default map style now uses live tile.openstreetmap.org tiles (commit 414012a). E2E must intercept map style or tile requests so tests never call live services, and ARCHITECTURE.md / README should match.
 
-Wire T05 day boundaries into the cost breakdown (`dayEndsMeters` in costs-panel.ts) and into the maps hand-off (`dayEnds`).
+
+From T05 review (minor): a night moved past a long visit can leave a short extra day; explain why "later" is disabled on long-visit nights. ARCHITECTURE.md / README should note that the default map style uses OSM raster tiles (development only).

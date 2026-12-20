@@ -19,7 +19,7 @@ One branch and git worktree per ticket. A worker implements it; a separate revie
 | T02 | Trip store and backup | F19 | T01 | done |
 | T03 | Routing and geocoding providers | F1 | T01 | done |
 | T04 | Route builder | F1 | T02, T03 | done |
-| T05 | Daily legs and overnights | F2 | T04 | in progress |
+| T05 | Daily legs and overnights | F2 | T04 | done |
 | T06 | Stop details | F5 | T04 | in progress |
 | T07 | Cost estimate | F6 | T04 | done |
 | T08 | Discovery along route | F3, F4 | T04 | done |
