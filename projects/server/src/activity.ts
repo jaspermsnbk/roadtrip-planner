@@ -20,6 +20,7 @@ const STOP_FIELDS: readonly (readonly [keyof Stop, string])[] = [
   ['links', 'the links of'],
   ['costs', 'the costs of'],
   ['refuel', 'the fuel stop setting of'],
+  ['charge', 'the charging stop setting of'],
 ];
 
 /** The moved stop when one move explains the new order; null when it takes more. */

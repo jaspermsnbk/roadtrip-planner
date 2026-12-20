@@ -141,6 +141,24 @@ describe('co-editing rooms', () => {
     ]);
   });
 
+  it('syncs the charging mark, apart from the fuel one, and says who changed it', async () => {
+    const server = setUp();
+    const room = await server.create();
+    for (const charge of [true, false]) {
+      const pushed = await push(server, room, (doc) =>
+        tripDoc.setStopFields(doc, 'denver', { charge }),
+      );
+      expect(pushed.status).toBe(200);
+      const { trip, activity } = await server.pull(room);
+      expect(trip.stops[0].charge).toBe(charge);
+      expect(trip.stops[0].refuel).toBeUndefined();
+      expect(activity.at(-1)).toMatchObject({
+        name: 'Ben',
+        text: 'changed the charging stop setting of Denver',
+      });
+    }
+  });
+
   it('answers 204 when there is nothing new', async () => {
     const server = setUp();
     const room = await server.create();
@@ -651,6 +669,12 @@ describe('describing a change', () => {
   it('notices a stop marked for filling up', () => {
     expect(changed({ stops: [{ ...a, refuel: true }, b, c, d] })).toEqual([
       'changed the fuel stop setting of A',
+    ]);
+  });
+
+  it('notices a stop marked for charging', () => {
+    expect(changed({ stops: [{ ...a, charge: true }, b, c, d] })).toEqual([
+      'changed the charging stop setting of A',
     ]);
   });
 

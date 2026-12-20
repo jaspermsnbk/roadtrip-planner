@@ -34,6 +34,11 @@ export interface CostInput {
    * scheduler). Without it the breakdown is by route leg.
    */
   readonly dayEndsMeters?: readonly number[];
+  /**
+   * The vehicle burns no fuel (electric): fuel is null, not priced from `settings.mpg`. Charging
+   * costs are not estimated.
+   */
+  readonly noFuel?: boolean;
 }
 
 /** Amounts in the trip's currency. Fuel and tolls are null when they cannot be estimated. */
@@ -119,7 +124,8 @@ function withTotal({ fuel, tolls, entered, distanceMeters }: Slice): CostPeriod 
 }
 
 /** The cost engine. Pure: prices are fetched beforehand with `priceRoute`. */
-export function estimateCosts({ trip, route, prices, dayEndsMeters }: CostInput): CostEstimate {
+export function estimateCosts(input: CostInput): CostEstimate {
+  const { trip, route, prices, dayEndsMeters, noFuel = false } = input;
   const { stops, settings } = trip;
   const legCount = stops.length < 2 ? 0 : settings.roundTrip ? stops.length : stops.length - 1;
   // A route that does not match the stops is treated as unknown.
@@ -133,7 +139,9 @@ export function estimateCosts({ trip, route, prices, dayEndsMeters }: CostInput)
     const gallons = leg.distanceMeters / METERS_PER_MILE / settings.mpg;
     const { fuel: price = null, toll = null } = prices[i] ?? {};
     let fuel: number | null = null;
-    if (own !== null) {
+    if (noFuel) {
+      // Left null.
+    } else if (own !== null) {
       fuel = gallons * own;
     } else if (price && price.currency === settings.currency) {
       fuel = gallons * price.pricePerGallon;
@@ -200,7 +208,8 @@ export function estimateCosts({ trip, route, prices, dayEndsMeters }: CostInput)
 
   const whole = withTotal({
     distanceMeters: length,
-    fuel: legs ? legCosts.reduce<number | null>((sum, leg) => plus(sum, leg.fuel), 0) : null,
+    fuel:
+      legs && !noFuel ? legCosts.reduce<number | null>((sum, leg) => plus(sum, leg.fuel), 0) : null,
     tolls: legs ? legCosts.reduce<number | null>((sum, leg) => plus(sum, leg.tolls), 0) : null,
     entered,
   });

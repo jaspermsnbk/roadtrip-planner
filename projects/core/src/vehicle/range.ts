@@ -22,11 +22,22 @@ export interface RefuelSuggestion {
   readonly location: LngLat;
   /** Along the route, from the start. */
   readonly distanceMeters: number;
+  /** Range left on arriving there. */
+  readonly remainingMeters: number;
   /** True when the place is `stops[legIndex]` itself: fill up there before driving on. */
   readonly atStop: boolean;
 }
 
+/** Arriving at a stop marked `refuel`. */
+export interface MarkedRefuel {
+  readonly stopIndex: number;
+  /** Range left on arriving there. */
+  readonly remainingMeters: number;
+}
+
 export interface RefuelPlan {
+  /** In driving order. The start is left out. */
+  readonly marked: readonly MarkedRefuel[];
   /** Indexes of the legs that are longer than the whole range. */
   readonly longLegs: readonly number[];
   /** In driving order. */
@@ -43,50 +54,76 @@ export interface RefuelInput {
   readonly settings: Pick<TripSettings, 'roundTrip'>;
   /** Distance on a full tank or charge. */
   readonly rangeMeters: number;
+  /** Range after filling up or charging on the way, when less than full. */
+  readonly refillRangeMeters?: number;
 }
 
 /**
- * Where to fill up along a routed trip. It assumes a full tank at the start, filled again at every
- * stop marked `refuel` and at every suggestion, and nowhere else.
+ * Where to fill up along a routed trip. It assumes a full tank at the start, filled again (to
+ * `refillRangeMeters`) at every stop marked `refuel` and at every suggestion, and nowhere else.
  *
  * Returns an empty plan when `legs` does not match `stops` or the range is not above 0.
  */
-export function planRefuels({ stops, legs, settings, rangeMeters }: RefuelInput): RefuelPlan {
+export function planRefuels({
+  stops,
+  legs,
+  settings,
+  rangeMeters,
+  refillRangeMeters = rangeMeters,
+}: RefuelInput): RefuelPlan {
   const longLegs: number[] = [];
+  const marked: MarkedRefuel[] = [];
   const suggestions: RefuelSuggestion[] = [];
   const legCount = settings.roundTrip ? stops.length : stops.length - 1;
   let truncated = false;
-  if (stops.length < 2 || legs.length !== legCount || !(rangeMeters > 0)) {
-    return { longLegs, suggestions, truncated };
+  if (
+    stops.length < 2 ||
+    legs.length !== legCount ||
+    !(rangeMeters > 0) ||
+    !(refillRangeMeters > 0)
+  ) {
+    return { longLegs, marked, suggestions, truncated };
   }
 
   let driven = 0;
   let sinceFill = 0;
+  // The range there was at the last fill: full at the start.
+  let available = rangeMeters;
+  const fill = () => {
+    // Never less than is already there.
+    available = Math.max(refillRangeMeters, available - sinceFill);
+    sinceFill = 0;
+  };
   legs.forEach((leg, legIndex) => {
     const length = leg.distanceMeters;
     if (length > rangeMeters) longLegs.push(legIndex);
-    if (stops[legIndex].refuel) sinceFill = 0;
+    if (stops[legIndex].refuel) {
+      if (legIndex) marked.push({ stopIndex: legIndex, remainingMeters: available - sinceFill });
+      fill();
+    }
     let done = 0;
-    while (sinceFill + length - done > rangeMeters * REFUEL_NEEDED_PAST) {
+    while (sinceFill + length - done > available * REFUEL_NEEDED_PAST) {
       if (suggestions.length === MAX_REFUEL_SUGGESTIONS) {
         truncated = true;
         break;
       }
-      let ahead = Math.max(0, rangeMeters * REFUEL_AT - sinceFill);
+      let ahead = Math.max(0, available * REFUEL_AT - sinceFill);
       // Only reached with fuel used, so never at the start of the trip.
       const atStop = done === 0 && legIndex > 0 && ahead < AT_STOP_METERS;
       if (atStop) ahead = 0;
       done += ahead;
+      sinceFill += ahead;
       suggestions.push({
+        remainingMeters: Math.max(0, available - sinceFill),
         atStop,
         legIndex,
         location: pointAlongLeg(leg, done / length),
         distanceMeters: driven + done,
       });
-      sinceFill = 0;
+      fill();
     }
     sinceFill += length - done;
     driven += length;
   });
-  return { longLegs, suggestions, truncated };
+  return { longLegs, marked, suggestions, truncated };
 }

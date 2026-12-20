@@ -1,9 +1,11 @@
 import {
+  CHARGER_TYPES,
   pathLengthMeters,
   pathProjector,
   pointAlong,
   simplifyPath,
   splitPath,
+  type ChargerType,
   type LngLat,
   type Poi,
   type PoiCategory,
@@ -25,9 +27,43 @@ export const CATEGORY_LABELS: Record<PoiCategory, string> = {
   food: 'Food',
   'rest-area': 'Rest areas',
   restroom: 'Restrooms',
+  charging: 'EV chargers',
+};
+export const CHARGER_LABELS: Record<ChargerType, string> = {
+  ccs: 'CCS',
+  nacs: 'NACS (Tesla)',
+  chademo: 'CHAdeMO',
+  j1772: 'J1772',
+  type2: 'Type 2',
 };
 export const SIGHTS: readonly PoiCategory[] = ['park', 'viewpoint', 'museum', 'roadside'];
-export const PRACTICAL: readonly PoiCategory[] = ['fuel', 'food', 'rest-area', 'restroom'];
+export const PRACTICAL: readonly PoiCategory[] = [
+  'fuel',
+  'charging',
+  'food',
+  'rest-area',
+  'restroom',
+];
+
+/** Whether a place passes the charger-type filter. With no type chosen, every charger does. */
+export function chargerMatches(
+  { category, connectors }: Poi,
+  chosen: readonly ChargerType[],
+  unlisted: boolean,
+): boolean {
+  if (category !== 'charging' || !chosen.length) return true;
+  return connectors ? connectors.some((type) => chosen.includes(type)) : unlisted;
+}
+
+/** What a charging station's listing says, for showing beside it. */
+export function chargerSummary({ connectors, maxKw }: Poi): string {
+  const types = connectors
+    ? CHARGER_TYPES.filter((type) => connectors.includes(type))
+        .map((type) => CHARGER_LABELS[type])
+        .join(', ')
+    : 'Connector types not listed';
+  return maxKw ? `${types} · up to ${maxKw} kW listed` : types;
+}
 
 export const METERS_PER_MILE = 1609.344;
 /** The most route one search covers, so that a query stays small however long the trip. */

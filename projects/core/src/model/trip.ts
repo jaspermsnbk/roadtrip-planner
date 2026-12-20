@@ -27,8 +27,10 @@ export interface Stop {
   readonly visitMinutes: number;
   readonly links: readonly ReferenceLink[];
   readonly costs: readonly StopCost[];
-  /** The traveler fills up (or recharges) here. Absent means no. */
+  /** A gas or diesel vehicle fills up here. Absent means no. */
   readonly refuel?: boolean;
+  /** An electric vehicle charges here. Absent means no. Apart from `refuel`: one is not the other. */
+  readonly charge?: boolean;
 }
 
 export interface ReferenceLink {

@@ -4,7 +4,9 @@ import { simplifyPath, splitPath } from './corridor';
 import { asObject, invalidResponse, requestJson, type HttpProviderConfig } from './http';
 import { ProviderError } from './provider-error';
 import {
+  CHARGER_TYPES,
   POI_CATEGORIES,
+  type ChargerType,
   type Poi,
   type PoiCategory,
   type PoiProvider,
@@ -51,6 +53,7 @@ const RULES: Record<PoiCategory, Rule> = {
   food: { fallback: 'Food', any: [is('amenity', 'restaurant', 'fast_food', 'cafe')] },
   'rest-area': { fallback: 'Rest area', any: [is('highway', 'rest_area', 'services')] },
   restroom: { fallback: 'Restroom', any: [is('amenity', 'toilets')] },
+  charging: { fallback: 'EV charger', any: [is('amenity', 'charging_station')] },
 };
 
 /** Points of interest from an Overpass API server, searched in a corridor around the path. */
@@ -187,6 +190,31 @@ function website(tags: Record<string, unknown>): string | undefined {
   return undefined;
 }
 
+/** The OpenStreetMap `socket:*` keys behind each connector family. */
+const SOCKETS: Record<ChargerType, readonly string[]> = {
+  ccs: ['type1_combo', 'type2_combo'],
+  nacs: ['nacs', 'tesla_supercharger', 'tesla_destination'],
+  chademo: ['chademo'],
+  j1772: ['type1', 'type1_cable'],
+  type2: ['type2', 'type2_cable'],
+};
+
+/** What a charging station's tags say it offers. Much of this is missing in OpenStreetMap. */
+function charging(tags: Record<string, unknown>): Pick<Poi, 'connectors' | 'maxKw'> {
+  const listed = (socket: string) => {
+    const value = tags[`socket:${socket}`];
+    return typeof value === 'string' && !['', '0', 'no'].includes(value.trim());
+  };
+  const connectors = CHARGER_TYPES.filter((type) => SOCKETS[type].some(listed));
+  const powers = Object.entries(tags).flatMap(([key, value]) =>
+    /^(socket:\w+|charging_station):output$/.test(key) && typeof value === 'string'
+      ? [...value.slice(0, MAX_NAME).matchAll(/(\d+(?:\.\d+)?)\s*kw/gi)].map(([, kw]) => Number(kw))
+      : [],
+  );
+  const maxKw = Math.max(0, ...powers.filter((kw) => kw <= 1000));
+  return { ...(connectors.length ? { connectors } : {}), ...(maxKw ? { maxKw } : {}) };
+}
+
 function toPoi(element: unknown, categories: readonly PoiCategory[]): Poi[] {
   const { type, id, lat, lon, center, tags: raw } = asObject(element);
   const tags = asObject(raw);
@@ -209,7 +237,13 @@ function toPoi(element: unknown, categories: readonly PoiCategory[]): Poi[] {
       selectors.some(({ key, values }) => values.includes(tags[key] as string)),
     ),
   );
-  if (!category) {
+  const charger = category === 'charging' ? charging(tags) : {};
+  // Chargers for bicycles only are no use on a road trip.
+  const bicycleOnly =
+    category === 'charging' &&
+    (tags['motorcar'] === 'no' ||
+      (tags['bicycle'] === 'yes' && tags['motorcar'] !== 'yes' && !charger.connectors));
+  if (!category || bicycleOnly) {
     return [];
   }
   const name =
@@ -228,6 +262,7 @@ function toPoi(element: unknown, categories: readonly PoiCategory[]): Poi[] {
       category,
       location: { lng: longitude, lat: latitude },
       ...(url ? { website: url } : {}),
+      ...charger,
     },
   ];
 }

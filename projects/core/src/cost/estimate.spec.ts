@@ -4,7 +4,7 @@ import type { RouteLeg } from '../model/route';
 import type { StopCost, TripSettings } from '../model/trip';
 import { ProviderError } from '../providers/provider-error';
 import { FakeFuelPriceProvider, FakeTollProvider } from '../testing/fakes';
-import { estimateTripCost, METERS_PER_MILE, priceRoute } from './estimate';
+import { estimateCosts, estimateTripCost, METERS_PER_MILE, priceRoute } from './estimate';
 import { PerMileTollProvider, RegionalFuelPriceProvider } from './providers';
 import { fuelRegion } from './regions';
 
@@ -217,5 +217,20 @@ describe('bundled estimates', () => {
     ).resolves.toMatchObject({ amount: expect.closeTo(10.6), estimated: true });
     await expect(estimate([leg(5, { hasTolls: true })])).resolves.toBeNull();
     await expect(estimate([leg(5)])).resolves.toMatchObject({ amount: 0 });
+  });
+});
+
+describe('estimateCosts without fuel', () => {
+  it('leaves fuel out, even with a price of your own, and still counts the rest', () => {
+    const estimate = estimateCosts({
+      trip: trip({ fuelPricePerGallon: 5 }, [cost('a', 'parking', 5)], []),
+      route: { legs: [leg(100, { hasTolls: true })] },
+      prices: [{ fuel: null, toll: { amount: 10, currency: 'USD', estimated: true, source: 's' } }],
+      noFuel: true,
+    });
+    expect(estimate.fuel).toBeNull();
+    expect(estimate.periods[0].fuel).toBeNull();
+    expect(estimate.total).toBe(15);
+    expect(estimate.fuelSources).toEqual([]);
   });
 });
