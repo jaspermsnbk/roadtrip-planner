@@ -4,6 +4,7 @@ import {
   ProviderError,
   TRIP_LIMITS,
   TripDataError,
+  type ChargerType,
   type Poi,
   type PoiCategory,
 } from '@roadtrip/core';
@@ -11,7 +12,9 @@ import { POI_PROVIDER } from '../../providers/poi.provider';
 import { ROUTING_PROVIDER } from '../../providers/routing.provider';
 import { RouteState } from '../route-builder/route-state';
 import { TripStore } from '../trips/trip-store';
+import { VehicleStore } from '../vehicles/vehicle-store';
 import {
+  chargerMatches,
   detourSeconds,
   indexRoute,
   locate,
@@ -66,6 +69,13 @@ export class DiscoveryState {
   readonly categories = signal<readonly PoiCategory[]>(SIGHTS);
   readonly bufferMiles = signal('3');
   readonly selectedId = signal<string | null>(null);
+  private readonly vehicle = inject(VehicleStore).selected;
+  /** The charger-type filter: an electric vehicle's connectors, until changed. None shows all. */
+  readonly chargerTypes = linkedSignal<readonly ChargerType[]>(() => {
+    const vehicle = this.vehicle();
+    return vehicle?.kind === 'electric' ? vehicle.connectors : [];
+  });
+  readonly unlistedChargers = signal(true);
 
   private readonly search = signal<Search | null>(null);
   private readonly detours = signal<ReadonlyMap<string, Detour>>(new Map());
@@ -164,9 +174,13 @@ export class DiscoveryState {
     // A route that has since moved leaves some results far behind.
     const corridor = (this.current()?.bufferMeters ?? 0) * 1.5;
     const categories = this.categories();
+    const types = this.chargerTypes();
+    const unlisted = this.unlistedChargers();
     const near = this.located().filter(
       ({ poi, offsetMeters }) =>
-        categories.includes(poi.category) && offsetMeters <= Math.min(reach, corridor),
+        categories.includes(poi.category) &&
+        offsetMeters <= Math.min(reach, corridor) &&
+        chargerMatches(poi, types, unlisted),
     );
     const timed = untracked(this.detours);
     return spread(near).sort((a, b) => Number(timed.has(b.poi.id)) - Number(timed.has(a.poi.id)));
@@ -211,6 +225,15 @@ export class DiscoveryState {
     return this.page().length - pending - this.results().length;
   });
   readonly hasMore = computed(() => this.eligible().length > this.limit());
+
+  /** Chargers found but hidden by the charger-type filter. */
+  readonly filteredOut = computed(() => {
+    if (!this.categories().includes('charging')) return 0;
+    const types = this.chargerTypes();
+    const unlisted = this.unlistedChargers();
+    return (this.current()?.pois ?? []).filter((poi) => !chargerMatches(poi, types, unlisted))
+      .length;
+  });
 
   /** Chosen categories that the last search did not ask for. */
   readonly unsearched = computed(() => {
@@ -293,7 +316,14 @@ export class DiscoveryState {
   /** Inserts the place into the leg it lies along. */
   add({ poi, leg, added }: Result): void {
     if (added || !this.canAdd()) return;
-    const stop = { name: poi.name.slice(0, TRIP_LIMITS.name), location: poi.location };
+    const stop = {
+      name: poi.name.slice(0, TRIP_LIMITS.name),
+      location: poi.location,
+      // An electric vehicle added here is charged here.
+      ...(poi.category === 'charging' && this.vehicle()?.kind === 'electric'
+        ? { refuel: true }
+        : {}),
+    };
     const links = poi.website ? [{ id: createId(), url: poi.website }] : [];
     try {
       this.store.addStop({ ...stop, links }, leg + 1);

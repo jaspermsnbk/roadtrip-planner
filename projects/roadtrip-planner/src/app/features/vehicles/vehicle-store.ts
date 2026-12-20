@@ -1,9 +1,7 @@
 import { computed, DOCUMENT, DestroyRef, inject, Service, signal } from '@angular/core';
-import { createId, parseVehicle, type Vehicle } from '@roadtrip/core';
+import { createId, parseVehicle, type Vehicle, type VehicleDraft } from '@roadtrip/core';
 
 export const VEHICLES_KEY = 'roadtrip:vehicles';
-
-export type VehicleDraft = Omit<Vehicle, 'id'>;
 
 interface Garage {
   readonly vehicles: readonly Vehicle[];

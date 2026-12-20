@@ -4,6 +4,7 @@ import { FakePoiProvider } from '@roadtrip/core/testing';
 import { POI_PROVIDER } from '../../providers/poi.provider';
 import { RouteState } from '../route-builder/route-state';
 import { DENVER, MOAB, setUp } from '../route-builder/test-setup.spec-helper';
+import { VehicleStore } from '../vehicles/vehicle-store';
 import { PAGE_SIZE, DiscoveryState } from './discovery-state';
 
 /** A point a fraction of the way from Denver to Moab, `north` degrees off the line. */
@@ -39,6 +40,37 @@ async function start(pois: Poi[]) {
 }
 
 describe('DiscoveryState', () => {
+  it('filters chargers by the electric vehicle and marks an added one to charge at', async () => {
+    const charger = (id: string, fraction: number, connectors?: Poi['connectors']) =>
+      poi(id, fraction, 0.01, { category: 'charging', ...(connectors ? { connectors } : {}) });
+    const { state, store, names, settled } = await start([
+      charger('tesla', 0.2, ['nacs']),
+      charger('ccs', 0.5, ['ccs', 'chademo']),
+      charger('unlisted', 0.8),
+    ]);
+    TestBed.inject(VehicleStore).save({
+      kind: 'electric',
+      name: 'EV',
+      rangeMiles: 250,
+      batteryKwh: 70,
+      maxChargeKw: 150,
+      connectors: ['ccs'],
+    });
+    state.categories.set(['charging']);
+    await state.find();
+    await settled();
+    expect(names()).toEqual(['ccs', 'unlisted']);
+    expect(state.filteredOut()).toBe(1);
+
+    state.unlistedChargers.set(false);
+    await vi.waitFor(() => expect(names()).toEqual(['ccs']));
+    state.chargerTypes.set([]);
+    await vi.waitFor(() => expect(names()).toEqual(['tesla', 'ccs', 'unlisted']));
+
+    state.add(state.results()[1]);
+    expect(store.trip()!.stops[1]).toMatchObject({ name: 'ccs', refuel: true });
+  });
+
   it('lists places within the detour limit in driving order, with their distances', async () => {
     // At 25 m/s, 11 km off the route adds about a quarter of an hour; 2.2 km, about a minute.
     const { state, store, names, settled } = await start([

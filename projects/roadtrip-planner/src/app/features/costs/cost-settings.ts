@@ -1,4 +1,4 @@
-import { Component, inject, signal } from '@angular/core';
+import { booleanAttribute, Component, inject, input, signal } from '@angular/core';
 import { TripDataError, type TripSettings } from '@roadtrip/core';
 import { InputNumber } from '../../ui/input-number';
 import { TripStore } from '../trips/trip-store';
@@ -18,23 +18,29 @@ const PROBLEMS: Record<Field, string> = {
   host: { class: 'flex flex-col gap-2' },
   template: `
     @if (store.trip(); as trip) {
-      <app-input-number
-        label="Fuel economy (miles per US gallon)"
-        [min]="1"
-        [value]="trip.settings.mpg"
-        [error]="errors().mpg ?? null"
-        (valueChange)="save('mpg', $event)"
-      />
-      <p class="text-muted-color">
-        The starting value of 25 is an assumption, not a sourced figure. Enter your car’s.
-      </p>
-      <app-input-number
-        label="Your fuel price per gallon (optional)"
-        [min]="0"
-        [value]="trip.settings.fuelPricePerGallon"
-        [error]="errors().fuelPricePerGallon ?? null"
-        (valueChange)="save('fuelPricePerGallon', $event)"
-      />
+      @if (electric()) {
+        <p class="text-muted-color">
+          Your vehicle is electric, so fuel economy and fuel price are not used.
+        </p>
+      } @else {
+        <app-input-number
+          label="Fuel economy (miles per US gallon)"
+          [min]="1"
+          [value]="trip.settings.mpg"
+          [error]="errors().mpg ?? null"
+          (valueChange)="save('mpg', $event)"
+        />
+        <p class="text-muted-color">
+          The starting value of 25 is an assumption, not a sourced figure. Enter your car’s.
+        </p>
+        <app-input-number
+          label="Your fuel price per gallon (optional)"
+          [min]="0"
+          [value]="trip.settings.fuelPricePerGallon"
+          [error]="errors().fuelPricePerGallon ?? null"
+          (valueChange)="save('fuelPricePerGallon', $event)"
+        />
+      }
       <app-input-number
         label="Travelers splitting the cost"
         [min]="1"
@@ -47,6 +53,7 @@ const PROBLEMS: Record<Field, string> = {
   `,
 })
 export class CostSettings {
+  readonly electric = input(false, { transform: booleanAttribute });
   protected readonly store = inject(TripStore);
   protected readonly errors = signal<Partial<Record<Field, string>>>({});
 

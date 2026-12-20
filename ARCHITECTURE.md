@@ -32,7 +32,9 @@ The engine is in core `cost`: `priceRoute(route, providers)` asks the providers 
 
 ## Vehicles and range
 
-`VehicleStore` (`features/vehicles/vehicle-store.ts`) keeps the traveler's vehicles and the one in use in `localStorage`, not in the trip: they are not in trip files or share links. Choosing or saving one copies its mpg to `TripSettings.mpg`, which the cost estimate uses. Core `vehicle` has the `Vehicle` type (a union on `kind`, only `fuel` so far), `parseVehicle`, and `planRefuels({ stops, legs, settings, rangeMeters })`, which assumes a full start and refills only at stops with `refuel: true` (optional on `Stop`) and at its suggestions. T15 can add an `electric` kind to `Vehicle` and pass its range to the same planner; `vehicleRangeMeters` must then handle it.
+`VehicleStore` (`features/vehicles/vehicle-store.ts`) keeps the traveler's vehicles and the one in use in `localStorage`, not in the trip: they are not in trip files or share links. Choosing or saving one copies its mpg to `TripSettings.mpg`, which the cost estimate uses. Core `vehicle` has the `Vehicle` type (a union on `kind`: `fuel` or `electric`), `parseVehicle`, and `planRefuels({ stops, legs, settings, rangeMeters })`, which assumes a full start and refills only at stops with `refuel: true` (optional on `Stop`) and at its suggestions. 
+
+An electric vehicle uses the same planner with `refillRangeMeters` (80% of full), and `estimateChargeMinutes` gives the estimated charge time. It has no mpg: the cost panel passes `noFuel` to `estimateCosts`, so charging is shown as not estimated. The vehicle is not in the trip, so the public API and share links still use the trip's mpg. Chargers are the `charging` POI category (OpenStreetMap through Overpass), with connector types and power as listed there; the charger-type filter is applied in the app. `abetterRoutePlannerUrl` in `handoff` builds the link out.
 
 ## Trip store
 

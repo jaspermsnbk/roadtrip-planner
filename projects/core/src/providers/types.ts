@@ -57,8 +57,13 @@ export const POI_CATEGORIES = [
   'food',
   'rest-area',
   'restroom',
+  'charging',
 ] as const;
 export type PoiCategory = (typeof POI_CATEGORIES)[number];
+
+/** EV connector families. CCS covers both CCS1 and CCS2: a region only has one of them. */
+export const CHARGER_TYPES = ['ccs', 'nacs', 'chademo', 'j1772', 'type2'] as const;
+export type ChargerType = (typeof CHARGER_TYPES)[number];
 
 export interface Poi {
   readonly id: string;
@@ -66,6 +71,10 @@ export interface Poi {
   readonly category: PoiCategory;
   readonly location: LngLat;
   readonly website?: string;
+  /** Charging stations only: the connector types listed. Absent when none are. */
+  readonly connectors?: readonly ChargerType[];
+  /** Charging stations only: the highest power listed, in kW. */
+  readonly maxKw?: number;
 }
 
 export interface PoiQuery {

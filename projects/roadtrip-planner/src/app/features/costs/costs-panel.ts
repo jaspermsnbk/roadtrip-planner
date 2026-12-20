@@ -7,6 +7,7 @@ import { formatDistance } from '../route-builder/format';
 import { ScheduleState } from '../daily-legs/schedule-state';
 import { RouteState } from '../route-builder/route-state';
 import { TripStore } from '../trips/trip-store';
+import { VehicleStore } from '../vehicles/vehicle-store';
 import { CostSettings } from './cost-settings';
 import { formatMoney } from './money';
 import { StopCosts } from './stop-costs';
@@ -50,7 +51,7 @@ import { StopCosts } from './stop-costs';
             </div>
           }
 
-          <app-cost-settings />
+          <app-cost-settings [electric]="electric()" />
           <app-stop-costs />
 
           @if (view.sources.length) {
@@ -78,6 +79,10 @@ export class CostsPanel {
   private readonly fuel = inject(FUEL_PRICE_PROVIDER);
   private readonly toll = inject(TOLL_PROVIDER);
   private readonly schedule = inject(ScheduleState);
+  private readonly vehicles = inject(VehicleStore);
+
+  /** An electric vehicle burns no fuel, so none is priced from the trip's mpg. */
+  protected readonly electric = computed(() => this.vehicles.selected()?.kind === 'electric');
 
   /** Where each day ends along the route; undefined while there are no current days. */
   private readonly dayEndsMeters = computed(() => {
@@ -120,13 +125,20 @@ export class CostsPanel {
       route,
       prices: this.prices.hasValue() ? this.prices.value() : [],
       dayEndsMeters: route ? this.dayEndsMeters() : undefined,
+      noFuel: this.electric(),
     });
     const { currency, travelers, fuelPricePerGallon, roundTrip } = trip.settings;
     const money = (amount: number | null) =>
       amount === null ? 'Not available' : formatMoney(amount, currency);
     const { entered, fuel, tolls, periods } = estimate;
 
-    const missing = [...(fuel === null ? ['fuel'] : []), ...(tolls === null ? ['tolls'] : [])];
+    const electric = this.electric();
+    const noFuel = fuel === null && !electric;
+    const missing = [
+      ...(electric ? ['charging'] : []),
+      ...(noFuel ? ['fuel'] : []),
+      ...(tolls === null ? ['tolls'] : []),
+    ];
     const other = entered.activity + entered.food + entered.parking + entered.other;
     const name = (i: number) => trip.stops[i % trip.stops.length].name || `Stop ${i + 1}`;
 
@@ -136,7 +148,11 @@ export class CostsPanel {
         `${price.source}${price.asOf ? `, ${price.asOf}` : ''}. ` +
         `Each leg is priced where it starts. Regions are approximate.`,
     );
-    if (fuelPricePerGallon !== null && fuel !== null) {
+    if (electric) {
+      sources.push(
+        'Charging costs are not estimated. Add what you expect to pay under “Lodging and stop costs”, as “Other”.',
+      );
+    } else if (fuelPricePerGallon !== null && fuel !== null) {
       sources.push(`Fuel: your price, ${formatMoney(fuelPricePerGallon, currency, 3)} per gallon.`);
     }
     for (const source of estimate.tollSources) {
@@ -150,7 +166,12 @@ export class CostsPanel {
 
     return {
       rows: [
-        { label: fuelPricePerGallon === null ? 'Fuel (estimated)' : 'Fuel', value: money(fuel) },
+        electric
+          ? { label: 'Charging', value: 'Not estimated' }
+          : {
+              label: fuelPricePerGallon === null ? 'Fuel (estimated)' : 'Fuel',
+              value: money(fuel),
+            },
         { label: tolls ? 'Tolls (rough estimate)' : 'Tolls', value: money(tolls) },
         { label: 'Lodging', value: money(entered.lodging) },
         { label: 'Other stop costs', value: money(other) },
@@ -159,7 +180,7 @@ export class CostsPanel {
       total: money(estimate.total),
       travelers: travelers === 1 ? '1 traveler' : `${travelers} travelers`,
       perTraveler: money(estimate.perTraveler),
-      note: this.note(fuel === null, tolls === null, !!route, currency),
+      note: this.note(noFuel, tolls === null, !!route, currency),
       periodHeading: estimate.periodKind === 'day' ? 'By day' : 'By leg',
       periods: periods.map((period: CostPeriod, i) => ({
         title:
@@ -169,7 +190,7 @@ export class CostsPanel {
         total: money(period.total),
         detail: [
           formatDistance(period.distanceMeters),
-          `fuel ${money(period.fuel)}`,
+          electric ? 'charging not estimated' : `fuel ${money(period.fuel)}`,
           `tolls ${money(period.tolls)}`,
           `stops ${money(period.enteredTotal)}`,
         ].join(' · '),

@@ -9,12 +9,17 @@ import {
   signal,
 } from '@angular/core';
 import {
+  abetterRoutePlannerUrl,
+  CHARGE_TO,
+  estimateChargeMinutes,
   planRefuels,
+  refillRangeMeters,
   TRIP_LIMITS,
   vehicleRangeMeters,
   type LngLat,
   type RefuelSuggestion,
   type Vehicle,
+  type VehicleDraft,
 } from '@roadtrip/core';
 import { GEOCODING_PROVIDER } from '../../providers/geocoding.provider';
 import { Checkbox } from '../../ui/checkbox';
@@ -24,9 +29,33 @@ import { formatDistance } from '../route-builder/format';
 import { RouteState } from '../route-builder/route-state';
 import { TripStore } from '../trips/trip-store';
 import { VehicleForm } from './vehicle-form';
-import { VehicleStore, type VehicleDraft } from './vehicle-store';
+import { VehicleStore } from './vehicle-store';
 
-const PLACEHOLDER = 'Fuel stop';
+/** What differs between filling up and charging. */
+const WORDS = {
+  fuel: {
+    placeholder: 'Fuel stop',
+    stop: 'fuel stop',
+    add: 'Add stop for fuel',
+    verb: 'Fill up',
+    where: 'Where you fill up',
+    legend: 'Stops where you fill up',
+    list: 'Suggested fuel stops',
+    hint: 'Points between stops are on the route, not gas stations. To find one, search for “Gas stations” under “Along the way”, add it and tick it below.',
+  },
+  electric: {
+    placeholder: 'Charging stop',
+    stop: 'charging stop',
+    add: 'Add stop to charge',
+    verb: 'Charge',
+    where: 'Where you charge',
+    legend: 'Stops where you charge',
+    list: 'Suggested charging stops',
+    hint: 'Points between stops are on the route, not chargers. To find one, search for “EV chargers” under “Along the way” and add it: a charger added there is marked to charge at.',
+  },
+};
+
+const percent = (share: number) => `${Math.round(share * 100)}%`;
 
 /** Planner slot owned by T14 and T15: the traveler's vehicles and how far they get. */
 @Component({
@@ -44,7 +73,7 @@ const PLACEHOLDER = 'Fuel stop';
           />
         } @else if (!editing()) {
           <p class="text-muted-color">
-            Save your car’s fuel economy and tank size to be warned before it runs low.
+            Save your car’s fuel or battery details to be warned before it runs low.
           </p>
         }
         @if (vehicles.failed()) {
@@ -91,6 +120,9 @@ const PLACEHOLDER = 'Fuel stop';
 
         @if (range(); as range) {
           <p>{{ range.summary }}</p>
+          @if (range.estimateNote; as note) {
+            <p class="text-muted-color">{{ note }}</p>
+          }
           @if (range.otherMpg; as other) {
             <p>Costs for this trip use {{ other.trip }} mpg, not this vehicle’s.</p>
             <button
@@ -115,7 +147,7 @@ const PLACEHOLDER = 'Fuel stop';
             </ul>
           }
           @if (range.suggestions.length) {
-            <ol aria-label="Suggested fuel stops" class="flex flex-col gap-2">
+            <ol [attr.aria-label]="range.words.list" class="flex flex-col gap-2">
               @for (suggestion of range.suggestions; track $index) {
                 <li class="flex items-start justify-between gap-2">
                   <span class="min-w-0 break-words">{{ suggestion.text }}</span>
@@ -123,16 +155,16 @@ const PLACEHOLDER = 'Fuel stop';
                     <button
                       type="button"
                       class="border-surface-500 min-h-8 shrink-0 rounded border px-2"
-                      [attr.aria-label]="'Fill up here, at ' + stop.name"
+                      [attr.aria-label]="range.words.verb + ' here, at ' + stop.name"
                       (click)="fillUpAt(stop.id, stop.name)"
                     >
-                      Fill up here
+                      {{ range.words.verb }} here
                     </button>
                   } @else {
                     <button
                       type="button"
                       class="border-surface-500 min-h-8 shrink-0 rounded border px-2"
-                      [attr.aria-label]="'Add stop for fuel ' + suggestion.where"
+                      [attr.aria-label]="range.words.add + ' ' + suggestion.where"
                       (click)="add(suggestion.at)"
                     >
                       Add stop
@@ -142,26 +174,40 @@ const PLACEHOLDER = 'Fuel stop';
               }
             </ol>
             @if (range.hasPoints) {
-              <p class="text-muted-color">
-                Points between stops are on the route, not gas stations. To find one, search for
-                “Fuel” under “Along the way”, add it and tick it below.
-              </p>
+              <p class="text-muted-color">{{ range.words.hint }}</p>
             }
           }
           @if (range.stops.length) {
             <details>
-              <summary class="cursor-pointer font-medium">Where you fill up</summary>
+              <summary class="cursor-pointer font-medium">{{ range.words.where }}</summary>
               <fieldset class="mt-1">
-                <legend class="sr-only">Stops where you fill up</legend>
+                <legend class="sr-only">{{ range.words.legend }}</legend>
                 @for (stop of range.stops; track stop.id) {
                   <app-checkbox
-                    [label]="'Fill up at ' + stop.name"
+                    [label]="range.words.verb + ' at ' + stop.name"
                     [checked]="stop.refuel"
                     (checkedChange)="setRefuel(stop.id, $event)"
                   />
+                  @if (stop.time) {
+                    <p class="text-muted-color mb-1 pl-7">{{ stop.time }}</p>
+                  }
                 }
               </fieldset>
             </details>
+          }
+          @if (range.abrp; as url) {
+            <div>
+              <a
+                class="text-primary inline-block min-h-6 underline"
+                [href]="url"
+                target="_blank"
+                rel="noopener noreferrer"
+                >Full EV routing in A Better Route Planner (opens in a new tab)</a
+              >
+              <p class="text-muted-color">
+                The link sends your stops’ names and locations to that site. Choose your car there.
+              </p>
+            </div>
           }
         }
       </div>
@@ -200,6 +246,7 @@ export class VehiclePanel {
           legs: route.legs,
           settings: trip.settings,
           rangeMeters: vehicleRangeMeters(vehicle),
+          refillRangeMeters: refillRangeMeters(vehicle),
         })
       : null;
   });
@@ -210,17 +257,41 @@ export class VehiclePanel {
     if (!trip || !vehicle) return null;
     const { stops, settings } = trip;
     const meters = vehicleRangeMeters(vehicle);
+    const electric = vehicle.kind === 'electric' ? vehicle : null;
+    const words = WORDS[vehicle.kind];
     const name = (i: number) => stops[i % stops.length]?.name || `stop ${(i % stops.length) + 1}`;
     const between = (leg: number) => `between ${name(leg)} and ${name(leg + 1)}`;
     const plan = this.plan();
     const legs = this.route.route()?.legs;
     // The start fills the tank anyway, and the end of a one-way trip is too late to matter.
     const fillable = settings.roundTrip ? stops.slice(1) : stops.slice(1, -1);
+    /** How long a charge takes there; '' for a car that burns fuel. */
+    const charge = (remaining: number) => {
+      if (!electric) return '';
+      const minutes = estimateChargeMinutes(electric, remaining);
+      const arrive = `arriving with about ${percent(remaining / meters)}`;
+      return minutes
+        ? `About ${minutes} min to charge to ${percent(CHARGE_TO)} (estimated), ${arrive}.`
+        : `No charge needed yet (estimated), ${arrive}.`;
+    };
+    const arrivals = new Map(
+      plan?.marked.map(({ stopIndex, remainingMeters }) => [stopIndex, remainingMeters]),
+    );
     return {
-      summary:
-        `Range: about ${formatDistance(meters)} on a full tank. You are assumed to start full ` +
-        `and to fill up only where you say or where suggested.`,
-      otherMpg: settings.mpg === vehicle.mpg ? null : { trip: settings.mpg, vehicle: vehicle.mpg },
+      words,
+      summary: electric
+        ? `Range: about ${formatDistance(meters)} on a full battery. You are assumed to start ` +
+          `full, and to charge to ${percent(CHARGE_TO)} only where you say or where suggested.`
+        : `Range: about ${formatDistance(meters)} on a full tank. You are assumed to start full ` +
+          `and to fill up only where you say or where suggested.`,
+      estimateNote: electric
+        ? 'Range and charge times are estimates: weather, speed, hills and the charger all change them. Charge times assume a fast charger that matches your car’s peak power.'
+        : '',
+      abrp: electric ? abetterRoutePlannerUrl(stops, settings) : null,
+      otherMpg:
+        vehicle.kind === 'fuel' && settings.mpg !== vehicle.mpg
+          ? { trip: settings.mpg, vehicle: vehicle.mpg }
+          : null,
       longLegs: (plan?.longLegs ?? []).map((index) => ({
         index,
         text:
@@ -229,26 +300,33 @@ export class VehiclePanel {
       })),
       suggestions: (plan?.suggestions ?? []).map((at) => {
         const far = `about ${formatDistance(at.distanceMeters)} from the start`;
+        const text = at.atStop
+          ? `${words.verb} at ${name(at.legIndex)}, ${far}, before driving on to ${name(at.legIndex + 1)}.`
+          : `${words.verb} ${far}, ${between(at.legIndex)}.`;
         return {
           at,
           where: `at ${formatDistance(at.distanceMeters)}`,
           stop: at.atStop ? { id: stops[at.legIndex].id, name: name(at.legIndex) } : null,
-          text: at.atStop
-            ? `Fill up at ${name(at.legIndex)}, ${far}, before driving on to ${name(at.legIndex + 1)}.`
-            : `Fill up ${far}, ${between(at.legIndex)}.`,
+          text: `${text} ${charge(at.remainingMeters)}`.trim(),
         };
       }),
       hasPoints: !!plan?.suggestions.some((at) => !at.atStop),
-      stops: fillable.map((stop, i) => ({
-        id: stop.id,
-        name: stop.name || `stop ${i + 2}`,
-        refuel: !!stop.refuel,
-      })),
+      stops: fillable.map((stop, i) => {
+        const remaining = arrivals.get(i + 1);
+        return {
+          id: stop.id,
+          name: stop.name || `stop ${i + 2}`,
+          refuel: !!stop.refuel,
+          time: remaining === undefined ? '' : charge(remaining),
+        };
+      }),
     };
   });
 
   protected readonly status = computed(() => {
-    if (!this.vehicles.selected() || !this.store.trip()) return '';
+    const vehicle = this.vehicles.selected();
+    if (!vehicle || !this.store.trip()) return '';
+    const { stop } = WORDS[vehicle.kind];
     const plan = this.plan();
     let found: string;
     if (!plan) {
@@ -261,10 +339,10 @@ export class VehiclePanel {
     } else {
       const count = plan.suggestions.length;
       found = !count
-        ? 'No fuel stop needed.'
+        ? `No ${stop} needed.`
         : plan.truncated
-          ? `More than ${count} fuel stops needed; the first ${count} are listed.`
-          : `${count} fuel ${count === 1 ? 'stop' : 'stops'} suggested.`;
+          ? `More than ${count} ${stop}s needed; the first ${count} are listed.`
+          : `${count} ${stop}${count === 1 ? '' : 's'} suggested.`;
     }
     return `${this.added()} ${found}`.trim();
   });
@@ -273,7 +351,7 @@ export class VehiclePanel {
     this.added.set('');
     this.vehicles.select(id);
     const vehicle = this.vehicles.selected();
-    if (vehicle) this.useMpg(vehicle.mpg);
+    if (vehicle?.kind === 'fuel') this.useMpg(vehicle.mpg);
   }
 
   protected open(vehicle: Vehicle | null): void {
@@ -282,7 +360,7 @@ export class VehiclePanel {
 
   protected save(draft: VehicleDraft): void {
     const vehicle = this.vehicles.save(draft, this.editing()!.vehicle?.id);
-    this.useMpg(vehicle.mpg);
+    if (vehicle.kind === 'fuel') this.useMpg(vehicle.mpg);
     this.close();
   }
 
@@ -314,17 +392,18 @@ export class VehiclePanel {
   /** For a suggestion at a stop already on the route. */
   protected fillUpAt(stopId: string, name: string): void {
     this.setRefuel(stopId, true);
-    this.added.set(`You now fill up at ${name}.`);
+    this.added.set(`You now ${this.words().verb.toLowerCase()} at ${name}.`);
     // The list is rebuilt, without this button.
     this.focus('.status');
   }
 
   protected add({ legIndex, location }: RefuelSuggestion): void {
-    const stopId = this.store.addStop({ name: PLACEHOLDER, location, refuel: true }, legIndex + 1);
-    this.added.set('Fuel stop added.');
+    const { placeholder } = this.words();
+    const stopId = this.store.addStop({ name: placeholder, location, refuel: true }, legIndex + 1);
+    this.added.set(`${placeholder} added.`);
     // The list is rebuilt for the new route.
     this.focus('.status');
-    void this.name(this.store.trip()!.id, stopId, location);
+    void this.name(this.store.trip()!.id, stopId, location, placeholder);
   }
 
   /** Focuses an element once drawn; with `ifLost`, only when the focused one has gone. */
@@ -339,13 +418,22 @@ export class VehiclePanel {
     );
   }
 
-  private async name(tripId: string, stopId: string, location: LngLat): Promise<void> {
+  private words() {
+    return WORDS[this.vehicles.selected()?.kind ?? 'fuel'];
+  }
+
+  private async name(
+    tripId: string,
+    stopId: string,
+    location: LngLat,
+    placeholder: string,
+  ): Promise<void> {
     const place = await this.geocoding.reverse(location).catch(() => null);
     const trip = this.store.trip();
     const stop = trip?.id === tripId ? trip.stops.find(({ id }) => id === stopId) : undefined;
     // Not if it has since been renamed.
-    if (!place || stop?.name !== PLACEHOLDER) return;
-    const name = `${PLACEHOLDER} near ${place.name}`.slice(0, TRIP_LIMITS.name);
+    if (!place || stop?.name !== placeholder) return;
+    const name = `${placeholder} near ${place.name}`.slice(0, TRIP_LIMITS.name);
     this.store.updateStop(stopId, { name });
   }
 }

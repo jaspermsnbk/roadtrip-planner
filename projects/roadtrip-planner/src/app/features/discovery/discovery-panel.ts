@@ -1,5 +1,5 @@
 import { Component, computed, ElementRef, inject, signal, viewChild } from '@angular/core';
-import type { PoiCategory } from '@roadtrip/core';
+import { CHARGER_TYPES, type ChargerType, type PoiCategory } from '@roadtrip/core';
 import { Button } from '../../ui/button';
 import { Checkbox } from '../../ui/checkbox';
 import { InputNumber } from '../../ui/input-number';
@@ -7,7 +7,7 @@ import { Panel } from '../../ui/panel';
 import { Select } from '../../ui/select';
 import { RouteState } from '../route-builder/route-state';
 import { TripStore } from '../trips/trip-store';
-import { CATEGORY_LABELS, PRACTICAL, SIGHTS } from './discovery';
+import { CATEGORY_LABELS, CHARGER_LABELS, PRACTICAL, SIGHTS } from './discovery';
 import { DiscoveryResult } from './discovery-result';
 import { DiscoveryState } from './discovery-state';
 import { LodgingLinks } from './lodging-links';
@@ -31,6 +31,31 @@ import { LodgingLinks } from './lodging-links';
                 />
               }
             </div>
+          </fieldset>
+        }
+        @if (state.categories().includes('charging')) {
+          <fieldset>
+            <legend class="mb-1 text-sm font-medium">Charger types</legend>
+            <p class="text-muted-color mb-1 text-xs">
+              With none ticked, every type is shown. Listings come from OpenStreetMap and can be
+              incomplete or out of date.
+            </p>
+            <div class="grid grid-cols-2 gap-1">
+              @for (type of chargerTypes; track type) {
+                <app-checkbox
+                  [label]="chargerLabels[type]"
+                  [checked]="state.chargerTypes().includes(type)"
+                  (checkedChange)="toggleCharger(type, $event)"
+                />
+              }
+            </div>
+            @if (state.chargerTypes().length) {
+              <app-checkbox
+                class="mt-1"
+                label="Also chargers with no type listed"
+                [(checked)]="state.unlistedChargers"
+              />
+            }
           </fieldset>
         }
         <app-select label="Search within" [options]="buffers" [(value)]="state.bufferMiles" />
@@ -73,6 +98,9 @@ import { LodgingLinks } from './lodging-links';
             }
             @if (state.incomplete()) {
               <p>Part of the route could not be searched. Search again to try the whole of it.</p>
+            }
+            @if (state.filteredOut(); as hidden) {
+              <p>Chargers hidden by the charger type filter: {{ hidden }}.</p>
             }
             @if (truncatedNotice(); as notice) {
               <p>{{ notice }}</p>
@@ -120,6 +148,8 @@ export class DiscoveryPanel {
     { legend: 'Sights', categories: SIGHTS },
     { legend: 'Practical stops', categories: PRACTICAL },
   ];
+  protected readonly chargerTypes = CHARGER_TYPES;
+  protected readonly chargerLabels = CHARGER_LABELS;
   protected readonly buffers = ['1', '3', '10'].map((value) => ({
     value,
     label: `${value} mi of the route`,
@@ -168,6 +198,12 @@ export class DiscoveryPanel {
   protected toggle(category: PoiCategory, checked: boolean): void {
     this.state.categories.update((categories) =>
       checked ? [...categories, category] : categories.filter((other) => other !== category),
+    );
+  }
+
+  protected toggleCharger(type: ChargerType, checked: boolean): void {
+    this.state.chargerTypes.update((types) =>
+      checked ? [...types, type] : types.filter((other) => other !== type),
     );
   }
 

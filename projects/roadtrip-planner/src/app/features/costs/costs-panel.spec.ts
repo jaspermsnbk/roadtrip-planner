@@ -6,6 +6,7 @@ import { FUEL_PRICE_PROVIDER } from '../../providers/fuel-price.provider';
 import { ROUTING_PROVIDER } from '../../providers/routing.provider';
 import { TOLL_PROVIDER } from '../../providers/toll.provider';
 import { DENVER, MOAB, VEGAS, setUp } from '../route-builder/test-setup.spec-helper';
+import { VehicleStore } from '../vehicles/vehicle-store';
 import { CostsPanel } from './costs-panel';
 
 describe('CostsPanel', () => {
@@ -55,6 +56,27 @@ describe('CostsPanel', () => {
 
     await type('Your fuel price per gallon (optional)', '');
     expect(store.trip()!.settings.fuelPricePerGallon).toBeNull();
+  });
+
+  it('does not price fuel for an electric vehicle', async () => {
+    const { store, host, text, fixture } = await render();
+    store.addStop(DENVER);
+    store.addStop(MOAB);
+    await vi.waitFor(() => expect(text()).toContain('Fuel (estimated)'));
+    TestBed.inject(VehicleStore).save({
+      kind: 'electric',
+      name: 'EV',
+      rangeMiles: 250,
+      batteryKwh: 70,
+      maxChargeKw: 150,
+      connectors: ['nacs'],
+    });
+    await fixture.whenStable();
+    expect(text()).toContain('ChargingNot estimated');
+    expect(text()).toContain('Total without charging');
+    expect(text()).toContain('charging not estimated');
+    expect(text()).not.toContain('Fuel');
+    expect(host.textContent).not.toContain('miles per US gallon');
   });
 
   /** A routing service whose one leg is wholly tolled, of the given length. */

@@ -131,6 +131,8 @@ A leg is priced where it starts. The default fuel economy of 25 mpg is an unsour
 
 Save a vehicle (mpg and tank size) under "Vehicle and range" to flag legs longer than its range and get points to fill up at. It assumes you start full and fill up only at stops you tick and at those points, suggested at 90% of range. A stop reached nearly empty is marked as the place to fill up; other points are on the route, not known gas stations. Vehicles are saved in this browser only, and are not part of trip files or share links.
 
+An electric vehicle takes a range, battery size, peak charging power and connectors instead. Charging is assumed to end at 80%, and charge times are estimates that assume a fast charger matching the car's power and an average of 65% of its peak. Chargers come from OpenStreetMap through the places search ("EV chargers" under "Along the way"); listings can be incomplete or out of date. Charging costs are not estimated. "A Better Route Planner" links send the stops to that site in the URL; the format is not documented by them and may change.
+
 ## Share links
 
 "Create share link" in the planner puts the whole trip, compressed, in the part of the address after `#`, which browsers do not send to servers. No server or account is involved, and the link opens a read-only view.

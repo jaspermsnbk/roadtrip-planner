@@ -115,3 +115,24 @@ function appleMapsUrl(points: readonly Waypoint[]): string {
   for (const point of points.slice(1, -1)) params.append('waypoint', coordinates(point));
   return `https://maps.apple.com/directions?${params}`;
 }
+
+/**
+ * Opens the trip's stops in A Better Route Planner, which does the full EV routing. Undocumented by
+ * them: their web app reads a `destinations` JSON list (read from its code 2026-12-20). The car is
+ * chosen there. Fewer than two stops give null.
+ */
+export function abetterRoutePlannerUrl(
+  stops: readonly (Waypoint & { readonly name?: string })[],
+  { roundTrip = false }: Pick<NavigationOptions, 'roundTrip'> = {},
+): string | null {
+  if (stops.length < 2) return null;
+  const destinations = (roundTrip ? [...stops, stops[0]] : stops).map(
+    ({ name, location: { lat, lng } }) => ({
+      address: name ?? '',
+      lat: Number(lat.toFixed(6)),
+      lon: Number(lng.toFixed(6)),
+    }),
+  );
+  const params = new URLSearchParams({ destinations: JSON.stringify(destinations) });
+  return `https://abetterrouteplanner.com/?${params}`;
+}

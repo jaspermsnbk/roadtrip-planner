@@ -1,4 +1,5 @@
 import {
+  abetterRoutePlannerUrl,
   GOOGLE_MAPS_MOBILE_BROWSER_MAX_WAYPOINTS,
   navigationLinks,
   overnightDayEnds,
@@ -120,5 +121,28 @@ describe('navigationLinks', () => {
 
   it('takes overnight stops as day ends', () => {
     expect(overnightDayEnds([{ overnight: false }, { overnight: true }])).toEqual([1]);
+  });
+});
+
+describe('abetterRoutePlannerUrl', () => {
+  const stops = [
+    { name: 'A & B', location: { lat: 39.1234567, lng: -104.5 } },
+    { name: 'Moab', location: { lat: 38.5, lng: -109.5 } },
+  ];
+  const destinations = (url: string | null) =>
+    JSON.parse(new URL(url!).searchParams.get('destinations')!) as unknown[];
+
+  it('lists the stops in order, and the start again for a loop', () => {
+    const url = abetterRoutePlannerUrl(stops);
+    expect(url).toMatch(/^https:\/\/abetterrouteplanner\.com\/\?destinations=/);
+    expect(destinations(url)).toEqual([
+      { address: 'A & B', lat: 39.123457, lon: -104.5 },
+      { address: 'Moab', lat: 38.5, lon: -109.5 },
+    ]);
+    expect(destinations(abetterRoutePlannerUrl(stops, { roundTrip: true }))).toHaveLength(3);
+  });
+
+  it('needs two stops', () => {
+    expect(abetterRoutePlannerUrl(stops.slice(1))).toBeNull();
   });
 });

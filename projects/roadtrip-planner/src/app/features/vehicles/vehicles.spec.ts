@@ -153,4 +153,48 @@ describe('vehicles', () => {
     expect(store.trip()!.stops[1].refuel).toBe(true);
     await vi.waitFor(() => expect(text()).toContain('No fuel stop needed.'));
   });
+
+  it('plans charging for an electric vehicle, with estimated times and a link out', async () => {
+    const { store, host, text, press, type, fixture } = await render();
+    store.addStop(DENVER);
+    store.addStop(MOAB);
+    store.addStop(VEGAS);
+    store.updateSettings({ mpg: 31 });
+    await press('Add vehicle');
+    const select = host.querySelector('select')!;
+    select.value = 'electric';
+    select.dispatchEvent(new Event('change'));
+    await fixture.whenStable();
+    await type('Vehicle name', 'Ioniq');
+    await type('Range on a full battery (miles)', '200');
+    await type('Usable battery (kWh)', '75');
+    await type('Peak charging power (kW)', '150');
+    await press('Save vehicle');
+    expect(text()).toContain('Tick at least one connector.');
+    host.querySelector<HTMLInputElement>('.connectors input')!.click();
+    await press('Save vehicle');
+
+    expect(TestBed.inject(VehicleStore).selected()).toMatchObject({
+      kind: 'electric',
+      rangeMiles: 200,
+      connectors: ['ccs'],
+    });
+    // An electric vehicle has no mpg to give the trip.
+    expect(store.trip()!.settings.mpg).toBe(31);
+    expect(text()).not.toContain('mpg');
+    expect(text()).toContain('Range: about 200 mi on a full battery.');
+    await vi.waitFor(() => expect(text()).toContain('charging stop'));
+    expect(text()).toMatch(/Charge about .* min to charge to 80% \(estimated\)/);
+
+    const link = host.querySelector<HTMLAnchorElement>('a')!;
+    expect(link.href).toContain('https://abetterrouteplanner.com/?destinations=');
+    expect(link.rel).toBe('noopener noreferrer');
+
+    const box = host.querySelector<HTMLInputElement>('details input[type=checkbox]')!;
+    expect(box.parentElement!.textContent).toContain('Charge at Moab');
+    box.click();
+    await fixture.whenStable();
+    expect(store.trip()!.stops[1].refuel).toBe(true);
+    await vi.waitFor(() => expect(host.querySelector('details p')!.textContent).toContain('estimated'));
+  });
 });

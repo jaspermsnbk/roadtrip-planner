@@ -179,3 +179,38 @@ describe('OverpassPoiProvider', () => {
     });
   });
 });
+
+describe('OverpassPoiProvider charging stations', () => {
+  const charging = { ...query, categories: ['charging' as const] };
+  const station = (id: number, tags: Record<string, string>) =>
+    node(id, { amenity: 'charging_station', ...tags });
+
+  it('reads the connectors and the highest power listed', async () => {
+    const { send, pois } = provider({
+      elements: [
+        station(1, {
+          operator: 'Volts',
+          'socket:type1_combo': '4',
+          'socket:tesla_supercharger': 'yes',
+          'socket:chademo': 'no',
+          'socket:type1': '0',
+          'socket:type1_combo:output': '50 kW;150kW',
+          'charging_station:output': '350 kW',
+          'socket:type2:output': '22000 W',
+        }),
+        station(2, {}),
+        station(3, { motorcar: 'no', bicycle: 'yes' }),
+      ],
+    });
+    const [full, bare, ...rest] = (await pois.search(charging)).pois;
+    expect(full).toMatchObject({ name: 'Volts', connectors: ['ccs', 'nacs'], maxKw: 350 });
+    expect(bare).toEqual({
+      id: 'node/2',
+      name: 'EV charger',
+      category: 'charging',
+      location: { lng: -109.6, lat: 38.6 },
+    });
+    expect(rest).toEqual([]);
+    expect(sent(send)).toContain('nwr["amenity"~"^(charging_station)$"](around:');
+  });
+});

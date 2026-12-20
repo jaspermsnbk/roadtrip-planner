@@ -1,6 +1,6 @@
 import { afterRenderEffect, Component, computed, ElementRef, inject, input } from '@angular/core';
 import { formatDistance, formatDuration } from '../route-builder/format';
-import { CATEGORY_LABELS } from './discovery';
+import { CATEGORY_LABELS, chargerSummary } from './discovery';
 import { DiscoveryState, type Result } from './discovery-state';
 
 /** One place found along the route. */
@@ -24,6 +24,9 @@ import { DiscoveryState, type Result } from './discovery-state';
       </button>
       <p class="text-muted-color text-xs">{{ category() }} · {{ detour() }}</p>
       <p class="text-muted-color text-xs break-words">{{ distances() }}</p>
+      @if (charger(); as charger) {
+        <p class="text-muted-color text-xs break-words">{{ charger }}</p>
+      }
       @if (result().poi.website; as url) {
         <a
           class="text-primary inline-block min-h-6 text-xs break-all underline"
@@ -68,6 +71,10 @@ export class DiscoveryResult {
   protected readonly distances = computed(() => {
     const { offsetMeters, fromPreviousMeters, previousStop } = this.result();
     return `${formatDistance(offsetMeters)} off route, ${formatDistance(fromPreviousMeters)} after ${previousStop}`;
+  });
+  protected readonly charger = computed(() => {
+    const { poi } = this.result();
+    return poi.category === 'charging' ? chargerSummary(poi) : '';
   });
   protected readonly domain = computed(() => {
     const url = this.result().poi.website;
