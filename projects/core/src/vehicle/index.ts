@@ -1,2 +1,3 @@
-// Owned by T14. Export the module’s public API from here.
-export {};
+/** Vehicle profiles and the range they give. See `planRefuels`. */
+export * from './range';
+export * from './vehicle';
