@@ -192,4 +192,4 @@ Production builds are an installable PWA with `@angular/service-worker` (`ngsw-c
 | `pnpm test:server` | Type-check and test the server                                                                                                                    |
 | `pnpm e2e`         | Playwright and axe in installed Google Chrome, at 1280px and 360px. `E2E_PORT` sets the port (default 4300); give each parallel worktree its own. |
 
-In e2e specs import `test` from `./fixtures`: it blocks all non-localhost requests. To build a route, call `stubServices(page)` from `e2e/stubs.ts` before `goto`: it answers geocoding (the places in `PLACES`) and routing, and returns the route requests made.
+In e2e specs import `test` from `./fixtures`: it blocks all non-localhost requests and marks the first-run tutorial (`features/tutorial`) as seen. Its step texts quote on-screen labels: change them together. To build a route, call `stubServices(page)` from `e2e/stubs.ts` before `goto`: it answers geocoding (the places in `PLACES`) and routing, and returns the route requests made.

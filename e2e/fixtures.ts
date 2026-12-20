@@ -12,7 +12,21 @@ const BLANK_STYLE = {
  * Keeps a context on localhost. A request for a map tile is recorded in `tiles`, since it would
  * otherwise fail without a test noticing.
  */
-async function isolate(context: BrowserContext, tiles: string[]): Promise<void> {
+async function isolate(
+  context: BrowserContext,
+  tiles: string[],
+  tutorialSeen: boolean,
+): Promise<void> {
+  if (tutorialSeen) {
+    // The first-visit tutorial would cover the app. `tutorial.spec.ts` turns this off.
+    await context.addInitScript(() => {
+      try {
+        localStorage.setItem('roadtrip:tutorial-seen', '1');
+      } catch {
+        // A blank page has no storage.
+      }
+    });
+  }
   await context.route(
     (url) => url.hostname !== 'localhost',
     (route) => route.abort(),
@@ -30,14 +44,15 @@ async function isolate(context: BrowserContext, tiles: string[]): Promise<void> 
  * service, and a test that asks for a map tile fails. Stub the services a test needs with
  * `page.route`. Contexts made with `browser.newContext` are covered too.
  */
-export const test = base.extend<{ isolation: void }>({
+export const test = base.extend<{ isolation: void; tutorialSeen: boolean }>({
+  tutorialSeen: [true, { option: true }],
   isolation: [
-    async ({ browser }, use) => {
+    async ({ browser, tutorialSeen }, use) => {
       const tiles: string[] = [];
       const newContext = browser.newContext;
       browser.newContext = async (options) => {
         const context = await newContext.call(browser, options);
-        await isolate(context, tiles);
+        await isolate(context, tiles, tutorialSeen);
         return context;
       };
       try {

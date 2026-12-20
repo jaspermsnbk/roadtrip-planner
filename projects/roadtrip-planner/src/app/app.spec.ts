@@ -3,9 +3,12 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { App } from './app';
 import { routes } from './app.routes';
+import { TUTORIAL_SEEN_KEY } from './features/tutorial/help';
 
 describe('App', () => {
   beforeEach(() => {
+    // Keeps the first-visit tutorial out of these tests.
+    localStorage.setItem(TUTORIAL_SEEN_KEY, '1');
     TestBed.configureTestingModule({ providers: [provideRouter(routes)] });
   });
 
