@@ -1,15 +1,19 @@
+import type { Provider } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { PerMileTollProvider, ProviderError, RegionalFuelPriceProvider } from '@roadtrip/core';
 import { FakeFuelPriceProvider, FakeTollProvider } from '@roadtrip/core/testing';
 import { FUEL_PRICE_PROVIDER } from '../../providers/fuel-price.provider';
+import { ROUTING_PROVIDER } from '../../providers/routing.provider';
 import { TOLL_PROVIDER } from '../../providers/toll.provider';
 import { DENVER, MOAB, setUp } from '../route-builder/test-setup.spec-helper';
 import { CostsPanel } from './costs-panel';
 
 describe('CostsPanel', () => {
-  async function render() {
+  async function render(...providers: Provider[]) {
     const context = await setUp(
       { provide: FUEL_PRICE_PROVIDER, useValue: new FakeFuelPriceProvider(4) },
       { provide: TOLL_PROVIDER, useValue: new FakeTollProvider(10) },
+      ...providers,
     );
     const fixture = TestBed.createComponent(CostsPanel);
     const host: HTMLElement = fixture.nativeElement;
@@ -51,6 +55,65 @@ describe('CostsPanel', () => {
 
     await type('Your fuel price per gallon (optional)', '');
     expect(store.trip()!.settings.fuelPricePerGallon).toBeNull();
+  });
+
+  /** A routing service whose one leg is wholly tolled, of the given length. */
+  const tolledRouting = (miles: number, tollLengthKnown = true): Provider => {
+    const distanceMeters = miles * 1609.344;
+    const leg = {
+      distanceMeters,
+      durationSeconds: 3600,
+      geometry: [[DENVER.location.lng, DENVER.location.lat] as const],
+      hasTolls: true,
+      ...(tollLengthKnown ? { tollDistanceMeters: distanceMeters } : {}),
+    };
+    const route = async () => ({ ...leg, legs: [leg] });
+    return { provide: ROUTING_PROVIDER, useValue: { route } };
+  };
+
+  it('never shows a negative zero for the stop costs of a leg', async () => {
+    // A length for which total - fuel - tolls is a tiny negative number.
+    const fuel = (miles: number) => ((miles * 1609.344) / 1609.344 / 25) * 3.098;
+    const tolls = (miles: number) => ((miles * 1609.344) / 1609.344) * 0.106;
+    const miles = Array.from({ length: 581 }, (_, i) => i + 20).find(
+      (m) => fuel(m) + tolls(m) - fuel(m) - tolls(m) < 0,
+    )!;
+    expect(miles).toBeDefined();
+    const { store, text } = await render(
+      tolledRouting(miles),
+      { provide: FUEL_PRICE_PROVIDER, useValue: new RegionalFuelPriceProvider() },
+      { provide: TOLL_PROVIDER, useValue: new PerMileTollProvider() },
+    );
+    store.addStop(DENVER);
+    store.addStop(MOAB);
+    await vi.waitFor(() => expect(text()).toContain('stops $0.00'));
+    expect(text()).not.toContain('-$');
+    expect(text()).toContain('Each leg is priced where it starts');
+    expect(text()).toContain('bridge and tunnel tolls can be badly underestimated');
+  });
+
+  it('gives both reasons when neither fuel nor tolls can be estimated', async () => {
+    const getPrice = () => Promise.reject(new ProviderError('unavailable', 'down'));
+    const { store, text } = await render(
+      tolledRouting(100, false),
+      { provide: FUEL_PRICE_PROVIDER, useValue: { getPrice } },
+      { provide: TOLL_PROVIDER, useValue: new PerMileTollProvider() },
+    );
+    store.addStop(DENVER);
+    store.addStop(MOAB);
+    await vi.waitFor(() => expect(text()).toContain('tolls whose length is unknown'));
+    expect(text()).toContain('No fuel price is available');
+  });
+
+  it('keeps the focus in the form when an edit is cancelled', async () => {
+    const { store, host, fixture, press } = await render();
+    document.body.append(host);
+    store.addStop({ ...DENVER, costs: [{ id: 'a', category: 'food', amount: 5 }] });
+    await fixture.whenStable();
+    await press('Edit Food $5.00, Denver');
+    await press('Cancel');
+    expect((document.activeElement as HTMLInputElement).type).toBe('number');
+    host.remove();
   });
 
   it('rejects settings the trip cannot hold', async () => {

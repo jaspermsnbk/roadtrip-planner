@@ -42,6 +42,8 @@ export interface CostAmounts {
   readonly tolls: number | null;
   /** Hand-entered costs by category. */
   readonly entered: Readonly<Record<CostCategory, number>>;
+  /** The sum of `entered`. */
+  readonly enteredTotal: number;
   /** Everything known: leaves out a null fuel or tolls. */
   readonly total: number;
 }
@@ -112,7 +114,8 @@ const plus = (a: number | null, b: number | null) => (a === null || b === null ?
 
 function withTotal({ fuel, tolls, entered, distanceMeters }: Slice): CostPeriod {
   const byHand = COST_CATEGORIES.reduce((sum, category) => sum + entered[category], 0);
-  return { fuel, tolls, entered, distanceMeters, total: (fuel ?? 0) + (tolls ?? 0) + byHand };
+  const total = (fuel ?? 0) + (tolls ?? 0) + byHand;
+  return { fuel, tolls, entered, enteredTotal: byHand, distanceMeters, total };
 }
 
 /** The cost engine. Pure: prices are fetched beforehand with `priceRoute`. */
@@ -205,6 +208,7 @@ export function estimateCosts({ trip, route, prices, dayEndsMeters }: CostInput)
     fuel: whole.fuel,
     tolls: whole.tolls,
     entered,
+    enteredTotal: whole.enteredTotal,
     total: whole.total,
     perTraveler: whole.total / settings.travelers,
     periodKind,

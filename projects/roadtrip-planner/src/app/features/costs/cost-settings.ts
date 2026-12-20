@@ -25,6 +25,9 @@ const PROBLEMS: Record<Field, string> = {
         [error]="errors().mpg ?? null"
         (valueChange)="save('mpg', $event)"
       />
+      <p class="text-muted-color">
+        The starting value of 25 is an assumption, not a sourced figure. Enter your car’s.
+      </p>
       <app-input-number
         label="Your fuel price per gallon (optional)"
         [min]="0"

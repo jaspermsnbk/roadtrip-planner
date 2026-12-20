@@ -60,6 +60,19 @@ describe('estimateCosts', () => {
     expect(periods.map(({ total }) => Math.round(total))).toEqual([121, 62]);
   });
 
+  it('adds up entered costs without a rounding residue from fuel and tolls', async () => {
+    const two = trip({}, [], []);
+    for (let miles = 20; miles <= 600; miles++) {
+      const tolled = leg(miles, { hasTolls: true, tollDistanceMeters: miles * METERS_PER_MILE });
+      const { periods, enteredTotal } = await estimateTripCost(
+        two,
+        { legs: [tolled] },
+        { fuel: new RegionalFuelPriceProvider(), toll: new PerMileTollProvider() },
+      );
+      expect([enteredTotal, periods[0].enteredTotal]).toEqual([0, 0]);
+    }
+  });
+
   it('breaks down by day, splitting legs by distance', async () => {
     const dayEndsMeters = [150 * METERS_PER_MILE];
     const { periods, periodKind, total } = await estimateTripCost(three, route, providers, {
@@ -158,6 +171,21 @@ describe('bundled estimates', () => {
     ['Miami', -80.19, 25.76, 'east-coast'],
     ['Atlanta', -84.39, 33.75, 'east-coast'],
     ['Pittsburgh', -79.99, 40.44, 'east-coast'],
+    ['El Paso', -106.49, 31.76, 'gulf-coast'],
+    ['Laredo', -99.51, 27.51, 'gulf-coast'],
+    ['McAllen', -98.23, 26.2, 'gulf-coast'],
+    ['Brownsville', -97.5, 25.9, 'gulf-coast'],
+    ['Key West', -81.78, 24.56, 'east-coast'],
+    ['Nantucket', -70.1, 41.28, 'east-coast'],
+    ['Niagara Falls NY', -79.04, 43.09, 'east-coast'],
+    ['Sault Ste. Marie MI', -84.35, 46.49, 'midwest'],
+    ['Yuma', -114.62, 32.69, 'west-coast'],
+    ['Juneau', -134.42, 58.3, 'west-coast'],
+    ['Ketchikan', -131.65, 55.34, 'west-coast'],
+    ['Sitka', -135.33, 57.05, 'west-coast'],
+    ['Skagway', -135.31, 59.46, 'west-coast'],
+    ['Kodiak', -152.41, 57.79, 'west-coast'],
+    ['Whitehorse', -135.06, 60.72, 'us'],
     ['Toronto', -79.38, 43.65, 'us'],
     ['Paris', 2.35, 48.86, 'us'],
   ])('puts %s in its region', (_, lng, lat, region) => {
@@ -171,7 +199,9 @@ describe('bundled estimates', () => {
       pricePerGallon: 3.098,
       estimated: true,
       asOf: '2026-12-14',
-      source: expect.stringContaining('Rocky Mountain: U.S. Energy Information Administration'),
+      source: expect.stringContaining(
+        'Rocky Mountain regional average, regular gasoline: U.S. Energy',
+      ),
     });
   });
 

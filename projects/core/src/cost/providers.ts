@@ -20,12 +20,14 @@ function throwIfAborted(options?: RequestOptions): void {
 export class RegionalFuelPriceProvider implements FuelPriceProvider {
   async getPrice(location: LngLat, options?: RequestOptions): Promise<FuelPrice> {
     throwIfAborted(options);
-    const { name, pricePerGallon } = FUEL_PRICES.regions[fuelRegion(location)];
+    const region = fuelRegion(location);
+    const { name, pricePerGallon } = FUEL_PRICES.regions[region];
+    const average = region === 'us' ? 'U.S. national average' : `${name} regional average`;
     return {
       pricePerGallon,
       currency: 'USD',
       estimated: true,
-      source: `${name}: ${FUEL_PRICES.source}`,
+      source: `${average}, regular gasoline: ${FUEL_PRICES.source}`,
       asOf: FUEL_PRICES.asOf,
     };
   }

@@ -70,7 +70,7 @@ const EMPTY: Entry = { stopId: '', category: 'lodging', amount: null, label: '' 
         <div class="flex gap-2">
           <app-button type="submit" [label]="editing() ? 'Save cost' : 'Add cost'" />
           @if (editing()) {
-            <app-button label="Cancel" variant="secondary" (pressed)="reset()" />
+            <app-button label="Cancel" variant="secondary" (pressed)="cancel()" />
           }
         </div>
       </form>
@@ -181,7 +181,13 @@ export class StopCosts {
     this.reset();
   }
 
-  protected reset(): void {
+  protected cancel(): void {
+    this.reset();
+    // The Cancel button is gone.
+    this.focusAmount();
+  }
+
+  private reset(): void {
     // Keeps the stop and category, for entering several in a row.
     this.target.set(null);
     this.model.update(({ stopId, category }) => ({ ...EMPTY, stopId, category }));

@@ -125,7 +125,8 @@ export class CostsPanel {
     const sources = estimate.fuelSources.map(
       (price) =>
         `Fuel, estimated: ${formatMoney(price.pricePerGallon, price.currency, 3)} per gallon, ` +
-        `${price.source}${price.asOf ? `, ${price.asOf}` : ''}. Regions are approximate.`,
+        `${price.source}${price.asOf ? `, ${price.asOf}` : ''}. ` +
+        `Each leg is priced where it starts. Regions are approximate.`,
     );
     if (fuelPricePerGallon !== null && fuel !== null) {
       sources.push(`Fuel: your price, ${formatMoney(fuelPricePerGallon, currency, 3)} per gallon.`);
@@ -134,7 +135,8 @@ export class CostsPanel {
       sources.push(
         `Tolls, rough estimate: ${source.source}${source.asOf ? `, ${source.asOf}` : ''}, ` +
           `applied to the tolled distance the router reports. That distance is an upper bound ` +
-          `and can be far too long; other roads, bridges and tunnels charge different rates.`,
+          `and can be far too long. Ohio’s rate is among the lowest in the country, other ` +
+          `roads charge more, and flat bridge and tunnel tolls can be badly underestimated.`,
       );
     }
 
@@ -165,7 +167,7 @@ export class CostsPanel {
           formatDistance(period.distanceMeters),
           `fuel ${money(period.fuel)}`,
           `tolls ${money(period.tolls)}`,
-          `stops ${money(period.total - (period.fuel ?? 0) - (period.tolls ?? 0))}`,
+          `stops ${money(period.enteredTotal)}`,
         ].join(' · '),
       })),
       sources,
@@ -183,8 +185,11 @@ export class CostsPanel {
       const own = noFuel ? ` Enter your own fuel price in ${currency}.` : '';
       return `Built-in estimates are in US dollars only, so none is made in ${currency}.${own}`;
     }
-    return noTolls
-      ? 'This route has tolls whose length is unknown, so they are not estimated.'
-      : 'No fuel price is available. Enter your own below.';
+    return [
+      ...(noTolls
+        ? ['This route has tolls whose length is unknown, so they are not estimated.']
+        : []),
+      ...(noFuel ? ['No fuel price is available. Enter your own below.'] : []),
+    ].join(' ');
   }
 }
