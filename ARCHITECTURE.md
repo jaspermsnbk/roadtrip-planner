@@ -4,16 +4,16 @@ Scope is in `SPEC.md`, stack and design rules in `AGENTS.md`. This file says whe
 
 ## Layout
 
-| Path | Contents |
-|---|---|
-| `projects/core/src` | Pure TypeScript, imported as `@roadtrip/core`. No Angular, DOM or I/O. |
-| `projects/core/src/testing` | Fake providers, imported as `@roadtrip/core/testing`. |
-| `projects/roadtrip-planner/src/app` | The web app (static SPA). |
-| `app/features/<name>` | One folder per feature. |
-| `app/providers` | One file per external service: token and `provideX()`. |
-| `app/ui` | Wrappers around Optimus. Features import these, not `@openng/optimus-ui`. |
-| `app/map`, `app/config`, `app/theme` | Map context, runtime config, theme. |
-| `e2e` | Playwright specs, one file per feature. |
+| Path                                 | Contents                                                                  |
+| ------------------------------------ | ------------------------------------------------------------------------- |
+| `projects/core/src`                  | Pure TypeScript, imported as `@roadtrip/core`. No Angular, DOM or I/O.    |
+| `projects/core/src/testing`          | Fake providers, imported as `@roadtrip/core/testing`.                     |
+| `projects/roadtrip-planner/src/app`  | The web app (static SPA).                                                 |
+| `app/features/<name>`                | One folder per feature.                                                   |
+| `app/providers`                      | One file per external service: token and `provideX()`.                    |
+| `app/ui`                             | Wrappers around Optimus. Features import these, not `@openng/optimus-ui`. |
+| `app/map`, `app/config`, `app/theme` | Map context, runtime config, theme.                                       |
+| `e2e`                                | Playwright specs, one file per feature.                                   |
 
 ## Core contracts
 
@@ -25,20 +25,24 @@ Scope is in `SPEC.md`, stack and design rules in `AGENTS.md`. This file says whe
 - Treat any trip from outside (file, link, import) as untrusted: pass it through `parseTrip` from `trip-file`. See "Trip files and validation".
 - Changing a `Trip` field affects saved and shared data: bump `TRIP_SCHEMA_VERSION` once data exists in the wild.
 
+## Costs
+
+The engine is in core `cost`: `priceRoute(route, providers)` asks the providers for each leg's fuel price and toll, and the pure `estimateCosts` adds them to the hand-entered stop costs; `estimateTripCost` does both (for T11). The breakdown is by route leg unless `dayEndsMeters` (where each day ends along the route, from the start) is given. `RegionalFuelPriceProvider` and `PerMileTollProvider` use the bundled defaults.
+
 ## Trip store
 
 `TripStore` (`app/features/trips/trip-store.ts`, `providedIn` root) is the only way features read or change saved trips. Import it from lazy code only: it brings in Yjs.
 
-| Member | Notes |
-|---|---|
-| `trip()` | The open trip, an immutable `Trip`; null while loading or if storage failed. Loading picks the last opened trip and makes one if there is none. |
-| `trips()` | `TripSummary` list, newest trip first. `label` is the name, numbered when trips share one. |
-| `unsaved()` | True while a change has not reached storage. The switcher and trips page say so. |
-| `error()`, `ready` | Storage failure message; `ready` settles once loading ends. |
-| `createTrip`, `openTrip`, `renameTrip`, `deleteTrip`, `exportTrip`, `importTrip` | Async, run one at a time. Import always adds a new trip. |
-| `addStop(init, index?)`, `updateStop(id, patch)`, `moveStop(id, toIndex)`, `removeStop(id)` | Synchronous edits to the open trip. `toIndex` is where the stop ends up. |
-| `addLink` / `updateLink` / `removeLink`, `addCost` / `updateCost` / `removeCost` | By stop id. `updateStop` does not touch links or costs. |
-| `updateSettings(patch)`, `rename(name)` | |
+| Member                                                                                      | Notes                                                                                                                                           |
+| ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `trip()`                                                                                    | The open trip, an immutable `Trip`; null while loading or if storage failed. Loading picks the last opened trip and makes one if there is none. |
+| `trips()`                                                                                   | `TripSummary` list, newest trip first. `label` is the name, numbered when trips share one.                                                      |
+| `unsaved()`                                                                                 | True while a change has not reached storage. The switcher and trips page say so.                                                                |
+| `error()`, `ready`                                                                          | Storage failure message; `ready` settles once loading ends.                                                                                     |
+| `createTrip`, `openTrip`, `renameTrip`, `deleteTrip`, `exportTrip`, `importTrip`            | Async, run one at a time. Import always adds a new trip.                                                                                        |
+| `addStop(init, index?)`, `updateStop(id, patch)`, `moveStop(id, toIndex)`, `removeStop(id)` | Synchronous edits to the open trip. `toIndex` is where the stop ends up.                                                                        |
+| `addLink` / `updateLink` / `removeLink`, `addCost` / `updateCost` / `removeCost`            | By stop id. `updateStop` does not touch links or costs.                                                                                         |
+| `updateSettings(patch)`, `rename(name)`                                                     |                                                                                                                                                 |
 
 - Edits save themselves; there is no save call. A failed write sets `unsaved()` and is retried; a trip with unsaved changes stays in memory when another is opened. Export and delete work with storage full. `createTrip`, `importTrip` and `renameTrip` reject with `StorageError`. An edit that breaks the rules below throws `TripDataError` and changes nothing: catch it in forms. Wrap map longitudes to -180..180 (`lngLat.wrap()`), and give whole `visitMinutes`.
 - Editing calls throw if no trip is open. Editing a stop that no longer exists does nothing (adding to one throws).
@@ -55,11 +59,11 @@ Notes for later tickets:
 
 One document per trip (IndexedDB `roadtrip:trip:<id>`) and one index of summaries (`roadtrip:index`). Open tabs pass updates to each other over a `BroadcastChannel`. `trip-doc.ts` holds every read and write.
 
-| Root map | Contents |
-|---|---|
-| `meta` | `schemaVersion`, `id`, `name`, `createdAt`, `updatedAt` |
-| `settings` | One key per `TripSettings` field |
-| `stops` | Stop id to a map of the stop's fields, plus `order`, `links` and `costs`. The last two are maps from item id to a map of fields plus `order`. |
+| Root map   | Contents                                                                                                                                      |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `meta`     | `schemaVersion`, `id`, `name`, `createdAt`, `updatedAt`                                                                                       |
+| `settings` | One key per `TripSettings` field                                                                                                              |
+| `stops`    | Stop id to a map of the stop's fields, plus `order`, `links` and `costs`. The last two are maps from item id to a map of fields plus `order`. |
 
 - Deleted trip ids are kept in the index's `deleted` map, so that a concurrent save cannot list one again.
 - Order is the `order` string (fractional index, `order-key.ts`), ties broken by id; it is not part of `Trip`. Moving a stop rewrites only that key, so a move and an edit made at the same time both survive, and nothing is duplicated. Never use a `Y.Array` for stops.
@@ -78,18 +82,18 @@ One document per trip (IndexedDB `roadtrip:trip:<id>`) and one index of summarie
 
 **A panel.** Each planner slot is already placed: replace the contents of your component (`features/<name>/...`), keeping its class name and selector. `PlannerPage` should not need edits.
 
-| Slot | Owner |
-|---|---|
-| `TripSwitcher` | T02 |
-| `RoutePanel`, `RouteMapLayers` | T04 |
-| `StopSchedule` (`daily-legs/stop-schedule.ts`, input `stopId`; in each stop-list item) | T05 |
-| `DailyLegsPanel`, `OvernightMapLayers` | T05 |
-| `StopDetails` (input `stopId`; in each stop-list item, below `StopSchedule`) | T06 |
-| `CostsPanel` | T07 |
-| `DiscoveryPanel`, `DiscoveryMapLayers` | T08 |
-| `HandoffPanel` | T09 |
-| `SharePanel` | T10 |
-| `VehiclePanel` (empty until v2) | T14, T15 |
+| Slot                                                                                   | Owner    |
+| -------------------------------------------------------------------------------------- | -------- |
+| `TripSwitcher`                                                                         | T02      |
+| `RoutePanel`, `RouteMapLayers`                                                         | T04      |
+| `StopSchedule` (`daily-legs/stop-schedule.ts`, input `stopId`; in each stop-list item) | T05      |
+| `DailyLegsPanel`, `OvernightMapLayers`                                                 | T05      |
+| `StopDetails` (input `stopId`; in each stop-list item, below `StopSchedule`)           | T06      |
+| `CostsPanel`                                                                           | T07      |
+| `DiscoveryPanel`, `DiscoveryMapLayers`                                                 | T08      |
+| `HandoffPanel`                                                                         | T09      |
+| `SharePanel`                                                                           | T10      |
+| `VehiclePanel` (empty until v2)                                                        | T14, T15 |
 
 Use `<app-panel heading="...">` for the side-panel section.
 
@@ -105,13 +109,13 @@ Use `<app-panel heading="...">` for the side-panel section.
 
 **A UI wrapper.** One file per wrapper, `app/ui/<name>.ts`, with its spec beside it; no barrel file. So that parallel tickets do not both create one, only the named owner adds these; later tickets import them.
 
-| Wrapper | Owner |
-|---|---|
-| `button`, `panel` | T01 (done) |
-| `input-text`, `dialog` | T02 (done) |
-| `autocomplete`, `toggle`, `input-number`, `select` | T04 |
-| `textarea` | T06 |
-| `checkbox` | T08 |
+| Wrapper                                            | Owner      |
+| -------------------------------------------------- | ---------- |
+| `button`, `panel`                                  | T01 (done) |
+| `input-text`, `dialog`                             | T02 (done) |
+| `autocomplete`, `toggle`, `input-number`, `select` | T04        |
+| `textarea`                                         | T06        |
+| `checkbox`                                         | T08        |
 
 The T04 wrappers are on native elements, like `dialog`, to keep `CommonModule` out of the bundle: `Autocomplete<T>` (`[(query)]`, `options`, `optionLabel`, `status`, `(selected)`), `Toggle` (`[(checked)]`), `InputNumber` (`[(value)]`, `number | null`) and `Select` (`[(value)]`, `options` of `{ value, label }`). The last three also work with `[formField]`, and emit `touch` on blur. None needs a theme beyond `inputtext`.
 
@@ -123,12 +127,12 @@ A wrapper not listed is named after the ticket's need (`ui/date-picker.ts`); tel
 
 `RouteState` (`app/features/route-builder/route-state.ts`, root, lazy code only) is how features read the route. Do not call the routing provider's `route` yourself for the trip's own path.
 
-| Member | Notes |
-|---|---|
-| `route()` | `RouteResult` for the open trip's current stops, or null (fewer than two stops, loading, failed). `legs[i]` starts at `trip().stops[i]`; in a round trip the last leg returns to the first stop. |
-| `status()`, `error()`, `retry()` | `idle`, `loading`, `ready` or `error`, with a user-facing message. The route panel already shows these. |
-| `drawnRoute()` | For map drawing only: keeps the previous line while the next loads, so it may not match the stops. |
-| `selectedStop()`, `selectedStopId()`, `selectStop(id \| null)` | Shared by the list and markers. A removed stop or one from another trip reads as null. Selecting scrolls its row into view and pans the map if it is out of sight. |
+| Member                                                         | Notes                                                                                                                                                                                            |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `route()`                                                      | `RouteResult` for the open trip's current stops, or null (fewer than two stops, loading, failed). `legs[i]` starts at `trip().stops[i]`; in a round trip the last leg returns to the first stop. |
+| `status()`, `error()`, `retry()`                               | `idle`, `loading`, `ready` or `error`, with a user-facing message. The route panel already shows these.                                                                                          |
+| `drawnRoute()`                                                 | For map drawing only: keeps the previous line while the next loads, so it may not match the stops.                                                                                               |
+| `selectedStop()`, `selectedStopId()`, `selectStop(id \| null)` | Shared by the list and markers. A removed stop or one from another trip reads as null. Selecting scrolls its row into view and pans the map if it is out of sight.                               |
 
 It re-routes only when stop positions, their order or `roundTrip` change, after 250 ms of quiet, and aborts stale requests. A 429 is retried by `retryRateLimited` in the routing and geocoding provider factories. Distances and durations are formatted with `route-builder/format.ts`.
 
@@ -154,10 +158,10 @@ The build output is `dist/roadtrip-planner/browser`. The host must serve `index.
 
 ## Tests
 
-| Command | Covers |
-|---|---|
-| `pnpm test` | Web app unit tests |
-| `pnpm test:core` | Type-check and test core |
-| `pnpm e2e` | Playwright and axe in installed Google Chrome, at 1280px and 360px. `E2E_PORT` sets the port (default 4300); give each parallel worktree its own. |
+| Command          | Covers                                                                                                                                            |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm test`      | Web app unit tests                                                                                                                                |
+| `pnpm test:core` | Type-check and test core                                                                                                                          |
+| `pnpm e2e`       | Playwright and axe in installed Google Chrome, at 1280px and 360px. `E2E_PORT` sets the port (default 4300); give each parallel worktree its own. |
 
 In e2e specs import `test` from `./fixtures`: it blocks all non-localhost requests. To build a route, call `stubServices(page)` from `e2e/stubs.ts` before `goto`: it answers geocoding (the places in `PLACES`) and routing, and returns the route requests made.
