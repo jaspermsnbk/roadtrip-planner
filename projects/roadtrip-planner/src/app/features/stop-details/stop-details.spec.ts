@@ -132,6 +132,23 @@ describe('StopDetails', () => {
     expect([hours.value, minutes.value]).toEqual(['1', '40']);
   });
 
+  it('redraws the duration even if no render saw the last keystrokes', async () => {
+    const { fixture, element, stop } = await render();
+    await click(fixture, 'Details');
+    const [hours] = inputs(element);
+    type(hours, '1');
+    await fixture.whenStable();
+    type(hours, '1.5');
+    leave(hours);
+    await fixture.whenStable();
+    expect(stop().visitMinutes).toBe(90);
+    expect(
+      inputs(element)
+        .map((i) => i.value)
+        .slice(0, 2),
+    ).toEqual(['1', '30']);
+  });
+
   it('carries no typing or open form to another trip with the same stop ids', async () => {
     const { store, fixture, element, stop } = await render();
     await click(fixture, 'Details');

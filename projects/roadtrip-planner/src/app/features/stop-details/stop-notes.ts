@@ -1,9 +1,11 @@
 import {
+  afterNextRender,
   Component,
   computed,
   DestroyRef,
   ElementRef,
   inject,
+  Injector,
   input,
   signal,
   viewChild,
@@ -88,6 +90,7 @@ function totalMinutes({ hours, minutes }: Duration): number | null {
 })
 export class StopNotes {
   private readonly store = inject(TripStore);
+  private readonly injector = inject(Injector);
 
   readonly stop = input.required<Stop>();
 
@@ -152,7 +155,16 @@ export class StopNotes {
     this.durationSave.flush();
     const draft = this.durationDraft();
     // A rejected entry stays, beside its error.
-    if (draft && totalMinutes(draft) !== null) this.durationDraft.set(null);
+    if (!draft || totalMinutes(draft) === null) return;
+    // The fields only redraw from a change to what was last rendered, so render the draft first:
+    // on a busy machine typing and leaving can both happen before the next render.
+    afterNextRender(
+      () => {
+        // Unless typed in again meanwhile.
+        if (this.durationDraft() === draft) this.durationDraft.set(null);
+      },
+      { injector: this.injector },
+    );
   }
 
   protected unload(): void {
