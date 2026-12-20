@@ -1,8 +1,13 @@
 {
   "version": 8,
-  "name": "Blank (no basemap configured)",
-  "sources": {},
-  "layers": [
-    { "id": "background", "type": "background", "paint": { "background-color": "#e8ece6" } }
-  ]
+  "name": "OSM raster (development only)",
+  "sources": {
+    "osm": {
+      "type": "raster",
+      "tiles": ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+      "tileSize": 256,
+      "maxzoom": 19
+    }
+  },
+  "layers": [{ "id": "osm", "type": "raster", "source": "osm" }]
 }
