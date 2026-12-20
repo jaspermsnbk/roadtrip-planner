@@ -648,6 +648,12 @@ describe('describing a change', () => {
     expect(changed({ stops: [b, a, d, c] })).toEqual(['reordered the stops']);
   });
 
+  it('notices a stop marked for filling up', () => {
+    expect(changed({ stops: [{ ...a, refuel: true }, b, c, d] })).toEqual([
+      'changed the fuel stop setting of A',
+    ]);
+  });
+
   it('says what was edited, and sums up a long list', () => {
     expect(changed({ name: 'West', stops: [{ ...a, note: 'x', name: 'Z' }, b, c] })).toEqual([
       'renamed the trip to West',
