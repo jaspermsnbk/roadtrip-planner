@@ -122,7 +122,7 @@ const PLACEHOLDER = 'Fuel stop';
                   <button
                     type="button"
                     class="border-surface-500 min-h-8 shrink-0 rounded border px-2"
-                    [attr.aria-label]="'Add fuel stop ' + suggestion.where"
+                    [attr.aria-label]="'Add stop for fuel ' + suggestion.where"
                     (click)="add(suggestion.at)"
                   >
                     Add stop

@@ -96,7 +96,7 @@ describe('vehicles', () => {
     await vi.waitFor(() => expect(text()).toContain('longer than your range'));
     expect(text()).toContain('Fill up about 180 mi from the start, between Denver and Moab.');
 
-    await press('Add fuel stop at 180 mi');
+    await press('Add stop for fuel at 180 mi');
     const stop = store.trip()!.stops[1];
     expect(stop.refuel).toBe(true);
     await vi.waitFor(() => expect(store.trip()!.stops[1].name).toContain('Fuel stop near'));
