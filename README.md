@@ -14,3 +14,22 @@ pnpm test        # web app unit tests
 pnpm test:core   # core library type-check and tests
 pnpm e2e         # Playwright + axe; set E2E_PORT to change the port
 ```
+
+## Routing and place search
+
+Both service URLs are set in `config.json` (`routingUrl`, `geocodingUrl`).
+
+**Routing (Valhalla).** The default is `http://localhost:8002`. For development, run your own with a regional extract, for example:
+
+```bash
+mkdir -p custom_files
+docker run -dt --name valhalla -p 8002:8002 -v $PWD/custom_files:/custom_files \
+  -e tile_urls=https://download.geofabrik.de/europe/andorra-latest.osm.pbf \
+  ghcr.io/valhalla/valhalla-scripted:latest
+```
+
+Without Docker, you can point `routingUrl` at `https://valhalla1.openstreetmap.de`, the public server run by FOSSGIS, for light development use only. Its [terms](https://fossgis.de/arbeitsgruppen/osm-server/nutzungsbedingungen/) allow at most one request per second, require OpenStreetMap attribution and forbid high-traffic sites; Valhalla also [asks](https://github.com/valhalla/valhalla#demo-server) apps published to end users to tell them. It limits how far apart the stops of one request may be, so a single very long leg fails there. Do not deploy with it.
+
+**Place search (Photon).** The default is `https://photon.komoot.io`, komoot's public demo server. It is fine for occasional searches, is throttled under heavy use and has no availability guarantee ([terms](https://photon.komoot.io)). Debounce search-as-you-type, and [host your own](https://github.com/komoot/photon) for anything more.
+
+The public OSRM demo server is not used.
