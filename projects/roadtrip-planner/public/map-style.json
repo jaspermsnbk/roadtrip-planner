@@ -1,0 +1,8 @@
+{
+  "version": 8,
+  "name": "Blank (no basemap configured)",
+  "sources": {},
+  "layers": [
+    { "id": "background", "type": "background", "paint": { "background-color": "#e8ece6" } }
+  ]
+}

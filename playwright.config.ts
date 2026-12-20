@@ -1,0 +1,28 @@
+import { defineConfig, devices } from '@playwright/test';
+
+const port = Number(process.env['E2E_PORT'] ?? 4300);
+
+export default defineConfig({
+  testDir: 'e2e',
+  fullyParallel: true,
+  forbidOnly: !!process.env['CI'],
+  reporter: 'list',
+  use: {
+    baseURL: `http://localhost:${port}`,
+    channel: 'chrome',
+    trace: 'retain-on-failure',
+    // Software WebGL, so the map renders headless.
+    launchOptions: { args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] },
+  },
+  projects: [
+    { name: 'desktop', use: { viewport: { width: 1280, height: 800 } } },
+    { name: 'phone', use: { ...devices['Pixel 7'], viewport: { width: 360, height: 740 } } },
+  ],
+  webServer: {
+    command: `pnpm exec ng serve --port ${port}`,
+    url: `http://localhost:${port}`,
+    // Never test another worktree's server by accident.
+    reuseExistingServer: false,
+    timeout: 120_000,
+  },
+});

@@ -1,0 +1,74 @@
+import { InjectionToken } from '@angular/core';
+
+/** Read from `config.json` at startup, so deployments change it without rebuilding. */
+export interface RuntimeConfig {
+  /** MapLibre style JSON. The bundled default is blank: no tiles. */
+  readonly mapStyleUrl: string;
+  /** Valhalla base URL. */
+  readonly routingUrl: string;
+  /** Photon base URL. */
+  readonly geocodingUrl: string;
+  /** Overpass interpreter URL. */
+  readonly poiUrl: string;
+  /** Optional share server; empty disables it. */
+  readonly shareServerUrl: string;
+}
+
+export const DEFAULT_RUNTIME_CONFIG: RuntimeConfig = {
+  mapStyleUrl: 'map-style.json',
+  routingUrl: 'http://localhost:8002',
+  geocodingUrl: 'https://photon.komoot.io',
+  poiUrl: 'https://overpass-api.de/api/interpreter',
+  shareServerUrl: '',
+};
+
+export const RUNTIME_CONFIG = new InjectionToken<RuntimeConfig>('RuntimeConfig', {
+  providedIn: 'root',
+  factory: () => DEFAULT_RUNTIME_CONFIG,
+});
+
+/** Keeps known keys holding an http(s) or relative URL; anything else falls back to the default. */
+export function parseRuntimeConfig(value: unknown): RuntimeConfig {
+  const input = (typeof value === 'object' && value !== null ? value : {}) as Record<
+    string,
+    unknown
+  >;
+  const config: Record<keyof RuntimeConfig, string> = { ...DEFAULT_RUNTIME_CONFIG };
+  for (const key of Object.keys(config) as (keyof RuntimeConfig)[]) {
+    const candidate = input[key];
+    if (candidate === undefined) {
+      continue;
+    }
+    const disables = key === 'shareServerUrl' && candidate === '';
+    if (typeof candidate === 'string' && (disables || isUrl(candidate))) {
+      config[key] = candidate;
+    } else {
+      console.warn(`config.json: ignoring invalid "${key}"`);
+    }
+  }
+  return config;
+}
+
+function isUrl(value: string): boolean {
+  try {
+    return value !== '' && /^https?:$/.test(new URL(value, 'http://relative.invalid/').protocol);
+  } catch {
+    return false;
+  }
+}
+
+export async function loadRuntimeConfig(
+  baseUrl: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<RuntimeConfig> {
+  try {
+    const response = await fetchFn(new URL('config.json', baseUrl), { cache: 'no-store' });
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    return parseRuntimeConfig(await response.json());
+  } catch (error) {
+    console.warn('config.json not loaded; using defaults', error);
+    return DEFAULT_RUNTIME_CONFIG;
+  }
+}

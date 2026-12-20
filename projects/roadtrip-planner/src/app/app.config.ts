@@ -1,15 +1,30 @@
 import { ApplicationConfig, provideBrowserGlobalErrorListeners } from '@angular/core';
-import { provideRouter } from '@angular/router';
+import { provideRouter, withComponentInputBinding } from '@angular/router';
+import { provideMaplibreWorker } from '@maplibre/ngx-maplibre-gl/config';
 import { routes } from './app.routes';
-import { provideClientHydration } from '@angular/platform-browser';
-import { provideOptimus } from '@openng/optimus-ui/config';
-import Aura from '@openng/optimus-ui-themes/aura';
+import { RUNTIME_CONFIG, type RuntimeConfig } from './config/runtime-config';
+import { provideFuelPrices } from './providers/fuel-price.provider';
+import { provideGeocoding } from './providers/geocoding.provider';
+import { providePois } from './providers/poi.provider';
+import { provideRouting } from './providers/routing.provider';
+import { provideTolls } from './providers/toll.provider';
+import { provideTraffic } from './providers/traffic.provider';
+import { provideTheme } from './theme/theme';
 
-export const appConfig: ApplicationConfig = {
-  providers: [
-    provideBrowserGlobalErrorListeners(),
-    provideRouter(routes),
-    provideClientHydration(),
-    provideOptimus({ theme: { preset: Aura } }),
-  ],
-};
+export function createAppConfig(runtimeConfig: RuntimeConfig): ApplicationConfig {
+  return {
+    providers: [
+      provideBrowserGlobalErrorListeners(),
+      provideRouter(routes, withComponentInputBinding()),
+      provideTheme(),
+      provideMaplibreWorker('maplibre-gl-worker.mjs'),
+      { provide: RUNTIME_CONFIG, useValue: runtimeConfig },
+      provideRouting(),
+      provideGeocoding(),
+      providePois(),
+      provideFuelPrices(),
+      provideTolls(),
+      provideTraffic(),
+    ],
+  };
+}
