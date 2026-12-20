@@ -76,8 +76,17 @@ export interface PoiQuery {
   readonly limit?: number;
 }
 
+export interface PoiResult {
+  readonly pois: readonly Poi[];
+  /** Categories with more places than could be returned: their lists have gaps. */
+  readonly truncated: readonly PoiCategory[];
+  /** True when part of the path could not be searched. */
+  readonly incomplete: boolean;
+}
+
 export interface PoiProvider {
-  search(query: PoiQuery, options?: RequestOptions): Promise<readonly Poi[]>;
+  /** Rejects only when none of the path could be searched. */
+  search(query: PoiQuery, options?: RequestOptions): Promise<PoiResult>;
 }
 
 /** Provenance that the UI must show for any priced or adjusted figure. */

@@ -7,6 +7,7 @@ import type {
   Place,
   Poi,
   PoiProvider,
+  PoiResult,
   RequestOptions,
   RoutingProvider,
   TollProvider,
@@ -106,9 +107,10 @@ export class FakePoiProvider implements PoiProvider {
   async search(
     { categories, limit }: Parameters<PoiProvider['search']>[0],
     options?: RequestOptions,
-  ) {
+  ): Promise<PoiResult> {
     throwIfAborted(options);
-    return this.pois.filter((poi) => categories.includes(poi.category)).slice(0, limit);
+    const pois = this.pois.filter((poi) => categories.includes(poi.category)).slice(0, limit);
+    return { pois, truncated: [], incomplete: false };
   }
 }
 

@@ -34,6 +34,26 @@ Without Docker, you can point `routingUrl` at `https://valhalla1.openstreetmap.d
 
 The public OSRM demo server is not used.
 
+## Cost estimate defaults
+
+The defaults are bundled in `projects/core/src/cost/defaults.ts`, are not updated automatically and are labeled as estimates in the app. All are US dollars; trips in another currency get no estimate, only the user's own fuel price.
+
+**Fuel.** Retail regular gasoline including taxes, week of 2026-12-14, from the U.S. Energy Information Administration's [Gasoline and Diesel Fuel Update](https://www.eia.gov/petroleum/gasdiesel/) (released 2026-12-15, retrieved 2026-12-19), in dollars per US gallon:
+
+| Region                          | Price |
+| ------------------------------- | ----- |
+| East Coast                      | 3.346 |
+| Midwest                         | 3.130 |
+| Gulf Coast                      | 2.944 |
+| Rocky Mountain                  | 3.098 |
+| West Coast excluding California | 3.916 |
+| California                      | 5.051 |
+| U.S. average (anywhere else)    | 3.393 |
+
+A leg is priced where it starts. The default fuel economy of 25 mpg is an unsourced assumption; enter your own car's figure. The region outlines are hand-drawn approximations, so places near a border may get the neighbouring region's price.
+
+**Tolls.** 10.6 cents per mile: the Ohio Turnpike's 2026 cash/card rate for passenger cars, from the [Ohio Turnpike](https://www.ohioturnpike.org/) news release of 2026-12-16 (retrieved 2026-12-19), which also announces 10.9 cents from 2027-01-01. It is one road's rate, not an average (no sourced average was found). It is applied to the tolled distance the router reports, which can be far too long, so treat the figure as a rough estimate.
+
 ## Share links
 
 "Create share link" in the planner puts the whole trip, compressed, in the part of the address after `#`, which browsers do not send to servers. No server or account is involved, and the link opens a read-only view.
@@ -42,3 +62,7 @@ The public OSRM demo server is not used.
 - A link cannot be revoked, and it does not follow later changes to the trip.
 - Long trips make long links, and some chat and mail apps cut those off. Export a backup from Trips instead.
 - The host must serve `index.html` for `/share`.
+
+## Places along the route
+
+Set `poiUrl` in `config.json` to an [Overpass](https://wiki.openstreetmap.org/wiki/Overpass_API) interpreter. The default, `https://overpass-api.de/api/interpreter`, is a shared public server with [usage limits](https://dev.overpass-api.de/overpass-doc/en/preface/commons.html), often busy, and meant for light use: for anything more, run your own or put a caching proxy in front. A search covers at most 500 km of route, as a few requests sent one at a time. Each request returns at most 200 places per category (national parks are counted apart); the app says which lists were cut short, and when part of the route could not be searched.

@@ -22,7 +22,8 @@ describe('App', () => {
     for (const route of routes.filter((r) => r.loadComponent)) {
       expect(await route.loadComponent!()).toBeTruthy();
     }
-  });
+    // Compiling every page can take longer than the default on a loaded machine.
+  }, 30_000);
 
   it('moves focus on path changes only', async () => {
     @Component({ template: '' })

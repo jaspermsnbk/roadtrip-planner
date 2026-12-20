@@ -22,3 +22,5 @@ Follow-ups from T10 review (non-blocking):
 - Share panel: show a status if the trip changes while the link is encoding.
 - Map framing goes the long way round across the antimeridian (planner and share maps).
 - Consider a lower decompression limit for share links.
+
+From T07: Anna Maria, FL (-82.73, 27.53) falls outside the fuel region outline; move the Florida outline slightly offshore.

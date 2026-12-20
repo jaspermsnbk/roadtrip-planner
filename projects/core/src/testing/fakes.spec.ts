@@ -37,7 +37,7 @@ describe('fake providers', () => {
     expect((await geocoding.reverse(waypoints[2]))?.name).toBe('Las Vegas');
     expect(
       await new FakePoiProvider().search({ path: [], bufferMeters: 1, categories: [] }),
-    ).toEqual([]);
+    ).toEqual({ pois: [], truncated: [], incomplete: false });
     expect((await new FakeFuelPriceProvider().getPrice(waypoints[0])).estimated).toBe(true);
     const route = await routing.route({ waypoints });
     expect((await new FakeTollProvider().estimate(route)).amount).toBe(10);
