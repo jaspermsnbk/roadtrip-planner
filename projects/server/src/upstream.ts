@@ -61,7 +61,7 @@ export class Upstream {
   }
 
   /** The provider adapters' view of one service. */
-  adapter(service: ServiceName): HttpFetch {
+  adapter(service: ServiceName, received: (bytes: number) => void = () => undefined): HttpFetch {
     return async (url, init) => {
       const { status, body, retryAfter } = await this.request(service, {
         method: init.method === 'POST' ? 'POST' : 'GET',
@@ -69,6 +69,7 @@ export class Upstream {
         contentType: init.headers?.['Content-Type'],
         body: init.body,
       });
+      received(body.length);
       return {
         ok: status >= 200 && status < 300,
         status,
@@ -165,7 +166,7 @@ async function readLimited(response: Response): Promise<string> {
 }
 
 /** Runs a few tasks at a time, with a bounded queue. */
-class Gate {
+export class Gate {
   private running = 0;
   private readonly waiting: (() => void)[] = [];
 

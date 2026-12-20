@@ -30,6 +30,7 @@ All are environment variables.
 | `MAX_BODY_BYTES`      | `1000000`                 | Largest request body.                                                                                                       |
 | `MAX_STORAGE_BYTES`   | `500000000`               | Total size of stored trips; further ones are refused.                                                                       |
 | `MAX_API_STOPS`       | `500`                     | Most stops in an API trip. The web app itself has no limit.                                                                 |
+| `MAX_API_ROUTE_KM`    | `20000`                   | Longest API trip that is routed, measured stop to stop in straight lines.                                                   |
 | `USER_AGENT`          | `roadtrip-planner-server` | Sent upstream. Public services ask to be able to identify callers.                                                          |
 
 A service without a URL is off. Respect the terms of any public service you point at (see the main `README.md`).
@@ -37,6 +38,9 @@ A service without a URL is off. Respect the terms of any public service you poin
 ## Exposing it
 
 - There are no accounts: anyone who can reach the server can store trips and use the proxy, within the limits above.
+- **Stored trips and shares never expire.** They stay until deleted with their token, so anyone can fill the storage (at the default limits, one client needs under half an hour), after which nothing new is accepted. There is no administration tool: delete rows from the `items` table with `sqlite3` while the server is stopped, or remove the database. Limit who can reach the server if that matters.
+- The proxy refuses POSTs from web pages whose origin is not in `CORS_ORIGINS`. Its GET requests, and programs that are not browsers, are limited only by the rate limits.
+- Run one process per database: the storage total, rate limits and cache are held in memory.
 - Serve it over HTTPS through a reverse proxy, and set `TRUST_PROXY=1` there. A web app served over HTTPS cannot call a plain-HTTP server on another machine.
 - `CORS_ORIGINS` controls which web pages may read answers in a browser. It is not access control.
 - Stored trips are not encrypted: whoever runs the server can read them.
@@ -84,7 +88,8 @@ curl --max-time 30 -H 'Content-Type: application/json' http://127.0.0.1:8787/api
 
 - Settings and their defaults are `TripSettings` in `projects/core/src/model/trip.ts`; cost categories are `lodging`, `activity`, `food`, `parking` and `other`.
 - Distances are meters and durations seconds. Day times are minutes after 00:00 of the first day. `days` is `Schedule.days` from core (`schedule/schedule.ts`), and is empty with fewer than two stops.
-- Itinerary and cost are computed on request and need `ROUTING_URL` (`503` without it). `422` means no route, or a schedule of more than about 1000 days.
+- Itinerary and cost are computed on request and need `ROUTING_URL` (`503` without it). `422` means no route, a schedule of more than about 365 days, a trip over `MAX_API_ROUTE_KM`, or a route too large to hold.
+- An API trip holds at most 2000 costs across its stops, and `MAX_API_STOPS` stops.
 - The cost answer is core's `CostEstimate` plus `currency`: `fuel`, `tolls`, `entered`, `total`, `perTraveler`, `periods` (one per day) and the sources of the estimates. Fuel and tolls are estimates, and `null` where none exists (see the main `README.md`).
 
 ## Proxy

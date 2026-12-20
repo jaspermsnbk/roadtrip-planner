@@ -6,21 +6,28 @@ import {
   RegionalFuelPriceProvider,
   TRIP_SCHEMA_VERSION,
   TripDataError,
+  ValhallaRoutingProvider,
   createId,
   estimateTripCost,
+  haversineMeters,
   parseTrip,
   scheduleTrip,
   type CostEstimate,
   type RouteResult,
-  type RoutingProvider,
   type Schedule,
   type Trip,
 } from '@roadtrip/core';
+import type { ServerConfig } from './config';
 import { ApiError } from './errors';
+import { Gate, type Upstream } from './upstream';
 
 /** A schedule with more days than this is refused: it would be enormous and of no use. */
-const MAX_DAYS = 1000;
+const MAX_DAYS = 365;
 const MAX_API_COSTS = 2000;
+/** One trip's routing: a long one is split into several requests, more if the router's limits are low. */
+const MAX_ROUTING_REQUESTS = 100;
+/** Bounds the route geometry held in memory for one trip. */
+const MAX_ROUTING_BYTES = 20_000_000;
 
 type Fields = Record<string, unknown>;
 const isFields = (value: unknown): value is Fields =>
@@ -36,7 +43,7 @@ export function tripFromInput(input: unknown, now: string, maxStops: number): Tr
   const withId = (item: unknown) => (isFields(item) ? { id: createId(), ...item } : item);
   const items = (value: unknown) => (Array.isArray(value) ? value.map(withId) : value);
   const settings = input['settings'] ?? {};
-  return parseTrip({
+  const trip = parseTrip({
     name: 'Untitled trip',
     ...input,
     schemaVersion: TRIP_SCHEMA_VERSION,
@@ -60,6 +67,12 @@ export function tripFromInput(input: unknown, now: string, maxStops: number): Tr
         )
       : stops,
   });
+  // The estimate spreads every leg over every day, so bound the work and the answer.
+  const costs = trip.stops.reduce((sum, stop) => sum + stop.costs.length, 0);
+  if (costs > MAX_API_COSTS) {
+    throw new ApiError(413, 'too-many-costs', `This server takes at most ${MAX_API_COSTS} costs.`);
+  }
+  return trip;
 }
 
 export interface Itinerary {
@@ -68,41 +81,77 @@ export interface Itinerary {
   readonly schedule: Schedule | null;
 }
 
-export async function planTrip(trip: Trip, routing: RoutingProvider | null): Promise<Itinerary> {
-  if (trip.stops.length < 2) return { route: null, schedule: null };
-  if (!routing) {
-    throw new ApiError(503, 'routing-not-configured', 'This server has no routing service.');
+/** Routes and schedules stored trips, a few at a time. */
+export class Planner {
+  private readonly gate = new Gate(2);
+
+  constructor(
+    private readonly config: Pick<ServerConfig, 'routingUrl' | 'maxApiRouteKm'>,
+    private readonly upstream: Upstream,
+  ) {}
+
+  async plan(trip: Trip): Promise<Itinerary> {
+    if (trip.stops.length < 2) return { route: null, schedule: null };
+    if (!this.config.routingUrl) {
+      throw new ApiError(503, 'routing-not-configured', 'This server has no routing service.');
+    }
+    // Refused before the router is asked: the road is at least this long.
+    const points = trip.stops.map((stop) => stop.location);
+    if (trip.settings.roundTrip) points.push(points[0]);
+    const meters = points
+      .slice(1)
+      .reduce((sum, point, i) => sum + haversineMeters(points[i], point), 0);
+    if (meters > this.config.maxApiRouteKm * 1000) {
+      throw new ApiError(
+        422,
+        'trip-too-long',
+        `This server routes trips of at most ${this.config.maxApiRouteKm} km.`,
+      );
+    }
+    return this.gate.run(() => this.route(trip));
   }
-  let route: RouteResult;
-  try {
-    route = await routing.route({
-      waypoints: trip.stops.map((stop) => stop.location),
-      roundTrip: trip.settings.roundTrip,
+
+  private async route(trip: Trip): Promise<Itinerary> {
+    let requests = 0;
+    let bytes = 0;
+    const tooLarge = () =>
+      new ApiError(422, 'route-too-large', 'This route is too large for this server.');
+    const send = this.upstream.adapter('routing', (received) => {
+      bytes += received;
+      if (bytes > MAX_ROUTING_BYTES) throw tooLarge();
     });
-  } catch (error) {
-    throw routingError(error);
+    const routing = new ValhallaRoutingProvider({
+      baseUrl: this.config.routingUrl,
+      send: async (url, init) => {
+        if (++requests > MAX_ROUTING_REQUESTS) throw tooLarge();
+        return send(url, init);
+      },
+      // Waiting for a turn counts too; the upstream request has its own limit.
+      timeoutMs: 60_000,
+    });
+    let route: RouteResult;
+    try {
+      route = await routing.route({
+        waypoints: trip.stops.map((stop) => stop.location),
+        roundTrip: trip.settings.roundTrip,
+      });
+    } catch (error) {
+      throw routingError(error);
+    }
+    if (route.durationSeconds / (trip.settings.maxDriveMinutesPerDay * 60) > MAX_DAYS) {
+      throw new ApiError(
+        422,
+        'trip-too-long',
+        `This trip would take more than ${MAX_DAYS} days. Raise maxDriveMinutesPerDay.`,
+      );
+    }
+    const schedule = scheduleTrip({ stops: trip.stops, legs: route.legs, settings: trip.settings });
+    return { route, schedule };
   }
-  if (route.durationSeconds / (trip.settings.maxDriveMinutesPerDay * 60) > MAX_DAYS) {
-    throw new ApiError(
-      422,
-      'trip-too-long',
-      `This trip would take more than ${MAX_DAYS} days. Raise maxDriveMinutesPerDay.`,
-    );
-  }
-  const schedule = scheduleTrip({ stops: trip.stops, legs: route.legs, settings: trip.settings });
-  return { route, schedule };
 }
 
-export async function costOfTrip(
-  trip: Trip,
-  routing: RoutingProvider | null,
-): Promise<CostEstimate> {
-  // The estimate spreads every leg over every day, so bound the work and the answer.
-  const costs = trip.stops.reduce((sum, stop) => sum + stop.costs.length, 0);
-  if (costs > MAX_API_COSTS) {
-    throw new ApiError(413, 'too-many-costs', `At most ${MAX_API_COSTS} costs can be estimated.`);
-  }
-  const { route, schedule } = await planTrip(trip, routing);
+export async function costOfTrip(trip: Trip, planner: Planner): Promise<CostEstimate> {
+  const { route, schedule } = await planner.plan(trip);
   let meters = 0;
   return estimateTripCost(
     trip,

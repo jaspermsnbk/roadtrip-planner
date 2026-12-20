@@ -72,6 +72,22 @@ describe('ShareServer', () => {
     expect(service.links()).toEqual([]);
   });
 
+  it('lists no link whose key could not be saved, unless it could not be revoked', async () => {
+    const service = server();
+    const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    answer(201, { id: ID, token: 't' });
+    answer(204);
+    await expect(service.publish(trip)).rejects.toThrow('no link was made');
+    expect(service.links()).toEqual([]);
+    answer(201, { id: ID, token: 't' });
+    answer(500);
+    await expect(service.publish(trip)).rejects.toThrow('Revoke it now');
+    expect(service.links()).toHaveLength(1);
+    full.mockRestore();
+  });
+
   it('keeps a chosen address, and names it in links', async () => {
     const service = server('');
     expect(service.address()).toBe('');

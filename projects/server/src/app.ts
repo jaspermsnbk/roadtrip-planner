@@ -1,10 +1,4 @@
-import {
-  SHARE_VERSION,
-  TripDataError,
-  ValhallaRoutingProvider,
-  decodeShareTrip,
-  type Trip,
-} from '@roadtrip/core';
+import { SHARE_VERSION, TripDataError, decodeShareTrip, type Trip } from '@roadtrip/core';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
@@ -14,7 +8,7 @@ import { ApiError, notFound } from './errors';
 import { geocodingRequest, poiRequest, routingRequest } from './proxy';
 import { RateLimiter, clientKey } from './rate-limit';
 import type { Store } from './store';
-import { costOfTrip, planTrip, tripFromInput } from './trips';
+import { Planner, costOfTrip, tripFromInput } from './trips';
 import type { ServiceName, Upstream, UpstreamRequest } from './upstream';
 
 export interface AppDependencies {
@@ -34,14 +28,7 @@ export function createApp({
   now = () => new Date(),
 }: AppDependencies): Hono {
   const app = new Hono();
-  const routing = config.routingUrl
-    ? new ValhallaRoutingProvider({
-        baseUrl: config.routingUrl,
-        send: upstream.adapter('routing'),
-        // Waiting for a turn counts too; the upstream request has its own limit.
-        timeoutMs: 60_000,
-      })
-    : null;
+  const planner = new Planner(config, upstream);
 
   const limit = (perMinute: number): MiddlewareHandler => {
     const limiter = new RateLimiter(perMinute, () => now().getTime());
@@ -136,7 +123,7 @@ export function createApp({
   });
   app.get('/api/v1/trips/:id/itinerary', upstreamCalls, async (context) => {
     const stored = trip(context);
-    const { route, schedule } = await planTrip(stored, routing);
+    const { route, schedule } = await planner.plan(stored);
     return context.json({
       distanceMeters: route?.distanceMeters ?? 0,
       durationSeconds: route?.durationSeconds ?? 0,
@@ -146,7 +133,7 @@ export function createApp({
   });
   app.get('/api/v1/trips/:id/cost', upstreamCalls, async (context) => {
     const stored = trip(context);
-    const estimate = await costOfTrip(stored, routing);
+    const estimate = await costOfTrip(stored, planner);
     return context.json({ currency: stored.settings.currency, ...estimate });
   });
 
@@ -159,14 +146,41 @@ export function createApp({
   ) => {
     if (!base) throw notFound();
     const { status, body, retryAfter } = await upstream.request(service, request(base));
-    if (retryAfter) context.header('Retry-After', retryAfter);
-    // Never the upstream's content type: an HTML error page must not be shown as one of ours.
-    return context.body(body, status as ContentfulStatusCode, {
-      'Content-Type': 'application/json',
-    });
+    if (retryAfter && /^[\w ,:]{1,40}$/.test(retryAfter)) {
+      context.header('Retry-After', retryAfter);
+    }
+    if (status === 200) {
+      // Never the upstream's content type: a web page must not be shown as one of ours.
+      return context.body(body, 200, { 'Content-Type': 'application/json' });
+    }
+    if (status < 400 || status > 599) {
+      throw new ApiError(502, 'upstream-failed', 'The service gave an unexpected answer.');
+    }
+    // The upstream's own words stay here; the planner only needs Valhalla's error number.
+    return context.json(
+      {
+        error: { code: 'upstream-error', message: 'The service did not accept the request.' },
+        ...(service === 'routing' ? errorNumber(body) : {}),
+      },
+      status as ContentfulStatusCode,
+    );
+  };
+  // Another site's page can send these as plain text without asking first, though not read them.
+  const knownPages: MiddlewareHandler = async (context, next) => {
+    const origin = context.req.header('Origin');
+    const allowed =
+      !origin ||
+      config.corsOrigins.includes('*') ||
+      config.corsOrigins.includes(origin) ||
+      context.req.header('Sec-Fetch-Site') === 'same-origin' ||
+      (URL.canParse(origin) && new URL(origin).host === context.req.header('Host'));
+    if (!allowed) {
+      throw new ApiError(403, 'origin-not-allowed', 'This web page may not use this server.');
+    }
+    await next();
   };
   for (const path of ['/route', '/sources_to_targets']) {
-    app.post(`/proxy/routing${path}`, upstreamCalls, smallBody, async (context) => {
+    app.post(`/proxy/routing${path}`, knownPages, upstreamCalls, smallBody, async (context) => {
       const text = await context.req.text();
       return forward(context, 'routing', config.routingUrl, (base) =>
         routingRequest(base, path, text),
@@ -180,12 +194,21 @@ export function createApp({
       ),
     );
   }
-  app.post('/proxy/poi', upstreamCalls, smallBody, async (context) => {
+  app.post('/proxy/poi', knownPages, upstreamCalls, smallBody, async (context) => {
     const form = await context.req.text();
     return forward(context, 'poi', config.poiUrl, (url) => poiRequest(url, form));
   });
 
   return app;
+}
+
+function errorNumber(body: string): { error_code?: number } {
+  try {
+    const { error_code } = JSON.parse(body) as { error_code?: unknown };
+    return Number.isInteger(error_code) ? { error_code: error_code as number } : {};
+  } catch {
+    return {};
+  }
 }
 
 /** Only `application/json`, which a page elsewhere cannot send without a CORS preflight. */

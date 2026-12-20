@@ -17,6 +17,8 @@ export interface ServerConfig {
   readonly maxStorageBytes: number;
   /** Most stops in a trip given to the API, which routes it on your router. */
   readonly maxApiStops: number;
+  /** Most kilometers, stop to stop in a straight line, in a trip the API will route. */
+  readonly maxApiRouteKm: number;
   /** Requests per client per minute. */
   readonly rateLimits: {
     readonly read: number;
@@ -74,6 +76,7 @@ export function readConfig(env: Env): ServerConfig {
     maxBodyBytes: integer(env, 'MAX_BODY_BYTES', 1_000_000),
     maxStorageBytes: integer(env, 'MAX_STORAGE_BYTES', 500_000_000),
     maxApiStops: integer(env, 'MAX_API_STOPS', 500),
+    maxApiRouteKm: integer(env, 'MAX_API_ROUTE_KM', 20_000),
     rateLimits: {
       read: integer(env, 'RATE_LIMIT_READ', 120),
       write: integer(env, 'RATE_LIMIT_WRITE', 20),

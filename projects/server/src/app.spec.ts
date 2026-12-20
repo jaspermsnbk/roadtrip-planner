@@ -259,6 +259,86 @@ describe('public API', () => {
   });
 });
 
+describe('API limits', () => {
+  const create = async (app: ReturnType<typeof setUp>, body: object) =>
+    json<Created>(await app.post('/api/v1/trips', body));
+  const code = async (response: Response) =>
+    (await json<{ error: { code: string } }>(response)).error.code;
+
+  it('refuses a far-flung trip before asking the router', async () => {
+    const app = setUp({ MAX_API_ROUTE_KM: '100' });
+    const { id } = await create(app, { stops: [DENVER, MOAB] });
+    const response = await app.request(`/api/v1/trips/${id}/itinerary`);
+    expect(response.status).toBe(422);
+    expect(await code(response)).toBe('trip-too-long');
+    expect(app.sent).toEqual([]);
+  });
+
+  it('stops once the routes it is sent are too large', async () => {
+    const app = setUp({}, ({ init }) => {
+      const { locations } = JSON.parse(init.body as string) as { locations: unknown[] };
+      const leg = { summary: { length: 1, time: 1 }, shape: SHAPE };
+      const legs = locations.slice(1).map(() => leg);
+      return Response.json({ trip: { legs }, padding: 'x'.repeat(11_000_000) });
+    });
+    const stops = Array.from({ length: 60 }, (_, i) => ({
+      ...DENVER,
+      location: { lng: i / 100, lat: 0 },
+    }));
+    const { id } = await create(app, { stops });
+    const response = await app.request(`/api/v1/trips/${id}/cost`);
+    expect(await code(response)).toBe('route-too-large');
+    expect(app.sent).toHaveLength(2);
+  });
+
+  it('schedules a detailed route over many days quickly, and no more than a year', async () => {
+    // 100,000 points a tenth of a meter apart, in polyline6.
+    const shape = '??' + 'A?'.repeat(100_000);
+    const answer = (days: number) => () =>
+      Response.json({
+        trip: { legs: [{ summary: { length: 10, time: days * 3600 }, shape }] },
+      });
+    const body = { stops: [DENVER, MOAB], settings: { maxDriveMinutesPerDay: 60 } };
+    const app = setUp({}, answer(360));
+    const { id } = await create(app, body);
+    const started = performance.now();
+    const response = await app.request(`/api/v1/trips/${id}/cost`);
+    expect((await json<{ periods: unknown[] }>(response)).periods).toHaveLength(360);
+    expect(performance.now() - started).toBeLessThan(3000);
+
+    const longer = setUp({}, answer(400));
+    const other = await create(longer, body);
+    const refused = await longer.request(`/api/v1/trips/${other.id}/itinerary`);
+    expect(await code(refused)).toBe('trip-too-long');
+  });
+
+  it('refuses more costs than it will estimate, when the trip is made', async () => {
+    const { post } = setUp();
+    const costs = Array.from({ length: 2001 }, () => ({ category: 'food', amount: 1 }));
+    const response = await post('/api/v1/trips', { stops: [{ ...DENVER, costs }] });
+    expect(response.status).toBe(413);
+    expect(await code(response)).toBe('too-many-costs');
+  });
+
+  it('frees the room of what is deleted, and counts what was already stored', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'roadtrip-server-'));
+    try {
+      const path = join(directory, 'db.sqlite');
+      const store = new Store(path, 10);
+      const first = store.create('share', '123456', NOW);
+      expect(() => store.create('share', '123456', NOW)).toThrow('no room');
+      store.delete('share', first.id, first.token);
+      store.create('share', '123456', NOW);
+      store.close();
+      const reopened = new Store(path, 10);
+      expect(() => reopened.create('share', '123456', NOW)).toThrow('no room');
+      reopened.close();
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('provider proxy', () => {
   const route = {
     locations: [
@@ -361,11 +441,11 @@ describe('provider proxy', () => {
     expect(sent.at(-1)!.url).toBe('http://geo.test/api?q=moab&limit=5');
   });
 
-  it('passes on upstream errors without caching them, and never as a web page', async () => {
+  it('reports upstream errors without their bodies, and does not cache them', async () => {
     let calls = 0;
     const { request } = setUp({}, () => {
       calls++;
-      return new Response('<script>', {
+      return new Response('<script>internal-host</script>', {
         status: 429,
         headers: { 'Content-Type': 'text/html', 'Retry-After': '7' },
       });
@@ -374,9 +454,41 @@ describe('provider proxy', () => {
     const response = await send();
     expect(response.status).toBe(429);
     expect(response.headers.get('Retry-After')).toBe('7');
-    expect(response.headers.get('Content-Type')).toBe('application/json');
+    expect(response.headers.get('Content-Type')).toContain('application/json');
+    expect(await response.text()).not.toContain('internal-host');
     await send();
     expect(calls).toBe(2);
+  });
+
+  it('keeps the router error number, which the planner acts on', async () => {
+    const { request } = setUp({}, () =>
+      Response.json({ error_code: 154, error: 'internal-host' }, { status: 400 }),
+    );
+    const response = await request('/proxy/routing/route', {
+      method: 'POST',
+      body: JSON.stringify(route),
+    });
+    const body = await json<{ error_code: number }>(response);
+    expect(response.status).toBe(400);
+    expect(body.error_code).toBe(154);
+    expect(JSON.stringify(body)).not.toContain('internal-host');
+  });
+
+  it('turns an empty upstream answer into a plain failure', async () => {
+    const { request } = setUp({}, () => new Response(null, { status: 204 }));
+    expect((await request('/proxy/geocoding/api?q=a')).status).toBe(502);
+  });
+
+  it('refuses posts from pages of other sites', async () => {
+    const { request, sent } = setUp();
+    const post = (headers: Record<string, string>) =>
+      request('/proxy/routing/route', { method: 'POST', headers, body: JSON.stringify(route) });
+    expect((await post({ Origin: 'http://evil.test' })).status).toBe(403);
+    expect((await post({ Origin: 'null' })).status).toBe(403);
+    expect(sent).toEqual([]);
+    expect((await post({ Origin: 'http://app.test' })).status).toBe(200);
+    const own = { Origin: 'https://here.test', 'Sec-Fetch-Site': 'same-origin' };
+    expect((await post(own)).status).toBe(200);
   });
 
   it('is off for a service that is not configured', async () => {

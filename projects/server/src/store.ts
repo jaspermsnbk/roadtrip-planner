@@ -19,6 +19,8 @@ const digest = (token: string) => createHash('sha256').update(token).digest();
 
 export class Store {
   private readonly db: DatabaseSync;
+  /** Bytes stored: summed once at start, as this process is the only writer. */
+  private used: number;
 
   constructor(
     path: string,
@@ -40,13 +42,14 @@ export class Store {
         PRIMARY KEY (kind, id)
       ) STRICT;
     `);
+    const sum = this.db.prepare('SELECT COALESCE(SUM(bytes), 0) AS used FROM items').get()!;
+    this.used = Number(sum['used']);
   }
 
   /** The token is returned once and only its hash is kept. */
   create(kind: ItemKind, data: string, now: string): { id: string; token: string } {
     const bytes = Buffer.byteLength(data);
-    const { used } = this.db.prepare('SELECT COALESCE(SUM(bytes), 0) AS used FROM items').get()!;
-    if (Number(used) + bytes > this.maxBytes) {
+    if (this.used + bytes > this.maxBytes) {
       throw new ApiError(507, 'storage-full', 'This server has no room for more trips.');
     }
     const id = randomBytes(ID_BYTES).toString('base64url');
@@ -54,6 +57,7 @@ export class Store {
     this.db
       .prepare('INSERT INTO items VALUES (?, ?, ?, ?, ?, ?)')
       .run(kind, id, digest(token), data, bytes, now);
+    this.used += bytes;
     return { id, token };
   }
 
@@ -63,12 +67,14 @@ export class Store {
   }
 
   delete(kind: ItemKind, id: string, token: string): void {
-    const stored = this.row(kind, id)['token_hash'] as Uint8Array;
+    const row = this.row(kind, id);
+    const stored = row['token_hash'] as Uint8Array;
     // Both are 32-byte digests, so the comparison takes the same time whatever was sent.
     if (!timingSafeEqual(stored, digest(token))) {
       throw new ApiError(403, 'wrong-token', 'That token cannot delete this.');
     }
     this.db.prepare('DELETE FROM items WHERE kind = ? AND id = ?').run(kind, id);
+    this.used -= Number(row['bytes']);
   }
 
   close(): void {
@@ -78,7 +84,7 @@ export class Store {
   private row(kind: ItemKind, id: string) {
     const row = ID_PATTERN.test(id)
       ? this.db
-          .prepare('SELECT data, token_hash FROM items WHERE kind = ? AND id = ?')
+          .prepare('SELECT data, token_hash, bytes FROM items WHERE kind = ? AND id = ?')
           .get(kind, id)
       : undefined;
     if (!row) throw notFound();

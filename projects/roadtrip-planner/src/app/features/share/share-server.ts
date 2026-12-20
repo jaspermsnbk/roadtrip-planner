@@ -91,19 +91,31 @@ export class ShareServer {
       throw refusal(response);
     }
     const link = { id, token, server, name: trip.name, createdAt: new Date().toISOString() };
-    if (!this.save([link, ...this.storedLinks()])) {
-      // Without the token the link could never be revoked.
-      await this.remove(link).catch(() => undefined);
+    const links = [link, ...this.storedLinks()];
+    if (this.write(LINKS_KEY, JSON.stringify(links))) {
+      this.links.set(links);
+      return link;
+    }
+    // Without the token the link could never be revoked.
+    try {
+      await this.remove(link);
+    } catch {
+      // Listed for as long as the page is open, so that it can still be revoked.
+      this.links.update((listed) => [link, ...listed]);
       throw new ShareServerError(
-        'This browser could not save the key that revokes the link, so no link was made.',
+        'This browser could not save the key that revokes this link. Revoke it now, or keep it.',
       );
     }
-    return link;
+    throw new ShareServerError(
+      'This browser could not save the key that revokes the link, so no link was made.',
+    );
   }
 
   async revoke(link: PublishedLink): Promise<void> {
     await this.remove(link);
-    this.save(this.storedLinks().filter(({ id }) => id !== link.id));
+    const links = this.storedLinks().filter(({ id }) => id !== link.id);
+    this.links.set(links);
+    this.write(LINKS_KEY, JSON.stringify(links));
   }
 
   async open(server: string, id: string): Promise<Trip> {
@@ -146,11 +158,6 @@ export class ShareServer {
     } catch {
       return [];
     }
-  }
-
-  private save(links: readonly PublishedLink[]): boolean {
-    this.links.set(links);
-    return this.write(LINKS_KEY, JSON.stringify(links));
   }
 
   private read(key: string): string | null {
