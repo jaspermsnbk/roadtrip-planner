@@ -57,6 +57,27 @@ describe('HandoffPanel', () => {
     expect(element.textContent).not.toContain('Download GPX');
   });
 
+  it('drops the download status once the trip changes', async () => {
+    URL.createObjectURL ??= () => '';
+    URL.revokeObjectURL ??= () => undefined;
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:x');
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    const { store, fixture, element } = await render();
+    store.addStop(DENVER);
+    await fixture.whenStable();
+    [...element.querySelectorAll('button')]
+      .find((button) => button.textContent?.includes('Download GPX'))!
+      .click();
+    await fixture.whenStable();
+    const status = element.querySelector('[role="status"]')!;
+    expect(status.textContent).toContain('Downloaded untitled-trip.gpx');
+
+    store.rename('Utah');
+    await fixture.whenStable();
+    expect(status.textContent).toBe('');
+    vi.restoreAllMocks();
+  });
+
   it('links each day in both apps, split at overnight stops', async () => {
     const { store, fixture, element } = await render();
     store.addStop(DENVER);

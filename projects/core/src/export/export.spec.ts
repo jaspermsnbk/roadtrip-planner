@@ -81,3 +81,19 @@ describe('exportFileName', () => {
     expect(exportFileName('///', 'kml')).toBe('trip.kml');
   });
 });
+
+describe('T09 follow-ups', () => {
+  it('keeps combining marks in file names and cuts between code points', () => {
+    expect(exportFileName('Cafe\u0301 हिन्दी', 'gpx')).toBe('cafe\u0301-हिन्दी.gpx');
+    expect(exportFileName('a'.repeat(59) + '𠀋𠀋', 'kml')).toBe(`${'a'.repeat(59)}𠀋.kml`);
+  });
+
+  it('writes GPX coordinates as decimals, with longitude below 180', () => {
+    const stop = createStop({ id: 's', name: 'Line', location: { lng: 180, lat: 1e-7 } });
+    const gpx = toGpx(createTrip({ now: '2026-01-01T00:00:00Z', stops: [stop] }), {
+      geometry: [[-2.5e-8, 0]],
+    });
+    expect(gpx).toContain('<wpt lat="0.0000001" lon="-180">');
+    expect(gpx).toContain('<trkpt lat="0" lon="-0.000000025">');
+  });
+});

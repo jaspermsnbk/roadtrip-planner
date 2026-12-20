@@ -38,8 +38,16 @@ const document = (lines: readonly string[]) =>
 const drivenStops = ({ stops, settings }: Trip): readonly Stop[] =>
   settings.roundTrip && stops.length > 1 ? [...stops, stops[0]] : stops;
 
+/** GPX takes `xsd:decimal`, which has no exponents. */
+const decimal = (value: number) => {
+  const text = String(value);
+  // Only numbers below a millionth print with one here; 15 places keep any that matter.
+  return text.includes('e') ? value.toFixed(15).replace(/\.?0+$/, '') : text;
+};
+
+/** GPX longitudes run from -180 up to, but not including, 180. */
 const gpxPoint = (tag: string, { lng, lat }: Stop['location'], content = '') =>
-  `<${tag} lat="${lat}" lon="${lng}">${content}</${tag}>`;
+  `<${tag} lat="${decimal(lat)}" lon="${decimal(lng === 180 ? -180 : lng)}">${content}</${tag}>`;
 
 /** Stops as waypoints and as a route; the driven line, if given, as a track. */
 export function toGpx(trip: Trip, { geometry = [] }: ExportOptions = {}): string {
@@ -112,10 +120,12 @@ export function toKml(trip: Trip, { geometry = [] }: ExportOptions = {}): string
 
 /** A download name from the trip name, safe on any file system. */
 export function exportFileName(tripName: string, extension: 'gpx' | 'kml'): string {
-  const slug = tripName
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, '-')
+  // Marks are part of their letters: vowel signs in many scripts, and accents written separately.
+  const words = tripName.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '-');
+  // By code point, so that no character is cut in half.
+  const slug = [...words]
     .slice(0, 60)
+    .join('')
     .replace(/^-|-$/g, '');
   return `${slug || 'trip'}.${extension}`;
 }
