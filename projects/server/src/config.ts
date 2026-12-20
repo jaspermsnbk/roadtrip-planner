@@ -26,7 +26,11 @@ export interface ServerConfig {
     readonly read: number;
     readonly write: number;
     readonly upstream: number;
+    /** Co-editing exchanges; each open editor makes about 30. */
+    readonly sync: number;
   };
+  /** Largest co-edited trip, as a Yjs document. */
+  readonly maxRoomBytes: number;
   /** Sent upstream; public services ask to be able to tell who is calling. */
   readonly userAgent: string;
 }
@@ -84,7 +88,9 @@ export function readConfig(env: Env): ServerConfig {
       read: integer(env, 'RATE_LIMIT_READ', 120),
       write: integer(env, 'RATE_LIMIT_WRITE', 20),
       upstream: integer(env, 'RATE_LIMIT_UPSTREAM', 120),
+      sync: integer(env, 'RATE_LIMIT_SYNC', 600),
     },
+    maxRoomBytes: integer(env, 'MAX_ROOM_BYTES', 1_000_000),
     userAgent: env['USER_AGENT']?.trim() || 'roadtrip-planner-server',
   };
 }

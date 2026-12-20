@@ -23,7 +23,9 @@ describe('Help', () => {
     localStorage.clear();
     TestBed.configureTestingModule({
       providers: [
-        provideRouter(['', 'trips', 'share', 'print'].map((path) => ({ path, component: Blank }))),
+        provideRouter(
+          ['', 'trips', 'share', 'print', 'join'].map((path) => ({ path, component: Blank })),
+        ),
       ],
     });
   });
@@ -86,11 +88,13 @@ describe('Help', () => {
     expect(view.open()).toBe(false);
   });
 
-  it('stays away from the share view and the print page', async () => {
+  it('stays away from the share view, the print page and invites', async () => {
     const view = await setup('/share#1.abc');
     expect(view.find('button')).toBeNull();
     expect(view.open()).toBe(false);
     await view.go('/print');
+    expect(view.open()).toBe(false);
+    await view.go('/join');
     expect(view.open()).toBe(false);
     expect(localStorage.getItem(TUTORIAL_SEEN_KEY)).toBeNull();
 

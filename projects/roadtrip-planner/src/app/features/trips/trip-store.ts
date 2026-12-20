@@ -18,7 +18,7 @@ import {
   type Trip,
   type TripSettings,
 } from '@roadtrip/core';
-import type * as Y from 'yjs';
+import * as Y from 'yjs';
 import * as tripDoc from './trip-doc';
 import { StorageError, TripStorage, fromOtherTab, type StoredDoc } from './trip-storage';
 
@@ -193,6 +193,27 @@ export class TripStore {
     return this.task(async () => {
       const trip = { ...parseTripFile(content), id: createId() };
       await this.save(trip);
+      return trip.id;
+    });
+  }
+
+  /**
+   * Stores a trip that others are editing, with its document history so that later changes merge,
+   * opens it and resolves with its id. The caller has checked the update. Refuses a trip that is
+   * already saved here: merging into it would send its contents to the others.
+   */
+  joinTrip(update: Uint8Array): Promise<string> {
+    return this.task(async () => {
+      const fill = (doc: Y.Doc) => Y.applyUpdate(doc, update);
+      const scratch = new Y.Doc();
+      fill(scratch);
+      const trip = tripDoc.readTrip(scratch);
+      if (!trip) throw new TripDataError('the trip cannot be read');
+      const index = this.requireIndex();
+      if (isListed(index, trip.id)) throw new Error('That trip is already saved here');
+      // Joining again after deleting it is wanted.
+      tombstones(index).delete(trip.id);
+      await this.save(trip, fill);
       return trip.id;
     });
   }
@@ -398,13 +419,16 @@ export class TripStore {
   }
 
   /** Stores a new trip, lists it and opens it. If it cannot be saved, leaves no trace of it. */
-  private async save(trip: Trip): Promise<void> {
+  private async save(
+    trip: Trip,
+    fill = (doc: Y.Doc) => tripDoc.writeTrip(doc, trip),
+  ): Promise<void> {
     const index = this.requireIndex();
     const name = tripDb(trip.id);
     let stored: StoredDoc | undefined;
     try {
       stored = await this.storage.load(name, true);
-      tripDoc.writeTrip(stored.doc, trip);
+      fill(stored.doc);
       await stored.flush();
       summaries(index).set(trip.id, summarize(trip));
       await index.flush();

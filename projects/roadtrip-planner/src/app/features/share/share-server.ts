@@ -54,6 +54,16 @@ export class ShareServer {
   readonly address = computed(() => this.chosen() || this.configured);
   readonly links = signal(this.storedLinks());
 
+  /** The deployment's server, or '' when it names none. */
+  get configuredAddress(): string {
+    return this.configured;
+  }
+
+  /** Whether a link to this server need not name it. */
+  isDeployment(server: string): boolean {
+    return server === this.configured;
+  }
+
   /** Whether a link may be opened from this server without asking first. */
   trusts(server: string): boolean {
     return server === this.configured || server === this.chosen();

@@ -1,6 +1,6 @@
 # Server (optional)
 
-A share service, a public API and a provider proxy, on Node 24 with Hono. The web app works without it.
+A share service, co-editing sync, a public API and a provider proxy, on Node 24 with Hono. The web app works without it.
 
 ```bash
 pnpm install
@@ -25,10 +25,12 @@ All are environment variables.
 | `POI_URL`             | none                      | Overpass interpreter URL, for the proxy.                                                                                    |
 | `TRUST_PROXY`         | off                       | `1` behind your own reverse proxy: rate limits then use the last `X-Forwarded-For` entry. Otherwise all clients look alike. |
 | `RATE_LIMIT_READ`     | `120`                     | Reads of stored trips, per client per minute.                                                                               |
-| `RATE_LIMIT_WRITE`    | `20`                      | Creating and deleting, per client per minute.                                                                               |
+| `RATE_LIMIT_WRITE`    | `20`                      | Creating and deleting, co-editing rooms included, per client per minute.                                                    |
 | `RATE_LIMIT_UPSTREAM` | `120`                     | Proxy, itinerary and cost requests, per client per minute.                                                                  |
 | `MAX_BODY_BYTES`      | `1000000`                 | Largest request body.                                                                                                       |
 | `MAX_STORAGE_BYTES`   | `500000000`               | Total size of stored trips; further ones are refused.                                                                       |
+| `RATE_LIMIT_SYNC`     | `600`                     | Co-editing exchanges, per client per minute. Each open editor makes about 30, more while typing.                            |
+| `MAX_ROOM_BYTES`      | `1000000`                 | Largest co-edited trip, as a Yjs document. The reverse proxy must accept bodies a third larger.                             |
 | `MAX_API_STOPS`       | `500`                     | Most stops in an API trip. The web app itself has no limit.                                                                 |
 | `MAX_API_ROUTE_KM`    | `20000`                   | Longest API trip that is routed, measured stop to stop in straight lines.                                                   |
 | `MAX_ROUTING_SECONDS` | `60`                      | Longest the API spends routing one trip, waiting included; then `504`.                                                      |
@@ -40,7 +42,7 @@ A service without a URL is off. Respect the terms of any public service you poin
 
 - Allow about 512 MB of memory. Cached answers take up to 100 MB, and each upstream answer being read up to 30 MB.
 - There are no accounts: anyone who can reach the server can store trips and use the proxy, within the limits above.
-- **Stored trips and shares never expire.** They stay until deleted with their token, so anyone can fill the storage (at the default limits, one client needs under half an hour), after which nothing new is accepted. There is no administration tool: delete rows from the `items` table with `sqlite3` while the server is stopped, or remove the database. Limit who can reach the server if that matters.
+- **Stored trips, shares and co-editing rooms never expire.** They stay until deleted with their token, so anyone can fill the storage (at the default limits, one client needs under half an hour), after which nothing new is accepted. There is no administration tool: delete rows from the `items` and `rooms` tables with `sqlite3` while the server is stopped, or remove the database. Limit who can reach the server if that matters.
 - The proxy refuses POSTs from web pages whose origin is not in `CORS_ORIGINS`. Its GET requests, and programs that are not browsers, are limited only by the rate limits.
 - Run one process per database: the storage total, rate limits and cache are held in memory.
 - Behind a reverse proxy that serves the app and the server from one origin over plain HTTP, pass the `Host` header through unchanged or set `CORS_ORIGINS` to the app's address: browsers send `Sec-Fetch-Site` only over HTTPS (and to `localhost`), so the proxy's POSTs are otherwise refused with `403`.
@@ -52,6 +54,23 @@ A service without a URL is off. Respect the terms of any public service you poin
 
 - **Share links.** Under Share → "Share server (optional)", enter the server's address, or set `shareServerUrl` in the app's `config.json`. The app's origin must be in `CORS_ORIGINS`. The key that revokes a link is kept in the browser that made it; clearing site data loses it.
 - **Proxy.** In `config.json`, set `routingUrl` to `<server>/proxy/routing`, `geocodingUrl` to `<server>/proxy/geocoding` and `poiUrl` to `<server>/proxy/poi`.
+
+## Co-editing
+
+A room holds one trip as a Yjs document. Creating it returns `id`, `key` and `owner`, once; only hashes of the two secrets are kept. The app's invite link carries `id` and `key` in its fragment.
+
+| Request                    | Answer                                                                     |
+| -------------------------- | -------------------------------------------------------------------------- |
+| `POST /api/rooms`          | Body `{ name, update }` with the whole document. `201 { id, key, owner }`. |
+| `POST /api/rooms/:id/sync` | With the key. Body `{ name, sv, update?, revision? }`. `200` or `204`.     |
+| `DELETE /api/rooms/:id`    | With the owner token. Ends the room: `204`.                                |
+
+`sv` is the sender's state vector and `update` what the server may lack, both base64. The answer is `{ revision, sv, update, activity }`: what the sender lacks, what the server now has, and the last 50 changes. `204` means the sender's `revision` is current. Clients ask every 2 seconds (15 in a hidden tab).
+
+- Both secrets go in `Authorization: Bearer`, never in an address. A wrong key is answered like a missing room (`404`). Do not have a proxy log request headers or bodies.
+- A change is kept only if the document is still a valid trip with the same id, within the limits of core's `parseTrip` and `MAX_ROOM_BYTES`; otherwise `422` or `413`. `409` means it builds on changes the server does not have.
+- The key holder can do anything an editor can, including removing every stop. There is no history to restore from: back up the database, or export the trip.
+- The name shown beside a change is whatever the editor typed. The description of the change is made by the server.
 
 ## API
 
