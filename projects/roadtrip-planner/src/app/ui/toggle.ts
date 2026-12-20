@@ -15,7 +15,7 @@ import { booleanAttribute, Component, input, model, output } from '@angular/core
         (change)="onChange($event)"
         (blur)="touch.emit()"
       />
-      {{ label() }}
+      <span class="min-w-0 wrap-anywhere">{{ label() }}</span>
     </label>
   `,
 })

@@ -13,7 +13,7 @@ import { TripStore } from '../trips/trip-store';
           @for (link of links(); track link.id) {
             <li>
               <a
-                class="text-primary inline-block min-h-6 break-words underline"
+                class="text-primary inline-block min-h-6 wrap-anywhere underline"
                 target="_blank"
                 rel="noopener noreferrer"
                 [href]="link.url"

@@ -44,7 +44,7 @@ interface AppLinks {
                   @for (link of group.links; track $index) {
                     <li>
                       <a
-                        class="text-primary inline-block py-1 break-words underline"
+                        class="text-primary inline-block py-1 wrap-anywhere underline"
                         target="_blank"
                         rel="noopener noreferrer"
                         [href]="link.url"
