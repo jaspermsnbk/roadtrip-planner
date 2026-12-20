@@ -1,0 +1,16 @@
+apiVersion: v2
+name: roadtrip-planner
+description: Free, open-source, local-first road trip planner (web app, optional server, Valhalla, Photon, and PMTiles basemap)
+type: application
+version: 0.1.0
+appVersion: "0.0.0"
+home: https://github.com/jaspermsnbk/roadtrip-planner
+sources:
+  - https://github.com/jaspermsnbk/roadtrip-planner
+keywords:
+  - roadtrip
+  - maps
+  - openstreetmap
+  - valhalla
+  - photon
+  - pmtiles
