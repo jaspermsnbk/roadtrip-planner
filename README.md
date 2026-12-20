@@ -129,7 +129,7 @@ A leg is priced where it starts. The default fuel economy of 25 mpg is an unsour
 
 ## Vehicle range
 
-Save a vehicle (mpg and tank size) under "Vehicle and range" to flag legs longer than its range and get points to fill up at. It assumes you start full and fill up only at stops you tick and at those points, suggested at 90% of range. The points are on the route, not known gas stations. Vehicles are saved in this browser only, and are not part of trip files or share links.
+Save a vehicle (mpg and tank size) under "Vehicle and range" to flag legs longer than its range and get points to fill up at. It assumes you start full and fill up only at stops you tick and at those points, suggested at 90% of range. A stop reached nearly empty is marked as the place to fill up; other points are on the route, not known gas stations. Vehicles are saved in this browser only, and are not part of trip files or share links.
 
 ## Share links
 

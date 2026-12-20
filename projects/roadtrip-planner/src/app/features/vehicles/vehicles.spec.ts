@@ -1,11 +1,13 @@
+import type { Provider } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { ROUTING_PROVIDER } from '../../providers/routing.provider';
 import { DENVER, MOAB, VEGAS, setUp } from '../route-builder/test-setup.spec-helper';
 import { VehiclePanel } from './vehicle-panel';
 import { VEHICLES_KEY, VehicleStore } from './vehicle-store';
 
 describe('vehicles', () => {
-  async function render(before?: () => void) {
-    const context = await setUp();
+  async function render(before?: () => void, ...providers: Provider[]) {
+    const context = await setUp(...providers);
     before?.();
     const fixture = TestBed.createComponent(VehiclePanel);
     const host: HTMLElement = fixture.nativeElement;
@@ -101,6 +103,39 @@ describe('vehicles', () => {
     expect(stop.refuel).toBe(true);
     await vi.waitFor(() => expect(store.trip()!.stops[1].name).toContain('Fuel stop near'));
     expect(text()).toContain('Fuel stop added.');
+  });
+
+  it('fills up at a stop reached nearly empty, without adding another there', async () => {
+    const leg = (miles: number) => ({
+      distanceMeters: miles * 1609.344,
+      durationSeconds: miles * 60,
+      geometry: [
+        [DENVER.location.lng, DENVER.location.lat],
+        [MOAB.location.lng, MOAB.location.lat],
+      ],
+      hasTolls: false,
+    });
+    const route = async () => ({ ...leg(380), legs: [leg(280), leg(100)] });
+    const { store, host, text, add, press } = await render(undefined, {
+      provide: ROUTING_PROVIDER,
+      useValue: { route },
+    });
+    store.addStop(DENVER);
+    store.addStop(MOAB);
+    store.addStop(VEGAS);
+    await add('Wagon', '30', '10');
+    await vi.waitFor(() =>
+      expect(text()).toContain(
+        'Fill up at Moab, about 280 mi from the start, before driving on to Las Vegas.',
+      ),
+    );
+
+    await press('Fill up here, at Moab');
+    expect(store.trip()!.stops.map((stop) => stop.name)).toEqual(['Denver', 'Moab', 'Las Vegas']);
+    expect(store.trip()!.stops[1].refuel).toBe(true);
+    expect(text()).toContain('You now fill up at Moab. No fuel stop needed.');
+    expect(host.querySelector('ol')).toBeNull();
+    expect(document.activeElement).toBe(host.querySelector('.status'));
   });
 
   it('counts the range again from a stop where the traveler fills up', async () => {

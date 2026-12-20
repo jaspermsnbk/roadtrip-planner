@@ -68,7 +68,17 @@ describe('planRefuels', () => {
   it('suggests filling up at a stop reached with little left, before driving on', () => {
     const result = plan([280, 100]);
     expect(miles(result)).toEqual([280]);
-    expect(result.suggestions[0]).toMatchObject({ legIndex: 1, location: { lng: 1, lat: 0 } });
+    expect(result.suggestions[0]).toMatchObject({
+      atStop: true,
+      legIndex: 1,
+      location: { lng: 1, lat: 0 },
+    });
+  });
+
+  it('counts a point just past a stop as at it, but not one farther on', () => {
+    expect(plan([269.8, 100]).suggestions[0]).toMatchObject({ atStop: true, legIndex: 1 });
+    expect(plan([260, 100]).suggestions[0]).toMatchObject({ atStop: false, legIndex: 1 });
+    expect(plan([700]).suggestions.map((s) => s.atStop)).toEqual([false, false]);
   });
 
   it('starts the range again at a stop marked refuel', () => {

@@ -10,6 +10,8 @@ export const REFUEL_AT = 0.9;
  * may be a little longer, from raising another just before it.
  */
 export const REFUEL_NEEDED_PAST = 0.95;
+/** A suggestion this near the start of a leg is at its stop: a new one there would double it. */
+const AT_STOP_METERS = 1000;
 /** A bound for absurd inputs, such as a one-mile range across a continent. */
 export const MAX_REFUEL_SUGGESTIONS = 200;
 
@@ -20,6 +22,8 @@ export interface RefuelSuggestion {
   readonly location: LngLat;
   /** Along the route, from the start. */
   readonly distanceMeters: number;
+  /** True when the place is `stops[legIndex]` itself: fill up there before driving on. */
+  readonly atStop: boolean;
 }
 
 export interface RefuelPlan {
@@ -68,8 +72,13 @@ export function planRefuels({ stops, legs, settings, rangeMeters }: RefuelInput)
         truncated = true;
         break;
       }
-      done += Math.max(0, rangeMeters * REFUEL_AT - sinceFill);
+      let ahead = Math.max(0, rangeMeters * REFUEL_AT - sinceFill);
+      // Only reached with fuel used, so never at the start of the trip.
+      const atStop = done === 0 && legIndex > 0 && ahead < AT_STOP_METERS;
+      if (atStop) ahead = 0;
+      done += ahead;
       suggestions.push({
+        atStop,
         legIndex,
         location: pointAlongLeg(leg, done / length),
         distanceMeters: driven + done,

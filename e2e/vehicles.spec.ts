@@ -44,7 +44,12 @@ test('warns of a leg beyond the range, adds a fuel stop and keeps the vehicle', 
   await expect(panel.getByRole('combobox', { name: 'Vehicle' })).toContainText('Scooter');
   await panel.locator('summary').click();
   await expect(panel.getByRole('checkbox', { name: /Fill up at Fuel stop/ })).toBeChecked();
-  // After the reload, so that the map is framed to the stops: at the wider view before it, the
-  // markers of the new stop and Moab overlap.
+  // At the wide view before the reload, the markers of the new stop and Moab overlap. The map is
+  // framed to the stops once it has loaded: wait for that before checking the page.
+  const markerX = async (name: string | RegExp) =>
+    (await page.getByRole('button', { name }).boundingBox())?.x ?? 0;
+  await expect
+    .poll(async () => Math.abs((await markerX('Stop 3: Moab')) - (await markerX(/^Stop 2: /))))
+    .toBeGreaterThan(40);
   await expectNoAxeViolations(page);
 });

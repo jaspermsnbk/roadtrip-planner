@@ -119,21 +119,34 @@ const PLACEHOLDER = 'Fuel stop';
               @for (suggestion of range.suggestions; track $index) {
                 <li class="flex items-start justify-between gap-2">
                   <span class="min-w-0 break-words">{{ suggestion.text }}</span>
-                  <button
-                    type="button"
-                    class="border-surface-500 min-h-8 shrink-0 rounded border px-2"
-                    [attr.aria-label]="'Add stop for fuel ' + suggestion.where"
-                    (click)="add(suggestion.at)"
-                  >
-                    Add stop
-                  </button>
+                  @if (suggestion.stop; as stop) {
+                    <button
+                      type="button"
+                      class="border-surface-500 min-h-8 shrink-0 rounded border px-2"
+                      [attr.aria-label]="'Fill up here, at ' + stop.name"
+                      (click)="fillUpAt(stop.id, stop.name)"
+                    >
+                      Fill up here
+                    </button>
+                  } @else {
+                    <button
+                      type="button"
+                      class="border-surface-500 min-h-8 shrink-0 rounded border px-2"
+                      [attr.aria-label]="'Add stop for fuel ' + suggestion.where"
+                      (click)="add(suggestion.at)"
+                    >
+                      Add stop
+                    </button>
+                  }
                 </li>
               }
             </ol>
-            <p class="text-muted-color">
-              These are points on the route, not gas stations. To find one, search for “Fuel” under
-              “Along the way”, add it and tick it below.
-            </p>
+            @if (range.hasPoints) {
+              <p class="text-muted-color">
+                Points between stops are on the route, not gas stations. To find one, search for
+                “Fuel” under “Along the way”, add it and tick it below.
+              </p>
+            }
           }
           @if (range.stops.length) {
             <details>
@@ -214,11 +227,18 @@ export class VehiclePanel {
           `Leg ${index + 1}, ${name(index)} to ${name(index + 1)}: ` +
           `${formatDistance(legs![index].distanceMeters)}, longer than your range.`,
       })),
-      suggestions: (plan?.suggestions ?? []).map((at) => ({
-        at,
-        where: `at ${formatDistance(at.distanceMeters)}`,
-        text: `Fill up about ${formatDistance(at.distanceMeters)} from the start, ${between(at.legIndex)}.`,
-      })),
+      suggestions: (plan?.suggestions ?? []).map((at) => {
+        const far = `about ${formatDistance(at.distanceMeters)} from the start`;
+        return {
+          at,
+          where: `at ${formatDistance(at.distanceMeters)}`,
+          stop: at.atStop ? { id: stops[at.legIndex].id, name: name(at.legIndex) } : null,
+          text: at.atStop
+            ? `Fill up at ${name(at.legIndex)}, ${far}, before driving on to ${name(at.legIndex + 1)}.`
+            : `Fill up ${far}, ${between(at.legIndex)}.`,
+        };
+      }),
+      hasPoints: !!plan?.suggestions.some((at) => !at.atStop),
       stops: fillable.map((stop, i) => ({
         id: stop.id,
         name: stop.name || `stop ${i + 2}`,
@@ -289,6 +309,14 @@ export class VehiclePanel {
   protected setRefuel(stopId: string, refuel: boolean): void {
     this.added.set('');
     this.store.updateStop(stopId, { refuel });
+  }
+
+  /** For a suggestion at a stop already on the route. */
+  protected fillUpAt(stopId: string, name: string): void {
+    this.setRefuel(stopId, true);
+    this.added.set(`You now fill up at ${name}.`);
+    // The list is rebuilt, without this button.
+    this.focus('.status');
   }
 
   protected add({ legIndex, location }: RefuelSuggestion): void {
