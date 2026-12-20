@@ -32,8 +32,6 @@ interface Entry {
   readonly length: number;
   /** Null for a struct that only fills clocks (deleted and collected). */
   readonly item: Y.Item | null;
-  /** The front was already known, so Yjs attaches the rest to the clock before. */
-  readonly trimmed: boolean;
   /** The map and key written to; null if none. Undefined until worked out. */
   key?: string | null;
   /** The entry and clock this value was written over. */
@@ -53,9 +51,24 @@ function refuse(problem: string): never {
 }
 
 /**
+ * The part of `update` that the document does not have yet. Yjs also works on the structs it already
+ * has (it finds, and cuts up, what they were written over), so they are taken out before an update is
+ * inspected, and what is left is what gets applied. A change sent again is thereby harmless.
+ */
+export function newPartOf(state: Uint8Array, update: Uint8Array): Uint8Array {
+  checkLengths(Y.decodeUpdate(update).structs);
+  return Y.diffUpdate(update, Y.encodeStateVectorFromUpdate(state));
+}
+
+/** Yjs works on a struct of no length like on any other, and no editor writes one. */
+function checkLengths(structs: readonly { readonly length: number }[]): void {
+  if (structs.some((struct) => !(struct.length > 0))) refuse('the update holds empty values');
+}
+
+/**
  * `updates` in the order they will be applied, the document's own state first. Throws
  * `TripDataError` for what is not an acceptable change to a trip, and any error for what is not an
- * update at all.
+ * update at all. No update may repeat what an earlier one holds: see `newPartOf`.
  */
 export function inspectUpdates(updates: readonly Uint8Array[]): void {
   const clients = collect(updates);
@@ -73,20 +86,25 @@ function collect(updates: readonly Uint8Array[]): Map<number, Entry[]> {
   let structCount = 0;
   for (const update of updates) {
     const { structs, ds } = Y.decodeUpdate(update);
+    checkLengths(structs);
     const seen = new Map<number, number>();
     let current: number | undefined;
     for (const struct of structs) {
       const { client, clock } = struct.id;
-      // Yjs keeps only the last section of a client, so there must be one, in order.
-      if (client !== current ? seen.has(client) : clock < seen.get(client)!) {
+      // Yjs keeps only the last section of a client, so there must be one, in order, and it must
+      // start after what is already there.
+      if (
+        client !== current
+          ? seen.has(client) || clock < (known.get(client) ?? 0)
+          : clock < seen.get(client)!
+      ) {
         refuse('the update repeats itself');
       }
       current = client;
       const end = clock + struct.length;
       seen.set(client, end);
+      if (++structCount > UPDATE_LIMITS.structs) refuse('the trip has too long a history');
       if (struct instanceof Y.Skip) continue;
-      const have = known.get(client) ?? 0;
-      if (end <= have) continue;
       let list = clients.get(client);
       if (!list) {
         clients.set(client, (list = []));
@@ -94,17 +112,14 @@ function collect(updates: readonly Uint8Array[]): Map<number, Entry[]> {
           refuse('too many editing sessions have changed this trip');
         }
       }
-      if (++structCount > UPDATE_LIMITS.structs) refuse('the trip has too long a history');
-      const start = Math.max(clock, have);
       list.push({
         client,
-        clock: start,
-        length: end - start,
+        clock,
+        length: struct.length,
         item: struct instanceof Y.Item ? checkItem(struct) : null,
-        trimmed: start > clock,
       });
     }
-    for (const [client, end] of seen) known.set(client, Math.max(end, known.get(client) ?? 0));
+    for (const [client, end] of seen) known.set(client, end);
     checkDeletions(ds.clients);
   }
   return clients;
@@ -163,7 +178,7 @@ function resolve(clients: Map<number, Entry[]>, first: Entry): void {
   const stack = [first];
   while (stack.length) {
     const entry = stack.at(-1)!;
-    const { item, client, clock } = entry;
+    const { item, client } = entry;
     if (entry.key !== undefined || !item) {
       entry.key ??= null;
       stack.pop();
@@ -178,33 +193,21 @@ function resolve(clients: Map<number, Entry[]>, first: Entry): void {
         refuse('the update is out of order');
       }
     }
-    const needed: { entry: Entry; clock: number }[] = [];
-    for (const id of [origin, entry.trimmed ? { client, clock: clock - 1 } : null]) {
-      const target = id && find(clients, id.client, id.clock);
-      if (target) needed.push({ entry: target, clock: id.clock });
-    }
-    const waiting = needed.filter(({ entry: target }) => target.key === undefined && target.item);
-    if (waiting.length && !entry.resolving) {
+    const target = origin && find(clients, origin.client, origin.clock);
+    if (target && target.key === undefined && target.item && !entry.resolving) {
       entry.resolving = true;
-      stack.push(...waiting.map(({ entry: target }) => target));
+      stack.push(target);
       continue;
     }
     stack.pop();
     // Written over something missing, collected or circular: Yjs does not merge it into a map.
-    const over = origin ? needed[0] : undefined;
     let key: string | null;
     if (origin) {
-      key = over?.clock === origin.clock ? (over.entry.key ?? null) : null;
+      key = target?.key ?? null;
+      if (target) entry.over = { entry: target, clock: origin.clock };
     } else {
       const map = typeof parent === 'string' ? parent : `${parent!.client}:${parent!.clock}`;
       key = JSON.stringify([map, parentSub]);
-    }
-    if (entry.trimmed) {
-      const before = needed.at(-1);
-      if (before && before.entry.key !== key) refuse('the update repeats itself');
-      entry.over = before;
-    } else {
-      entry.over = over;
     }
     entry.key = key;
   }

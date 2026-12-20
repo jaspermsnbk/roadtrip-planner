@@ -13,6 +13,7 @@ import {
 import * as tripDoc from '../../roadtrip-planner/src/app/features/trips/trip-doc';
 import { describeChanges } from './activity';
 import { createApp } from './app';
+import { MergeGuard } from './merge-guard';
 import { readConfig } from './config';
 import { Store } from './store';
 import { Upstream } from './upstream';
@@ -34,13 +35,17 @@ const encoded = (doc: Y.Doc) => toBase64(Y.encodeStateAsUpdate(doc));
 
 type Room = { id: string; key: string; owner: string };
 
-function setUp(env: Record<string, string> = {}, store?: Store) {
+/** Fake timers would expire the guard's time limit before its real thread could answer. */
+const NO_GUARD = { check: async () => undefined } as unknown as MergeGuard;
+
+function setUp(env: Record<string, string> = {}, guard?: MergeGuard) {
   const config = readConfig({ CORS_ORIGINS: 'http://app.test', ...env });
-  const rooms = store ?? new Store(':memory:', config.maxStorageBytes);
+  const rooms = new Store(':memory:', config.maxStorageBytes);
   const app = createApp({
     config,
     store: rooms,
     upstream: new Upstream('test'),
+    guard,
     remoteAddress: () => '203.0.113.7',
     now: () => new Date(NOW),
   });
@@ -193,6 +198,25 @@ describe('co-editing rooms', () => {
     expect((await server.sync(room, { sv: '////' })).status).toBe(400);
   });
 
+  it('takes a change sent again after its answer was lost', async () => {
+    const server = setUp();
+    const room = await server.create();
+    const { doc, sv } = await server.pull(room);
+    const send = () =>
+      server.sync(room, { update: toBase64(Y.encodeStateAsUpdate(doc, fromBase64(sv))) });
+    const write = (value: string) =>
+      doc.getMap<Y.Map<unknown>>('stops').get('denver')!.set('new field', value);
+    write('first');
+    expect((await send()).status).toBe(200);
+    // The answer never arrives, and meanwhile the stop is removed.
+    await push(server, room, (theirs) => tripDoc.removeStop(theirs, 'denver'));
+    // Yjs joins these to the value already sent, into one struct the server has half of.
+    write('second');
+    write('third');
+    expect((await send()).status).toBe(200);
+    expect((await server.pull(room)).trip.stops).toEqual([]);
+  });
+
   it('refuses an update that builds on changes it does not have', async () => {
     const server = setUp();
     const room = await server.create();
@@ -245,7 +269,16 @@ type Crafted = {
   client: number;
   clock?: number;
   /** `gc` is the length of a struct that stands for collected values. */
-  items: readonly { origin?: [number, number]; map?: string; key?: string; gc?: number }[];
+  items: readonly {
+    origin?: [number, number];
+    map?: string;
+    key?: string;
+    gc?: number;
+    /** How many values the item holds: its length. */
+    values?: number;
+    /** The length of an item whose values are deleted. */
+    deleted?: number;
+  }[];
 };
 
 function craft(sections: readonly Crafted[]): string {
@@ -263,24 +296,31 @@ function craft(sections: readonly Crafted[]): string {
     uint(items.length);
     uint(client);
     uint(clock);
-    for (const { origin, map = 'meta', key = 'name', gc } of items) {
-      if (gc) {
+    for (const { origin, map = 'meta', key = 'name', gc, values = 1, deleted } of items) {
+      if (gc !== undefined) {
         out.push(0);
         uint(gc);
         continue;
       }
       // ContentAny, with the bit for an origin or for a key in a map.
-      out.push(origin ? 0x88 : 0x28);
+      // The content's kind (1 deleted, 8 values), with the bit for an origin or for a key.
+      out.push((deleted ? 1 : 8) | (origin ? 0x80 : 0x20));
       if (origin) origin.forEach(uint);
       else {
         uint(1);
         text(map);
         text(key);
       }
-      // One value: the string "x".
-      uint(1);
-      out.push(119);
-      text('x');
+      if (deleted) {
+        uint(deleted);
+        continue;
+      }
+      // Each value is the string "x".
+      uint(values);
+      for (let i = 0; i < values; i++) {
+        out.push(119);
+        text('x');
+      }
     }
   }
   uint(0);
@@ -358,6 +398,44 @@ describe('updates made to be slow to merge', () => {
     await refused(toBase64(new Uint8Array([0, 1, 9, 2, 0, 5, 0, 5])));
   });
 
+  it.each([
+    ['items', { key: 'k', values: 0 }],
+    ['items under another root', { map: 'junk', values: 0 }],
+    ['collected values', { gc: 0 }],
+  ])('%s of no length', async (_, item) => {
+    const update = craft([{ client: 7, items: many(40_000, () => item) }]);
+    await refused(update);
+    const server = setUp();
+    const started = performance.now();
+    expect((await server.call('POST', '/api/rooms', { update })).status).toBe(422);
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+
+  it('what the room already has, sent again, is not applied again', async () => {
+    const server = setUp();
+    const room = await server.create();
+    // One run of 100,000 deleted values, which Yjs cuts wherever something builds on it.
+    const run = craft([{ client: 5, items: [{ key: 'k', deleted: 100_000 }] }]);
+    expect((await server.sync(room, { update: run })).status).toBe(200);
+    const { revision } = await server.pull(room);
+    // The same clocks again, each written over another part of that run.
+    const again = craft([
+      // From the end, so that every cut shifts all the earlier ones.
+      { client: 5, items: many(100_000, (i) => ({ origin: [5, 99_999 - i] as [number, number] })) },
+    ]);
+    const started = performance.now();
+    expect((await server.sync(room, { update: again })).status).toBeLessThan(300);
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect((await server.pull(room)).revision).toBe(revision);
+    // A new room has nothing to leave out, so there a repeat is refused.
+    const twice = craft([
+      { client: 5, items: [{ key: 'k' }] },
+      { client: 6, items: [{ key: 'k' }] },
+      { client: 5, items: [{ key: 'k' }] },
+    ]);
+    expect((await server.call('POST', '/api/rooms', { update: twice })).status).toBe(422);
+  });
+
   it('also when a new room is made', async () => {
     const server = setUp();
     const update = craft([{ client: 7, items: many(20_000, () => ({ key: 'k' })) }]);
@@ -412,9 +490,34 @@ describe('updates made to be slow to merge', () => {
   });
 });
 
+describe('the merge guard', () => {
+  const slow = () => [
+    fromBase64(craft([{ client: 7, items: many(30_000, () => ({ key: 'k' })) }])),
+  ];
+
+  it('stops a merge that takes too long, without blocking meanwhile, and carries on', async () => {
+    const guard = new MergeGuard(500);
+    let ticks = 0;
+    const clock = setInterval(() => ticks++, 20);
+    const started = performance.now();
+    await expect(guard.check(slow())).rejects.toMatchObject({ status: 422 });
+    clearInterval(clock);
+    expect(performance.now() - started).toBeLessThan(2000);
+    expect(ticks).toBeGreaterThan(10);
+    await expect(guard.check([Y.encodeStateAsUpdate(docOf(trip()))])).resolves.toBeUndefined();
+  });
+
+  it('turns callers away rather than queue without end', async () => {
+    const guard = new MergeGuard();
+    const state = [Y.encodeStateAsUpdate(docOf(trip()))];
+    const checks = await Promise.allSettled(many(25, () => guard.check(state)));
+    expect(checks.filter(({ status }) => status === 'rejected')).toHaveLength(5);
+  });
+});
+
 describe('two editors', () => {
   async function editors() {
-    const server = setUp();
+    const server = setUp({}, NO_GUARD);
     const first = docOf(trip());
     const room = await server.create(first);
     const join = (doc: Y.Doc, name: string) => {
@@ -504,7 +607,7 @@ describe('a client', () => {
 
   it('keeps edits made while the server cannot be reached', async () => {
     vi.useFakeTimers();
-    const server = setUp();
+    const server = setUp({}, NO_GUARD);
     const doc = docOf(trip());
     const room = await server.create(doc);
     let down = true;

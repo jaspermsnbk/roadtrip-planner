@@ -6,6 +6,7 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { ServerConfig } from './config';
 import { ApiError, notFound } from './errors';
 import { geocodingRequest, poiRequest, routingRequest } from './proxy';
+import { MergeGuard } from './merge-guard';
 import { RateLimiter, clientKey } from './rate-limit';
 import { bearer, jsonBody } from './request';
 import { addRoomRoutes } from './rooms';
@@ -20,6 +21,7 @@ export interface AppDependencies {
   /** The address of the connection's other end. */
   readonly remoteAddress?: (context: Context) => string | undefined;
   readonly now?: () => Date;
+  readonly guard?: MergeGuard;
 }
 
 export function createApp({
@@ -28,6 +30,7 @@ export function createApp({
   upstream,
   remoteAddress = () => undefined,
   now = () => new Date(),
+  guard = new MergeGuard(),
 }: AppDependencies): Hono {
   const app = new Hono();
   const planner = new Planner(config, upstream);
@@ -114,6 +117,7 @@ export function createApp({
   const maxMessage = Math.ceil(config.maxRoomBytes / 3) * 4 + 4096;
   addRoomRoutes(app, {
     store,
+    guard,
     now,
     maxRoomBytes: config.maxRoomBytes,
     limits: { create: writes, end: writes, sync: limit(config.rateLimits.sync) },

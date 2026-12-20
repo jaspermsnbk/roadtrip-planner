@@ -11,16 +11,21 @@ import {
   type Activity,
   type SyncResponse,
 } from '../../roadtrip-planner/src/app/features/coediting/protocol';
-import { inspectUpdates } from '../../roadtrip-planner/src/app/features/coediting/inspect-update';
+import {
+  inspectUpdates,
+  newPartOf,
+} from '../../roadtrip-planner/src/app/features/coediting/inspect-update';
 import { checkSharedDoc } from '../../roadtrip-planner/src/app/features/coediting/shared-doc';
 import { addActivity, describeChanges } from './activity';
 import { ApiError } from './errors';
+import type { MergeGuard } from './merge-guard';
 import { bearer, jsonBody } from './request';
 import type { Store } from './store';
 
 export interface RoomDependencies {
   readonly store: Store;
   readonly maxRoomBytes: number;
+  readonly guard: MergeGuard;
   readonly now: () => Date;
   readonly limits: {
     readonly create: MiddlewareHandler;
@@ -32,7 +37,7 @@ export interface RoomDependencies {
 
 export function addRoomRoutes(
   app: Hono,
-  { store, maxRoomBytes, now, limits, body }: RoomDependencies,
+  { store, guard, maxRoomBytes, now, limits, body }: RoomDependencies,
 ): void {
   const tooLarge = () =>
     new ApiError(413, 'too-large', 'This trip is too large to edit together on this server.');
@@ -41,6 +46,7 @@ export function addRoomRoutes(
     const input = await fields(context);
     const initial = bytes(input['update'], 'update');
     inspect([initial]);
+    await guard.check([initial]);
     const doc = new Y.Doc();
     apply(doc, initial);
     checkComplete(doc);
@@ -59,19 +65,18 @@ export function addRoomRoutes(
     const input = await fields(context);
     const theirs = bytes(input['sv'], 'sv');
     const update = input['update'] === undefined ? null : bytes(input['update'], 'update');
+    const tried = update && (await rehearse(store, guard, id, bearer(context), update));
     // From here on nothing waits, so no other request can write in between.
     let revision = store.checkRoomKey(id, bearer(context));
     let changed = false;
     let content: { state: Uint8Array; activity: string } | undefined;
-    if (update) {
-      content = store.roomContent(id);
-      // Before anything is applied: applying cannot be interrupted, and blocks every request.
-      inspect([content.state, update]);
+    if (tried) {
+      content = tried.content;
       const doc = new Y.Doc();
       Y.applyUpdate(doc, content.state);
       const before = checkSharedDoc(doc);
       doc.on('update', () => (changed = true));
-      apply(doc, update);
+      apply(doc, tried.fresh);
       checkComplete(doc);
       if (changed) {
         const after = check(doc, before.id);
@@ -130,10 +135,37 @@ function apply(doc: Y.Doc, update: Uint8Array): void {
   }
 }
 
+/**
+ * Everything that must hold before an update is applied here, which blocks every request and cannot
+ * be interrupted. Returns the part to apply and the room as it was tried on; should another change
+ * arrive meanwhile, the trial is made again.
+ */
+async function rehearse(
+  store: Store,
+  guard: MergeGuard,
+  id: string,
+  key: string,
+  update: Uint8Array,
+): Promise<{ content: { state: Uint8Array; activity: string }; fresh: Uint8Array }> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const revision = store.checkRoomKey(id, key);
+    const content = store.roomContent(id);
+    const fresh = readUpdate(() => newPartOf(content.state, update));
+    inspect([content.state, fresh]);
+    await guard.check([content.state, fresh]);
+    if (store.checkRoomKey(id, key) === revision) return { content, fresh };
+  }
+  throw new ApiError(503, 'busy', 'The trip is changing too fast. Try again shortly.', 2);
+}
+
 /** Refuses what a trip cannot hold, or would be slow to merge. */
 function inspect(updates: readonly Uint8Array[]): void {
+  readUpdate(() => inspectUpdates(updates));
+}
+
+function readUpdate<T>(read: () => T): T {
   try {
-    inspectUpdates(updates);
+    return read();
   } catch (error) {
     if (error instanceof TripDataError) throw new ApiError(422, 'invalid-trip', error.message);
     throw new ApiError(400, 'invalid-request', 'update is not a Yjs update');

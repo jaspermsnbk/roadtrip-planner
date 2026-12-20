@@ -4,7 +4,7 @@ A share service, co-editing sync, a public API and a provider proxy, on Node 24 
 
 ```bash
 pnpm install
-pnpm build:server   # one self-contained file: dist/server/main.mjs
+pnpm build:server   # self-contained: dist/server/main.mjs and merge-worker.mjs, kept together
 CORS_ORIGINS=http://localhost:4200 pnpm start:server   # http://127.0.0.1:8787
 pnpm test:server
 ```
@@ -69,7 +69,7 @@ A room holds one trip as a Yjs document. Creating it returns `id`, `key` and `ow
 
 - Both secrets go in `Authorization: Bearer`, never in an address. A wrong key is answered like a missing room (`404`). Do not have a proxy log request headers or bodies.
 - A change is kept only if the document is still a valid trip with the same id, within the limits of core's `parseTrip` and `MAX_ROOM_BYTES`; otherwise `422` or `413`. `409` means it builds on changes the server does not have.
-- `Y.applyUpdate` cannot be interrupted and can take quadratic time, so each update is examined first. Only maps under the trip's three root types are accepted, with at most 10,000 Yjs clients (one per editing session that changed something), 100,000 structs (about two per edit), and a bounded number of merge steps for concurrent writes. Anything else is `422`. A room that reaches a limit takes no more changes: export the trip, import it and share the new one.
+- `Y.applyUpdate` cannot be interrupted and can take quadratic time, so each update is examined first. Only maps under the trip's three root types are accepted, with at most 10,000 Yjs clients (one per editing session that changed something), 100,000 structs (about two per edit), and a bounded number of merge steps for concurrent writes. An update is also tried in a worker thread first, and refused if that takes over 3 seconds. Anything else is `422`. A room that reaches a limit takes no more changes: export the trip, import it and share the new one.
 - The key holder can do anything an editor can, including removing every stop. There is no history to restore from: back up the database, or export the trip.
 - The name shown beside a change is whatever the editor typed. The description of the change is made by the server.
 
