@@ -69,6 +69,14 @@ import { LodgingLinks } from './lodging-links';
           @if (state.routeChanged()) {
             <p class="text-sm">The route has changed. Search again to cover it.</p>
           }
+          @if (state.incomplete()) {
+            <p class="text-sm">
+              Part of the route could not be searched. Search again to try the whole of it.
+            </p>
+          }
+          @if (truncatedNotice(); as notice) {
+            <p class="text-sm">{{ notice }}</p>
+          }
           @if (state.unsearched().length) {
             <p class="text-sm">Search again to include the categories you added.</p>
           }
@@ -118,6 +126,16 @@ export class DiscoveryPanel {
   );
   protected readonly detourError = signal<string | null>(null);
 
+  protected readonly truncatedNotice = computed(() => {
+    const names = this.state.truncated().map((category) => CATEGORY_LABELS[category]);
+    if (!names.length) return '';
+    const advice =
+      this.state.searchedMiles() > 1
+        ? 'Choose a shorter distance under "Search within" and search again.'
+        : 'This is already the narrowest search: use a map app to find the rest.';
+    return `Too many places to list them all. Incomplete: ${names.join(', ')}. ${advice}`;
+  });
+
   protected readonly summary = computed(() => {
     switch (this.state.status()) {
       case 'loading':
@@ -126,8 +144,12 @@ export class DiscoveryPanel {
         if (this.state.timingCount()) return 'Checking detour times…';
         const count = this.state.results().length;
         const far = this.state.tooFar();
-        const more = far > 0 ? ` ${far} left out: the detour is too long.` : '';
-        return `${count} ${count === 1 ? 'place' : 'places'} found.${more}`;
+        const left = far > 0 ? ` ${far} left out: the detour is too long.` : '';
+        const places = `${count} ${count === 1 ? 'place' : 'places'}`;
+        const found = this.state.hasMore()
+          ? `${places} shown. More are available.`
+          : `${places} found.`;
+        return found + left;
       }
       default:
         return '';

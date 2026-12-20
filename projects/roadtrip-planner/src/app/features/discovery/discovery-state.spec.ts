@@ -150,6 +150,32 @@ describe('DiscoveryState', () => {
     await vi.waitFor(() => expect(state.results()[0].detourSeconds).toBeDefined());
   });
 
+  it('passes on what the search could not cover', async () => {
+    const { state, search, settled, names } = await start([poi('one', 0.5)]);
+    search.mockResolvedValueOnce({
+      pois: [poi('one', 0.5)],
+      truncated: ['food'],
+      incomplete: true,
+    });
+    await state.find();
+    await settled();
+    expect(names()).toEqual(['one']);
+    expect(state.truncated()).toEqual(['food']);
+    expect(state.incomplete()).toBe(true);
+    expect(state.searchedMiles()).toBe(3);
+  });
+
+  it('does not measure the places again when only a note changes', async () => {
+    const { state, store, settled } = await start([poi('one', 0.5)]);
+    await state.find();
+    await settled();
+    const { leave } = state.results()[0];
+    store.updateStop(store.trip()!.stops[0].id, { note: 'Fill up here' });
+    expect(state.results()[0].leave).toBe(leave);
+    store.updateStop(store.trip()!.stops[0].id, { name: 'Home' });
+    expect(state.results()[0].previousStop).toBe('Home');
+  });
+
   it('forgets the results when another trip is opened', async () => {
     const { state, store, settled, names } = await start([poi('one', 0.5)]);
     await state.find();

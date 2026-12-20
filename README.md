@@ -45,4 +45,4 @@ The public OSRM demo server is not used.
 
 ## Places along the route
 
-Set `poiUrl` in `config.json` to an [Overpass](https://wiki.openstreetmap.org/wiki/Overpass_API) interpreter. The default, `https://overpass-api.de/api/interpreter`, is a shared public server with [usage limits](https://dev.overpass-api.de/overpass-doc/en/preface/commons.html), often busy, and meant for light use: for anything more, run your own or put a caching proxy in front. A search covers at most 500 km of route, as a few requests sent one at a time.
+Set `poiUrl` in `config.json` to an [Overpass](https://wiki.openstreetmap.org/wiki/Overpass_API) interpreter. The default, `https://overpass-api.de/api/interpreter`, is a shared public server with [usage limits](https://dev.overpass-api.de/overpass-doc/en/preface/commons.html), often busy, and meant for light use: for anything more, run your own or put a caching proxy in front. A search covers at most 500 km of route, as a few requests sent one at a time. Each request returns at most 200 places per category (national parks are counted apart); the app says which lists were cut short, and when part of the route could not be searched.

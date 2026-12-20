@@ -122,6 +122,23 @@ test('selects a place from its dot on the map without adding a stop', async ({ p
   await expect(stops(page)).toHaveCount(2);
 });
 
+test('says which lists are incomplete', async ({ page }) => {
+  await stubDiscovery(page);
+  const count = (total: number) => ({ type: 'count', id: 0, tags: { total: String(total) } });
+  // Sets in query order: national parks, other parks, viewpoints, museums, roadside.
+  await page.route('https://overpass-api.de/**', (route) =>
+    route.fulfill({
+      json: { elements: [count(0), count(0), count(900), ...ELEMENTS, count(1), count(0)] },
+    }),
+  );
+  await page.goto('/');
+  await addByName(page, 'Denver');
+  await addByName(page, 'Moab');
+  await page.getByRole('button', { name: 'Search along route' }).click();
+  await expect(page.getByText('Incomplete: Viewpoints.')).toContainText('Search within');
+  await expectNoAxeViolations(page);
+});
+
 test('says when the search fails', async ({ page }) => {
   await stubServices(page);
   await page.route('https://overpass-api.de/**', (route) => route.fulfill({ status: 504 }));

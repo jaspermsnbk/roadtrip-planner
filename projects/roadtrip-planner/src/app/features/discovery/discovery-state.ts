@@ -38,6 +38,8 @@ interface Search {
   readonly status: 'loading' | 'done' | 'error';
   readonly error?: string;
   readonly pois: readonly Poi[];
+  readonly truncated: readonly PoiCategory[];
+  readonly incomplete: boolean;
   readonly categories: readonly PoiCategory[];
   readonly bufferMeters: number;
   /** The stops searched along, to tell when the route has changed. */
@@ -79,6 +81,12 @@ export class DiscoveryState {
   });
   readonly status = computed(() => this.current()?.status ?? 'idle');
   readonly error = computed(() => this.current()?.error ?? null);
+  readonly truncated = computed(() => this.current()?.truncated ?? []);
+  readonly incomplete = computed(() => this.current()?.incomplete ?? false);
+  /** The corridor width of the last search. */
+  readonly searchedMiles = computed(() =>
+    Math.round((this.current()?.bufferMeters ?? 0) / METERS_PER_MILE),
+  );
 
   readonly sections = computed(() => {
     const route = this.route.route();
@@ -93,22 +101,47 @@ export class DiscoveryState {
     },
   });
 
-  /** The route the results are measured against; kept while its successor loads. */
-  private readonly index = linkedSignal<
-    { tripId: string | undefined; idle: boolean; legs: ReturnType<typeof indexRoute> | null },
-    ReturnType<typeof indexRoute> | null
-  >({
-    source: () => {
+  /** What the route is indexed from: nothing without a search, so that editing stays cheap. */
+  private readonly indexSource = computed(
+    () => {
       const trip = this.store.trip();
-      const route = this.route.route();
+      if (!trip || !this.current()) return null;
       return {
-        tripId: trip?.id,
+        tripId: trip.id,
         idle: this.route.status() === 'idle',
-        legs: trip && route ? indexRoute(route, trip.stops) : null,
+        route: this.route.route(),
+        stops: trip.stops,
       };
     },
-    computation: ({ tripId, idle, legs }, previous) =>
-      legs ?? (!idle && previous?.source.tripId === tripId ? (previous?.value ?? null) : null),
+    {
+      // Notes, costs and the like leave the index alone.
+      equal: (a, b) =>
+        a === b ||
+        (!!a &&
+          !!b &&
+          a.tripId === b.tripId &&
+          a.idle === b.idle &&
+          a.route === b.route &&
+          a.stops.length === b.stops.length &&
+          a.stops.every(
+            (stop, i) =>
+              stop.name === b.stops[i].name && place(stop.location) === place(b.stops[i].location),
+          )),
+    },
+  );
+
+  /** The route the results are measured against; kept while its successor loads. */
+  private readonly index = linkedSignal<
+    ReturnType<DiscoveryState['indexSource']>,
+    ReturnType<typeof indexRoute> | null
+  >({
+    source: () => this.indexSource(),
+    computation: (source, previous) => {
+      if (!source) return null;
+      const { tripId, idle, route, stops } = source;
+      if (route) return indexRoute(route, stops);
+      return !idle && previous?.source?.tripId === tripId ? (previous?.value ?? null) : null;
+    },
   });
 
   private readonly located = computed(() => {
@@ -226,6 +259,8 @@ export class DiscoveryState {
       tripId: trip.id,
       status: 'loading',
       pois: [],
+      truncated: [],
+      incomplete: false,
       categories: this.categories(),
       bufferMeters: Number(this.bufferMiles()) * METERS_PER_MILE,
       stops: trip.stops.map(({ location }) => place(location)),
@@ -235,11 +270,11 @@ export class DiscoveryState {
     const { signal } = this.searching;
     try {
       const { categories, bufferMeters } = search;
-      const pois = await this.pois.search(
+      const found = await this.pois.search(
         { path: section.path, bufferMeters, categories },
         { signal },
       );
-      if (!signal.aborted) this.search.set({ ...search, status: 'done', pois });
+      if (!signal.aborted) this.search.set({ ...search, ...found, status: 'done' });
     } catch (error) {
       if (!signal.aborted) {
         this.search.set({ ...search, status: 'error', error: describeError(error) });

@@ -47,7 +47,10 @@ describe('OverpassPoiProvider', () => {
     expect(sent(send)).toContain(`nwr["tourism"~"^(museum)$"]["name"]${around};`);
     expect(sent(send)).toContain(`nwr["amenity"~"^(fuel)$"]${around};`);
     expect(sent(send).match(/out center tags 200;/g)).toHaveLength(3);
-    expect(overpassQuery(query.path, 5, ['park'])).toContain('national_park');
+    // National parks have a set and a limit of their own, apart from city parks.
+    const parks = overpassQuery(query.path, 5, ['park']);
+    expect(parks).toMatch(/national_park[^;]*;\)->\.c0;\.c0 out count;\.c0 out center tags 200;/);
+    expect(parks).toMatch(/nature_reserve\|park[^;]*;\)->\.c1;\.c1 out count;/);
   });
 
   it('parses nodes and areas, and leaves out what it cannot use', async () => {
@@ -68,7 +71,7 @@ describe('OverpassPoiProvider', () => {
         null,
       ],
     });
-    expect(await pois.search(query)).toEqual([
+    expect((await pois.search(query)).pois).toEqual([
       {
         id: 'node/1',
         name: 'Viewpoint',
@@ -97,7 +100,7 @@ describe('OverpassPoiProvider', () => {
         }),
       ],
     });
-    const [poi] = await pois.search(query);
+    const [poi] = (await pois.search(query)).pois;
     expect(poi.name).toMatch(/^Arch view x+$/);
     expect(poi.name).toHaveLength(200);
     expect(poi.website).toBeUndefined();
@@ -115,17 +118,52 @@ describe('OverpassPoiProvider', () => {
     // About 440 km in pieces of 150 km.
     expect(send).toHaveBeenCalledTimes(3);
     expect(sent(send, 2)).toContain('38.00000,-105.00000');
-    expect(found).toHaveLength(1);
+    expect(found.pois).toHaveLength(1);
+    expect(found).toMatchObject({ truncated: [], incomplete: false });
   });
 
   it('asks nothing without a path or a category, and honours the limit', async () => {
     const { send, pois } = provider({
       elements: [node(1, { amenity: 'fuel' }), node(2, { amenity: 'fuel' })],
     });
-    expect(await pois.search({ ...query, categories: [] })).toEqual([]);
-    expect(await pois.search({ ...query, path: [] })).toEqual([]);
+    expect((await pois.search({ ...query, categories: [] })).pois).toEqual([]);
+    expect((await pois.search({ ...query, path: [] })).pois).toEqual([]);
     expect(send).not.toHaveBeenCalled();
-    expect(await pois.search({ ...query, limit: 1 })).toHaveLength(1);
+    expect((await pois.search({ ...query, limit: 1 })).pois).toHaveLength(1);
+  });
+
+  it('names the categories whose results the limit cut short', async () => {
+    const count = (total: number) => ({ type: 'count', id: 0, tags: { total: String(total) } });
+    // Sets in query order: national parks, other parks, then fuel.
+    const { pois } = provider({
+      elements: [count(3), count(201), node(1, { leisure: 'park', name: 'P' }), count(200)],
+    });
+    const result = await pois.search({ ...query, categories: ['fuel', 'park'] });
+    expect(result.truncated).toEqual(['park']);
+    expect(result.pois).toHaveLength(1);
+  });
+
+  const longPath: PoiQuery = {
+    ...query,
+    path: [
+      [-110, 38],
+      [-105, 38],
+    ],
+  };
+
+  it('keeps what it found when part of the path fails', async () => {
+    const { send, pois } = provider({ elements: [node(1, { amenity: 'fuel' })] });
+    send.mockResolvedValueOnce(reply({}, 504));
+    const result = await pois.search(longPath);
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(result.pois).toHaveLength(1);
+    expect(result.incomplete).toBe(true);
+  });
+
+  it('gives up after two failures in a row, and rejects if nothing was searched', async () => {
+    const { send, pois } = provider({}, 504);
+    await expect(pois.search(longPath)).rejects.toMatchObject({ code: 'timeout' });
+    expect(send).toHaveBeenCalledTimes(2);
   });
 
   it('rejects partial answers, odd bodies and server errors', async () => {

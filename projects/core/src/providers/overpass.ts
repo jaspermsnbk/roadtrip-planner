@@ -9,14 +9,17 @@ import {
   type PoiCategory,
   type PoiProvider,
   type PoiQuery,
+  type PoiResult,
   type RequestOptions,
 } from './types';
 
 /** One request covers at most this much of the path, so long routes take several small ones. */
 export const OVERPASS_CHUNK_METERS = 150_000;
 const CHUNK_POINTS = 150;
-/** Most results per category in one request. */
-const PER_CATEGORY = 200;
+/** Most results per set of tags in one request. */
+export const OVERPASS_SET_LIMIT = 200;
+/** After this many failures in a row, the rest of the path is not tried. */
+const GIVE_UP_AFTER = 2;
 const MAX_NAME = 200;
 const MAX_URL = 2000;
 
@@ -29,13 +32,18 @@ interface Rule {
   /** Used when a place has no name. Absent: unnamed places are not useful, so are left out. */
   readonly fallback?: string;
   readonly any: readonly Selector[];
+  /** Few and important: queried apart, so that the common ones cannot crowd them out. */
+  readonly apart?: Selector;
 }
 
 const is = (key: string, ...values: string[]): Selector => ({ key, values });
 
 /** The OpenStreetMap tags behind each category. */
 const RULES: Record<PoiCategory, Rule> = {
-  park: { any: [is('boundary', 'national_park'), is('leisure', 'nature_reserve', 'park')] },
+  park: {
+    any: [is('leisure', 'nature_reserve', 'park')],
+    apart: is('boundary', 'national_park'),
+  },
   viewpoint: { fallback: 'Viewpoint', any: [is('tourism', 'viewpoint')] },
   museum: { any: [is('tourism', 'museum')] },
   roadside: { any: [is('tourism', 'attraction', 'artwork')] },
@@ -52,21 +60,40 @@ export class OverpassPoiProvider implements PoiProvider {
   async search(
     { path, bufferMeters, categories, limit }: PoiQuery,
     options?: RequestOptions,
-  ): Promise<readonly Poi[]> {
+  ): Promise<PoiResult> {
     const wanted = POI_CATEGORIES.filter((category) => categories.includes(category));
     if (!path.length || !wanted.length) {
-      return [];
+      return { pois: [], truncated: [], incomplete: false };
     }
     const radius = Math.max(1, Math.round(bufferMeters));
     const simple = simplifyPath(path, Math.min(radius / 4, 500));
     const found = new Map<string, Poi>();
+    const truncated = new Set<PoiCategory>();
+    let searched = 0;
+    let failures = 0;
+    let failure: unknown;
     // One at a time: public servers allow very few concurrent queries.
     for (const piece of splitPath(simple, OVERPASS_CHUNK_METERS, CHUNK_POINTS)) {
-      for (const poi of await this.query(piece, radius, wanted, options)) {
-        found.set(poi.id, poi);
+      try {
+        const answer = await this.query(piece, radius, wanted, options);
+        for (const poi of answer.pois) found.set(poi.id, poi);
+        for (const category of answer.truncated) truncated.add(category);
+        searched++;
+        failures = 0;
+      } catch (error) {
+        if (error instanceof ProviderError && error.code === 'aborted') throw error;
+        failure = error;
+        if (++failures === GIVE_UP_AFTER) break;
       }
     }
-    return [...found.values()].slice(0, limit);
+    if (!searched) {
+      throw failure;
+    }
+    return {
+      pois: [...found.values()].slice(0, limit),
+      truncated: wanted.filter((category) => truncated.has(category)),
+      incomplete: failure !== undefined,
+    };
   }
 
   private async query(
@@ -74,7 +101,7 @@ export class OverpassPoiProvider implements PoiProvider {
     radius: number,
     categories: readonly PoiCategory[],
     options?: RequestOptions,
-  ): Promise<Poi[]> {
+  ): Promise<{ readonly pois: Poi[]; readonly truncated: PoiCategory[] }> {
     const body = asObject(
       await requestJson(
         this.config,
@@ -95,8 +122,28 @@ export class OverpassPoiProvider implements PoiProvider {
     if (!Array.isArray(elements)) {
       throw invalidResponse('no elements');
     }
-    return elements.flatMap((element) => toPoi(element, categories));
+    // One `count` element per set, in the order of the query's statements.
+    const sets = querySets(categories);
+    const counts = elements.map(asObject).filter(({ type }) => type === 'count');
+    const truncated = counts.flatMap((count, i) =>
+      Number(asObject(count['tags'])['total']) > OVERPASS_SET_LIMIT && sets[i]
+        ? [sets[i].category]
+        : [],
+    );
+    return { pois: elements.flatMap((element) => toPoi(element, categories)), truncated };
   }
+}
+
+/** The sets one query asks for, each with its own limit. */
+function querySets(categories: readonly PoiCategory[]) {
+  return categories.flatMap((category) => {
+    const { any, apart, fallback } = RULES[category];
+    return (apart ? [[apart], any] : [any]).map((selectors) => ({
+      category,
+      selectors,
+      named: !fallback,
+    }));
+  });
 }
 
 export function overpassQuery(
@@ -106,14 +153,14 @@ export function overpassQuery(
 ): string {
   const line = path.map(([lng, lat]) => `${lat.toFixed(5)},${lng.toFixed(5)}`).join(',');
   const around = `(around:${radiusMeters},${line})`;
-  const blocks = categories.map((category, i) => {
-    const { any, fallback } = RULES[category];
-    const named = fallback ? '' : '["name"]';
-    const statements = any.map(
-      ({ key, values }) => `nwr["${key}"~"^(${values.join('|')})$"]${named}${around};`,
+  const blocks = querySets(categories).map(({ selectors, named }, i) => {
+    const statements = selectors.map(
+      ({ key, values }) =>
+        `nwr["${key}"~"^(${values.join('|')})$"]${named ? '["name"]' : ''}${around};`,
     );
-    // An `out` per category, so that a common one cannot crowd out the others.
-    return `(${statements.join('')})->.c${i};.c${i} out center tags ${PER_CATEGORY};`;
+    // The count tells whether the limit cut the set short. An `out` per set, so that a common
+    // one cannot crowd out the others.
+    return `(${statements.join('')})->.c${i};.c${i} out count;.c${i} out center tags ${OVERPASS_SET_LIMIT};`;
   });
   return `[out:json][timeout:25];${blocks.join('')}`;
 }
@@ -158,7 +205,9 @@ function toPoi(element: unknown, categories: readonly PoiCategory[]): Poi[] {
     return [];
   }
   const category = categories.find((candidate) =>
-    RULES[candidate].any.some(({ key, values }) => values.includes(tags[key] as string)),
+    querySets([candidate]).some(({ selectors }) =>
+      selectors.some(({ key, values }) => values.includes(tags[key] as string)),
+    ),
   );
   if (!category) {
     return [];
