@@ -1,0 +1,259 @@
+# Draft values for roadtrip-planner.
+# Every backend component (server, valhalla, photon, pmtiles) can be disabled
+# to run a smaller subset or point at external services.
+
+nameOverride: ""
+fullnameOverride: ""
+
+global:
+  imagePullSecrets: []
+  storageClass: ""
+
+# Public URL users open in their browser (no trailing slash).
+# Used in map-style.json and pmtiles --public-url.
+# If empty and ingress.enabled is true, derived from ingress.hosts[0].
+publicUrl: "http://localhost:8080"
+
+# ---------------------------------------------------------------------------
+# Web app (Angular static SPA + nginx)
+# ---------------------------------------------------------------------------
+web:
+  replicaCount: 1
+  image:
+    repository: ghcr.io/jaspermsnbk/roadtrip-planner-web
+    tag: "" # Defaults to Chart.appVersion
+    pullPolicy: IfNotPresent
+
+  service:
+    type: ClusterIP
+    port: 80
+
+  # Runtime config.json mounted into /usr/share/nginx/html/config.json.
+  # Relative paths go through nginx to the in-cluster services below.
+  config:
+    mapStyleUrl: "deploy/map-style.json"
+    routingUrl: "server/proxy/routing"
+    geocodingUrl: "server/proxy/geocoding"
+    poiUrl: "server/proxy/poi"
+    shareServerUrl: "server"
+
+  # Override the entire map-style.json if desired; otherwise uses the bundled
+  # Protomaps style pointing at <publicUrl>/tiles/basemap.json.
+  mapStyle:
+    glyphsUrl: "https://protomaps.github.io/basemaps-assets/fonts/{fontstack}/{range}.pbf"
+    customJson: ""
+
+  resources:
+    requests:
+      cpu: 25m
+      memory: 32Mi
+    limits:
+      memory: 128Mi
+
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# ---------------------------------------------------------------------------
+# Optional Hono server (share links, public API, caching provider proxy)
+# NOTE: Runs single-replica (SQLite + in-memory cache/rate limits) with
+# Recreate deployment strategy.
+# ---------------------------------------------------------------------------
+server:
+  enabled: true
+  image:
+    repository: ghcr.io/jaspermsnbk/roadtrip-planner-server
+    tag: "" # Defaults to Chart.appVersion
+    pullPolicy: IfNotPresent
+
+  service:
+    port: 8787
+
+  # External upstream overrides. Leave empty to use in-cluster valhalla/photon
+  # when enabled.
+  routingUrl: ""
+  geocodingUrl: ""
+  # Overpass is not self-hosted by default; public server is for light use only.
+  poiUrl: "https://overpass-api.de/api/interpreter"
+
+  config:
+    trustProxy: true
+    corsOrigins: ""
+    userAgent: "roadtrip-planner-server"
+    rateLimitRead: 120
+    rateLimitWrite: 20
+    rateLimitUpstream: 120
+    maxBodyBytes: 1000000
+    maxStorageBytes: 500000000
+    maxApiStops: 500
+    maxApiRouteKm: 20000
+    maxRoutingSeconds: 60
+
+  persistence:
+    enabled: true
+    existingClaim: ""
+    storageClass: ""
+    accessModes:
+      - ReadWriteOnce
+    size: 1Gi
+
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# ---------------------------------------------------------------------------
+# Valhalla routing engine (optional)
+# Builds tiles on first start when its PVC is empty.
+# ---------------------------------------------------------------------------
+valhalla:
+  enabled: true
+  image:
+    repository: ghcr.io/valhalla/valhalla-scripted
+    tag: "3.9.3"
+    pullPolicy: IfNotPresent
+
+  service:
+    port: 8002
+
+  # Space-separated .osm.pbf URLs (read on first start only).
+  tileUrls: "https://download.geofabrik.de/europe/andorra-latest.osm.pbf"
+  extraEnv: []
+
+  # Generous startup probe so initial tile build is not killed.
+  startupProbe:
+    periodSeconds: 15
+    failureThreshold: 240 # 60 minutes
+
+  persistence:
+    enabled: true
+    existingClaim: ""
+    storageClass: ""
+    accessModes:
+      - ReadWriteOnce
+    size: 2Gi # Increase dramatically for countries/continents
+
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 2Gi
+
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# ---------------------------------------------------------------------------
+# Photon geocoder (optional)
+# Downloads and unpacks its database on first start when its PVC is empty.
+# ---------------------------------------------------------------------------
+photon:
+  enabled: true
+  image:
+    repository: ghcr.io/jaspermsnbk/roadtrip-planner-photon
+    tag: "" # Defaults to Chart.appVersion
+    pullPolicy: IfNotPresent
+
+  service:
+    port: 2322
+
+  dbUrl: "https://download1.graphhopper.com/public/europe/andorra/photon-db-andorra-1.0-latest.tar.bz2"
+  javaOpts: "-Xmx512m"
+
+  startupProbe:
+    periodSeconds: 15
+    failureThreshold: 240 # 60 minutes
+
+  persistence:
+    enabled: true
+    existingClaim: ""
+    storageClass: ""
+    accessModes:
+      - ReadWriteOnce
+    size: 2Gi # ~95Gi for planet
+
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# ---------------------------------------------------------------------------
+# Protomaps PMTiles basemap server (optional)
+# ---------------------------------------------------------------------------
+pmtiles:
+  enabled: true
+  image:
+    repository: protomaps/go-pmtiles
+    tag: "v1.31.2"
+    pullPolicy: IfNotPresent
+
+  service:
+    port: 8080
+
+  # How basemap.pmtiles is provided:
+  # - "extract": initContainer runs `pmtiles extract` into PVC if file is missing
+  # - "existingClaim": mount an already-populated PVC at /data
+  # - "remote": serve directly from an S3/GCS/HTTP bucket URL (no PVC)
+  source:
+    mode: extract
+    # Used when mode == "extract" (pick a current daily build from maps.protomaps.com/builds)
+    buildUrl: ""
+    bbox: "1.40,42.42,1.80,42.66" # Andorra
+    # Used when mode == "remote" (e.g. s3://my-bucket/tiles)
+    remoteBucket: ""
+
+  persistence:
+    existingClaim: ""
+    storageClass: ""
+    accessModes:
+      - ReadWriteOnce
+    size: 1Gi
+
+  resources:
+    requests:
+      cpu: 25m
+      memory: 32Mi
+    limits:
+      memory: 128Mi
+
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# ---------------------------------------------------------------------------
+# Ingress (optional)
+# ---------------------------------------------------------------------------
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: roadtrip.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+  #  - secretName: roadtrip-tls
+  #    hosts:
+  #      - roadtrip.example.com
+
+# ---------------------------------------------------------------------------
+# NetworkPolicy (optional)
+# Restricts valhalla, photon, and pmtiles to in-cluster callers only.
+# ---------------------------------------------------------------------------
+networkPolicy:
+  enabled: false
