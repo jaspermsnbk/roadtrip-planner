@@ -77,7 +77,7 @@ One document per trip (IndexedDB `roadtrip:trip:<id>`) and one index of summarie
 
 ### GPX and KML import
 
-`import` in core: `parseRouteFile(text, { now, fallbackName })` returns `{ trip, warnings }` or throws `TripDataError`; `decodeRouteFile(bytes)` gets the text. Its own XML reader (`import/xml.ts`) refuses DOCTYPEs. Files are limited to `MAX_IMPORT_FILE_BYTES` (20 MB) and `MAX_IMPORT_STOPS` (1000). Stops come from waypoints or KML points (ordered by a matching GPX route), else route points, else the ends of a line. KML files the app writes mark round trips in `ExtendedData`.
+`import` in core: `parseRouteFile(text, { now, fallbackName })` returns `{ trip, warnings }` or throws `TripDataError`; `decodeRouteFile(bytes)` gets the text. Its own XML reader (`import/xml.ts`) refuses DOCTYPEs. Files are limited to `MAX_IMPORT_FILE_BYTES` (20 MB) and links to `MAX_IMPORT_LINKS` per stop; places are not capped, so keep the reading linear in the file size. Stops come from waypoints or KML points (ordered by a matching GPX route), else route points, else the ends of a line. KML files the app writes mark round trips in `ExtendedData`.
 
 ### Share links
 

@@ -15,8 +15,8 @@ import { XmlError, parseXml, type XmlElement } from './xml';
 
 /** Check a file's size against this before reading it. */
 export const MAX_IMPORT_FILE_BYTES = 20_000_000;
-/** A file with more places than this is a data set, not a road trip, and would stall the app. */
-export const MAX_IMPORT_STOPS = 1000;
+/** Links kept on one stop: far more than a person adds, and it bounds what one file can produce. */
+export const MAX_IMPORT_LINKS = 1000;
 /** A GPX route with more points than this traces a line; its points are not places to stop. */
 const MAX_ROUTE_STOPS = 100;
 /** Ends of a line this close together make it a loop. */
@@ -69,6 +69,7 @@ interface Contents {
 interface Skipped {
   points: number;
   links: number;
+  extraLinks: number;
   shortened: boolean;
 }
 
@@ -101,6 +102,12 @@ function link(url: string, title: string, skipped: Skipped): ReferenceLink | nul
   }
   const label = cut(title.trim(), TRIP_LIMITS.title, skipped);
   return { id: createId(), url: address, ...(label ? { title: label } : {}) };
+}
+
+function capLinks(links: (ReferenceLink | null)[], skipped: Skipped): ReferenceLink[] {
+  const valid = links.filter((item) => item !== null);
+  skipped.extraLinks += Math.max(0, valid.length - MAX_IMPORT_LINKS);
+  return valid.slice(0, MAX_IMPORT_LINKS);
 }
 
 /**
@@ -141,7 +148,7 @@ function gpxPlace(element: XmlElement, skipped: Skipped): Place | null {
     location,
     name: textOf(element, 'name'),
     note: text,
-    links: [...links, ...urls.map((url) => link(url, '', skipped))].filter((item) => item !== null),
+    links: capLinks(links.concat(urls.map((url) => link(url, '', skipped))), skipped),
   };
 }
 
@@ -178,15 +185,16 @@ function readGpx(root: XmlElement, skipped: Skipped): Contents {
 function withLinks(note: string, urls: readonly string[], skipped: Skipped) {
   const lines = note.split('\n');
   const found: (ReferenceLink | null)[] = [];
-  while (lines.length) {
+  // Lines past the limit stay in the note.
+  while (lines.length && found.length < MAX_IMPORT_LINKS) {
     const match = /^(?:(.*): )?(https?:\/\/\S+)$/i.exec(lines[lines.length - 1]);
     if (!match || match[2].length > TRIP_LIMITS.url || !isWebUrl(match[2])) break;
     found.push(link(match[2], match[1] ?? '', skipped));
     lines.pop();
   }
   found.reverse();
-  found.push(...urls.map((url) => link(url, '', skipped)));
-  return { note: lines.join('\n').trim(), links: found.filter((item) => item !== null) };
+  for (const url of urls) found.push(link(url, '', skipped));
+  return { note: lines.join('\n').trim(), links: capLinks(found, skipped) };
 }
 
 function readKml(root: XmlElement, skipped: Skipped): Contents {
@@ -202,17 +210,28 @@ function readKml(root: XmlElement, skipped: Skipped): Contents {
     if (at) contents.line.push(at);
   };
 
-  const geometry = (element: XmlElement, placemark: XmlElement) => {
+  /** What the points of one Placemark share, read when the first of them asks. */
+  const details = (placemark: XmlElement) => {
+    let read: Omit<Place, 'location'> | undefined;
+    let used = false;
+    return (): Omit<Place, 'location'> => {
+      if (!read) {
+        const { text, urls } = description(child(placemark, 'description'));
+        read = { name: textOf(placemark, 'name'), ...withLinks(text, urls, skipped) };
+      }
+      // The note and links go to the first point only: repeating them would let a small file
+      // grow without bound.
+      const result = used ? { name: read.name, note: '', links: [] } : read;
+      used = true;
+      return result;
+    };
+  };
+
+  const geometry = (element: XmlElement, detail: ReturnType<typeof details>) => {
     if (element.name === 'Point') {
       const [lng, lat] = textOf(element, 'coordinates').split(',');
       const location = point(lng, lat, skipped);
-      if (!location) return;
-      const { text, urls } = description(child(placemark, 'description'));
-      contents.places.push({
-        location,
-        name: textOf(placemark, 'name'),
-        ...withLinks(text, urls, skipped),
-      });
+      if (location) contents.places.push({ location, ...detail() });
     } else if (element.name === 'LineString') {
       for (const position of textOf(element, 'coordinates').split(/\s+/).filter(Boolean)) {
         const [lng, lat] = position.split(',');
@@ -224,13 +243,14 @@ function readKml(root: XmlElement, skipped: Skipped): Contents {
         addLine(lng, lat);
       }
     } else if (element.name === 'MultiGeometry' || element.name === 'gx:MultiTrack') {
-      for (const item of element.children) geometry(item, placemark);
+      for (const item of element.children) geometry(item, detail);
     }
   };
 
   const walk = (element: XmlElement) => {
     if (element.name === 'Placemark') {
-      for (const item of element.children) geometry(item, element);
+      const detail = details(element);
+      for (const item of element.children) geometry(item, detail);
       return;
     }
     if (element.name === 'Document' || element.name === 'Folder') {
@@ -249,27 +269,46 @@ function readKml(root: XmlElement, skipped: Skipped): Contents {
 
 const samePlace = (a: LngLat, b: LngLat) => haversineMeters(a, b) < 1;
 
+/** Equal for points within about a meter. */
+const placeKey = ({ lat, lng }: LngLat) =>
+  `${lat.toFixed(5)},${(lng === 180 ? -180 : lng).toFixed(5)}`;
+
+/** Hands out each place once, by key, in file order. */
+function queues(places: readonly Place[], keyOf: (place: Place) => string, used: Set<Place>) {
+  const byKey = new Map<string, { items: Place[]; next: number }>();
+  for (const place of places) {
+    const key = keyOf(place);
+    const queue = byKey.get(key);
+    if (queue) queue.items.push(place);
+    else byKey.set(key, { items: [place], next: 0 });
+  }
+  return (key: string): Place | undefined => {
+    const queue = byKey.get(key);
+    while (queue && queue.next < queue.items.length && used.has(queue.items[queue.next])) {
+      queue.next++;
+    }
+    return queue?.items[queue.next];
+  };
+}
+
 /**
  * Waypoints in the order a route visits them, when the two list the same places (and the route may
  * return to the start); otherwise null. Files often hold waypoints in no particular order.
  */
 function inRouteOrder(places: readonly Place[], route: readonly Place[]) {
-  // Matching compares every pair, and more places than this are refused anyway.
-  if (places.length > MAX_IMPORT_STOPS) return null;
   const loops =
-    route.length === places.length + 1 && samePlace(route[0].location, route.at(-1)!.location);
+    route.length === places.length + 1 &&
+    samePlace(route[0].location, route[route.length - 1].location);
   if (!loops && route.length !== places.length) return null;
-  const unused = new Set(places);
+  const used = new Set<Place>();
+  const named = (place: Place) => `${placeKey(place.location)} ${place.name}`;
+  const sameName = queues(places, named, used);
+  const anyName = queues(places, (place) => placeKey(place.location), used);
   const ordered: Place[] = [];
-  for (const [index, visit] of route.slice(0, places.length).entries()) {
-    const fits = (place: Place) => unused.has(place) && samePlace(place.location, visit.location);
-    // Usually the orders agree already.
-    const match =
-      places[index] && fits(places[index]) && places[index].name === visit.name
-        ? places[index]
-        : (places.find((place) => fits(place) && place.name === visit.name) ?? places.find(fits));
+  for (const visit of route.slice(0, places.length)) {
+    const match = sameName(named(visit)) ?? anyName(placeKey(visit.location));
     if (!match) return null;
-    unused.delete(match);
+    used.add(match);
     ordered.push(match);
   }
   return { stops: ordered, roundTrip: loops };
@@ -342,19 +381,13 @@ export function parseRouteFile(
     throw new TripDataError('This file is not a GPX or KML file.');
   }
 
-  const skipped: Skipped = { points: 0, links: 0, shortened: false };
+  const skipped: Skipped = { points: 0, links: 0, extraLinks: 0, shortened: false };
   const contents = (root.name === 'gpx' ? readGpx : readKml)(root, skipped);
   const warnings: string[] = [];
   const { stops: places, roundTrip } = choose(contents, warnings);
   if (!places.length) {
     throw new TripDataError('This file has no places or routes to import.');
   }
-  if (places.length > MAX_IMPORT_STOPS) {
-    throw new TripDataError(
-      `This file has ${places.length} places. At most ${MAX_IMPORT_STOPS} can be imported as stops.`,
-    );
-  }
-
   const stops: Stop[] = places.map((place, index) =>
     createStop({
       name: cut(place.name || `Stop ${index + 1}`, TRIP_LIMITS.name, skipped),
@@ -373,6 +406,9 @@ export function parseRouteFile(
 
   if (skipped.points) warnings.push(`Points without a valid position: ${skipped.points} skipped.`);
   if (skipped.links) warnings.push(`Links that are not web addresses: ${skipped.links} skipped.`);
+  if (skipped.extraLinks) {
+    warnings.push(`Links over ${MAX_IMPORT_LINKS} on one stop: ${skipped.extraLinks} skipped.`);
+  }
   if (skipped.shortened) warnings.push('Some long text was shortened.');
   return { trip: parseTrip(trip), warnings };
 }

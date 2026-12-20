@@ -1,7 +1,7 @@
 import { toGpx, toKml } from '../export';
 import { createStop, createTrip, type Stop, type Trip } from '../model';
 import { TripDataError } from '../trip-file';
-import { MAX_IMPORT_STOPS, decodeRouteFile, parseRouteFile } from '.';
+import { MAX_IMPORT_LINKS, decodeRouteFile, parseRouteFile } from '.';
 
 const now = '2026-05-01T00:00:00.000Z';
 const read = (content: string, fallbackName?: string) =>
@@ -62,6 +62,33 @@ describe('round trip of the app’s own files', () => {
       expect(carried(read(write(source)).trip)).toEqual(carried(source));
     });
   }
+});
+
+describe('large trips and awkward links', () => {
+  const many = createTrip({
+    now,
+    name: 'Long haul',
+    settings: { roundTrip: true },
+    stops: Array.from({ length: 5000 }, (_, i) => stop(`S${i}`, (i % 300) / 2, (i % 160) / 2)),
+  });
+
+  it.each([toGpx, toKml])('imports a trip of 5000 stops written by %o', (write) => {
+    expect(carried(read(write(many)).trip)).toEqual(carried(many));
+  });
+
+  it('keeps links with spaces or line breaks as links through KML', () => {
+    const links = [
+      { id: 'a', url: 'https://example.com/a b', title: 'Two\nlines' },
+      { id: 'b', url: 'https://example.com/c\td ' },
+    ];
+    const source = { ...trip, stops: [stop('A', 1, 1, { note: 'n', links })] };
+    const [only] = read(toKml(source)).trip.stops;
+    expect(only.note).toBe('n');
+    expect(only.links.map(({ url, title }) => [url, title])).toEqual([
+      ['https://example.com/a%20b', 'Two lines'],
+      ['https://example.com/cd', undefined],
+    ]);
+  });
 });
 
 describe('GPX from elsewhere', () => {
@@ -157,7 +184,6 @@ describe('untrusted files', () => {
     ['<html></html>', 'not a GPX or KML'],
     [gpx(''), 'no places'],
     [gpx(wpt('', 'lat="91" lon="2"')), 'no places'],
-    [gpx(wpt('').repeat(MAX_IMPORT_STOPS + 1)), 'At most'],
   ])('rejects %#', (content, message) => {
     expect(error(content)).toContain(message);
   });
@@ -197,6 +223,52 @@ describe('untrusted files', () => {
       }
     }
     expect(Date.now() - started).toBeLessThan(5000);
+  });
+
+  const timed = (content: string) => {
+    const started = Date.now();
+    const result = read(content);
+    expect(Date.now() - started).toBeLessThan(5000);
+    return result;
+  };
+  const point = '<Point><coordinates>1,1</coordinates></Point>';
+
+  it('reads a Placemark once however many points it has', () => {
+    const html = `<description><![CDATA[${'<br>x'.repeat(100_000)}]]></description>`;
+    const { trip } = timed(
+      kml(`<Placemark>${html}<MultiGeometry>${point.repeat(2000)}</MultiGeometry></Placemark>`),
+    );
+    expect(trip.stops).toHaveLength(2000);
+    expect(trip.stops[0].note).not.toBe('');
+    expect(trip.stops[1].note).toBe('');
+  });
+
+  it('stays fast with very many points directly in one Placemark', () => {
+    // The name comes last, so that looking it up for each point would pass every point.
+    const content = kml(`<Placemark>${point.repeat(50_000)}<name>N</name></Placemark>`);
+    expect(timed(content).trip.stops).toHaveLength(50_000);
+  });
+
+  it('matches very many waypoints to a route quickly', () => {
+    const at = (tag: string, i: number) => `<${tag} lat="1" lon="${i / 1000}"/>`;
+    const order = Array.from({ length: 50_000 }, (_, i) => i);
+    const content = gpx(
+      order.map((i) => at('wpt', i)).join('') +
+        `<rte>${order.map((i) => at('rtept', 49_999 - i)).join('')}</rte>`,
+    );
+    expect(timed(content).trip.stops[0].location.lng).toBe(49.999);
+  });
+
+  it.each([
+    ['lines', `<description>${'https://a.example\n'.repeat(200_000)}</description>`],
+    [
+      'anchors',
+      `<description><![CDATA[${'<a href="https://a.example">x</a>'.repeat(200_000)}]]></description>`,
+    ],
+  ])('limits the links of one stop, given as %s', (_, body) => {
+    const { trip, warnings } = timed(kml(`<Placemark>${body}${point}</Placemark>`));
+    expect(trip.stops[0].links).toHaveLength(MAX_IMPORT_LINKS);
+    expect(warnings.length).toBeGreaterThan(0);
   });
 
   it('reads the encoding a file declares', () => {

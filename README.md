@@ -142,7 +142,7 @@ On the Trips page, "Import a trip file" takes a backup, a GPX file or a KML file
 
 - Waypoints (GPX) and placemarks with a point (KML) become stops, with their names, notes and web links. A file with only a route uses its points; one with only a track or line gets stops at its ends, and the route between is worked out again.
 - GPX and KML do not carry overnight stops, visit times, costs or trip settings (round trip aside). Use a backup to move a trip without loss.
-- Limits: 20 MB and 1000 places.
+- Files can be up to 20 MB, with any number of places; each stop keeps at most 1000 links.
 
 ## Places along the route
 
