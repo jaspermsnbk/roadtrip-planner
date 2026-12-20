@@ -162,6 +162,52 @@ describe('ScheduleState', () => {
     expect(days()[0].night!.stopId).toBe(id);
   });
 
+  it('adds no stops however a long-visit night is pushed later', async () => {
+    const { store, state, stops, settled, days } = await start(600);
+    store.updateStop(stops()[1].id, { visitMinutes: 1440 });
+    expect(days()[0].night).toMatchObject({ longVisit: true, stopId: stops()[1].id });
+    for (let i = 0; i < 3; i++) {
+      expect(state.canMoveLater(days()[0])).toBe(false);
+      state.shift(1, 1);
+      expect(state.drop(1, { lng: -112, lat: 37.3 })).toBe(false);
+      expect(state.announcement()).toContain('cannot move later');
+      await settled();
+    }
+    expect(stops()).toHaveLength(3);
+
+    // Kept, the visit still ends the day there.
+    state.keep(1);
+    await settled();
+    expect(state.canMoveLater(days()[0])).toBe(false);
+    expect(stops()).toHaveLength(3);
+  });
+
+  it('keeps a moved night short of the next long visit', async () => {
+    const { store, state, stops, settled, days } = await start(300);
+    store.updateStop(stops()[1].id, { visitMinutes: 1440 });
+    // Day 1 ends at Moab by the visit; move it earlier, then push it back.
+    state.shift(1, -1);
+    await settled();
+    expect(stops()).toHaveLength(4);
+    for (let i = 0; i < 3; i++) {
+      state.shift(1, 1);
+      await settled();
+      state.drop(1, { lng: -112, lat: 37.3 });
+      await settled();
+    }
+    expect(stops()).toHaveLength(4);
+    expect(stops()[1].overnight).toBe(true);
+    expect(days()[0].night!.stopId).toBe(stops()[1].id);
+  });
+
+  it('forgets the announcement when another trip is opened', async () => {
+    const { store, state } = await start();
+    state.keep(1);
+    await vi.waitFor(() => expect(state.announcement()).toContain('now ends'));
+    await store.createTrip();
+    expect(state.announcement()).toBe('');
+  });
+
   it('places a dragged night in route order and recomputes', async () => {
     const { state, stops, settled, days } = await start();
     // Just beyond Moab and off the road: in reach as the crow flies, but not by way of Moab.

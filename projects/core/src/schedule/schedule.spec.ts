@@ -2,6 +2,7 @@ import {
   DEFAULT_TRIP_SETTINGS,
   OVERNIGHT_GRACE_SECONDS,
   createStop,
+  dayWaypoints,
   locateDriveTime,
   nearestRoutePoint,
   pointAlongLeg,
@@ -152,8 +153,44 @@ describe('scheduleTrip', () => {
     expect(run([2, 2], [{}, { visitMinutes: 1200 }])).toHaveLength(1);
   });
 
+  it('needs a visit for a long visit, and marks one at a chosen night too', () => {
+    // Driving alone runs past the next start.
+    const driven = run([30, 1], [], { maxDriveMinutesPerDay: 1440, dayStartTime: '23:00' });
+    expect(driven[0].night).toMatchObject({ stopId: null });
+    expect(driven.every((day) => !day.night?.longVisit)).toBe(true);
+    const chosen = run([2, 2], [{}, { overnight: true, visitMinutes: 1440 }]);
+    expect(chosen[0].night).toMatchObject({ chosen: true, longVisit: true });
+  });
+
   it('uses the configured limit', () => {
     expect(hoursOf(run([5], [], { maxDriveMinutesPerDay: 120 }))).toEqual([2, 2, 1]);
+  });
+});
+
+describe('dayWaypoints', () => {
+  it('puts suggested nights between the stops and ends days there', () => {
+    const input = trip([2, 9, 1], [{}, {}, { overnight: true }]);
+    const { points, dayEnds } = dayWaypoints(input.stops, scheduleTrip(input));
+    expect(points.map((point) => point.name)).toEqual([
+      'S0',
+      'S1',
+      'Suggested overnight 1',
+      'S2',
+      'S3',
+    ]);
+    expect(dayEnds).toEqual([2, 3]);
+  });
+
+  it('covers the drive back of a loop', () => {
+    const input = trip([4, 4], [], { roundTrip: true });
+    const { points, dayEnds } = dayWaypoints(input.stops, scheduleTrip(input));
+    expect(points).toHaveLength(3);
+    expect(dayEnds).toEqual([2]);
+  });
+
+  it('falls back to overnight stops without days', () => {
+    const { stops } = trip([2, 2], [{}, { overnight: true }]);
+    expect(dayWaypoints(stops, { days: [] }).dayEnds).toEqual([1]);
   });
 });
 

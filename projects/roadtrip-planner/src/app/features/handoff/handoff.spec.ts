@@ -62,6 +62,8 @@ describe('HandoffPanel', () => {
     store.addStop(DENVER);
     store.addStop({ ...MOAB, overnight: true });
     store.addStop(VEGAS);
+    // Long enough that only the chosen night splits the trip.
+    store.updateSettings({ maxDriveMinutesPerDay: 600 });
     await fixture.whenStable();
 
     expect(links(element).map((text) => text.replace(/\s+/g, ' '))).toEqual(
@@ -71,6 +73,27 @@ describe('HandoffPanel', () => {
       ]),
     );
     expect(element.querySelector('a[href="/print"]')).not.toBeNull();
+  });
+
+  it('ends days where the schedule does, at suggested overnights and long visits', async () => {
+    const { store, fixture, element } = await render();
+    store.addStop(DENVER);
+    store.addStop({ ...MOAB, visitMinutes: 1440 });
+    store.addStop(VEGAS);
+    store.updateSettings({ maxDriveMinutesPerDay: 300 });
+    const google = () =>
+      links(element)
+        .filter((text) => text.includes('Google'))
+        .map((text) => text.replace(/ in Google.*/s, ''));
+
+    await vi.waitFor(() =>
+      expect(google()).toEqual([
+        'Day 1: Denver to Moab',
+        'Day 2: Moab to Suggested overnight 2',
+        'Day 3: Suggested overnight 2 to Las Vegas',
+      ]),
+    );
+    await fixture.whenStable();
   });
 
   it('splits Google links further when shorter links are chosen', async () => {
@@ -89,6 +112,24 @@ describe('HandoffPanel', () => {
 });
 
 describe('PrintPage', () => {
+  it('shows the days, including suggested overnights', async () => {
+    TestBed.configureTestingModule({ providers: [provideRouter([])] });
+    const { store } = await setUp();
+    store.addStop(DENVER);
+    store.addStop(MOAB);
+    store.updateSettings({ maxDriveMinutesPerDay: 180 });
+    const fixture = TestBed.createComponent(PrintPage);
+    const element: HTMLElement = fixture.nativeElement;
+
+    await vi.waitFor(() => expect(element.querySelectorAll('ul li')).toHaveLength(2), {
+      timeout: 3000,
+    });
+    const [first, second] = [...element.querySelectorAll('ul li')].map((li) => li.textContent!);
+    expect(first).toContain('3 h driving, leave 9:00 AM, arrive 12:00 PM, suggested overnight at');
+    expect(second).toContain('end of the trip');
+    expect(element.querySelector('ol > li')!.textContent).toContain('End of day 1 on the way');
+  });
+
   it('lists every stop with its details and drives', async () => {
     TestBed.configureTestingModule({ providers: [provideRouter([])] });
     const { store } = await setUp();

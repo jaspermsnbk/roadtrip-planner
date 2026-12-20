@@ -31,9 +31,7 @@ test('estimates trip costs, splits them and keeps entered costs', async ({ page 
   await expect(costs).toContainText('Tolls (rough estimate)$10.60');
   await expect(costs).toContainText('Total$30.60');
   await expect(costs).toContainText('Ohio Turnpike 2026');
-  await expect(costs.getByRole('list', { name: 'Cost breakdown' })).toContainText(
-    'Leg 1: Denver to Moab',
-  );
+  await expect(costs.getByRole('list', { name: 'Cost breakdown' })).toContainText('Day 1');
 
   await costs.getByRole('spinbutton', { name: 'Travelers splitting the cost' }).fill('2');
   await costs.getByRole('combobox', { name: 'At stop' }).selectOption({ label: '2. Moab' });

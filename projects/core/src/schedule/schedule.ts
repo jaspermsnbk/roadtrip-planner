@@ -47,7 +47,10 @@ export interface Night extends RoutePoint {
   readonly stopId: string | null;
   /** True for a stop marked `overnight`; false for a suggestion made by the drive limit. */
   readonly chosen: boolean;
-  /** True when a visit ran past the next day's start, which ends the day at that stop. */
+  /**
+   * True when the visit at the stop runs past the next day's start, which ends the day there
+   * whether or not the stop is also chosen or at the drive limit.
+   */
   readonly longVisit: boolean;
 }
 
@@ -207,7 +210,7 @@ export function scheduleTrip({ stops, legs, settings }: ScheduleInput): Schedule
       closeDay(arrival, null);
       continue;
     }
-    const longVisit = clock >= (dayOffset + 1) * DAY_MINUTES + dayStart;
+    const longVisit = stop.visitMinutes > 0 && clock >= (dayOffset + 1) * DAY_MINUTES + dayStart;
     if (stop.overnight || longVisit || budget - drive <= SLACK_SECONDS) {
       sleep(arrival, {
         legIndex: legIndex - 1,
@@ -216,7 +219,7 @@ export function scheduleTrip({ stops, legs, settings }: ScheduleInput): Schedule
         routeDriveSeconds: routeDrive,
         stopId: stop.id,
         chosen: stop.overnight,
-        longVisit: longVisit && !stop.overnight,
+        longVisit,
       });
     }
   }

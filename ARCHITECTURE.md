@@ -147,6 +147,7 @@ Core `scheduleTrip({ stops, legs, settings })` (`schedule/`) splits a routed tri
 - `legs[i]` starts at `stops[i]`, as in `RouteResult`. It returns no days for fewer than two stops or legs that do not match.
 - A day ends at a stop marked `overnight`, where driving reaches `maxDriveMinutesPerDay`, or at a stop whose visit runs past the next day's start (`night.longVisit`). Visits move the clock, not the drive total; one at the start delays day 1. A chosen night up to `OVERNIGHT_GRACE_SECONDS` (2 h) past the limit is driven to, and the day reports `overLimitSeconds`.
 - Each `Day` has `driveSeconds`, `distanceMeters`, `startMinutes`, `arrivalMinutes` (minutes after 00:00 of the first day), `dayOffset`, `date`, `visits` and `night` (null on the last day). A stop slept at is in the day it ends. A night with `stopId: null` is a suggestion, partway along `legs[night.legIndex]`; it has no stop and so no stop costs.
+- `dayWaypoints(stops, schedule)` gives the stops and suggested nights with the day ends `navigationLinks` takes. The cost panel passes cumulative `distanceMeters` to `estimateCosts` as `dayEndsMeters`.
 - `pointAlongLeg`, `locateDriveTime` and `nearestRoutePoint` convert between drive time and places on the route.
 
 In the app, `ScheduleState.schedule()` (`features/daily-legs/schedule-state.ts`, root, lazy code only) is the open trip's schedule, or null. While a changed route loads it keeps the previous one, with `stale()` true. A kept or moved night is an ordinary stop with `overnight: true`, named "Overnight near ...".

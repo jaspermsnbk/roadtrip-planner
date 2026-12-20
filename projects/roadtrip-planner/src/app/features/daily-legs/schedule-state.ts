@@ -110,10 +110,15 @@ export class ScheduleState {
     return result;
   });
 
-  private readonly message = signal('');
+  /** The open trip's id; unchanged while it is briefly null during a switch. */
+  private readonly tripId = computed(() => this.store.trip()?.id);
+  private readonly message = linkedSignal({ source: this.tripId, computation: () => '' });
   /** What the last move of a night did. */
   readonly announcement = this.message.asReadonly();
-  private readonly pending = signal<Move | null>(null);
+  private readonly pending = linkedSignal<string | undefined, Move | null>({
+    source: this.tripId,
+    computation: () => null,
+  });
 
   constructor() {
     effect(() => {
@@ -130,12 +135,20 @@ export class ScheduleState {
   canMoveLater(day: Day): boolean {
     const trip = this.store.trip();
     const route = this.route.route();
-    if (!day.night || !trip || !route) return false;
+    // A long visit ends the day at its stop: there is no later.
+    if (!day.night || day.night.longVisit || !trip || !route) return false;
     const limit = trip.settings.maxDriveMinutesPerDay * 60;
+    const target = day.night.routeDriveSeconds + NIGHT_STEP_SECONDS;
     return (
-      day.night.routeDriveSeconds + NIGHT_STEP_SECONDS < route.durationSeconds &&
+      target < Math.min(route.durationSeconds, this.nextLongVisit(day)) &&
       day.driveSeconds + NIGHT_STEP_SECONDS <= limit + OVERNIGHT_GRACE_SECONDS
     );
+  }
+
+  /** How far along the route the next day is cut short by a long visit; a night stays before it. */
+  private nextLongVisit(day: Day): number {
+    const night = this.current()?.days[day.number]?.night;
+    return night?.longVisit ? night.routeDriveSeconds : Infinity;
   }
 
   /** Marks a suggested night as chosen, adding a stop there if it is not at one. */
@@ -186,10 +199,17 @@ export class ScheduleState {
       day.startDriveSeconds,
       next.startDriveSeconds + next.driveSeconds,
     );
+    if (night.longVisit && near.routeDriveSeconds > night.routeDriveSeconds - MARGIN_SECONDS) {
+      this.say(
+        `The day ${dayNumber} overnight cannot move later: the visit there runs into the next day.`,
+      );
+      return false;
+    }
     const first = day.startDriveSeconds + Math.min(NIGHT_STEP_SECONDS, day.driveSeconds);
+    const bound = night.longVisit ? night.routeDriveSeconds : this.nextLongVisit(day);
     const last = Math.max(
       first,
-      Math.min(this.farthest(trip, day), durationSeconds - MARGIN_SECONDS),
+      Math.min(this.farthest(trip, day), Math.min(durationSeconds, bound) - MARGIN_SECONDS),
     );
     let text = `Moved the day ${dayNumber} overnight.`;
     if (near.routeDriveSeconds < first || near.routeDriveSeconds > last) {
@@ -220,7 +240,8 @@ export class ScheduleState {
   private settle(move: Move, schedule: Schedule): void {
     const trip = this.store.trip();
     const day = schedule.days[move.day - 1];
-    if (trip?.id !== move.tripId || !day) {
+    if (trip?.id !== move.tripId) return;
+    if (!day) {
       this.pending.set(null);
       this.say(move.text);
       return;

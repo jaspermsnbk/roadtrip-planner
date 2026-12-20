@@ -4,6 +4,7 @@ import { FUEL_PRICE_PROVIDER } from '../../providers/fuel-price.provider';
 import { TOLL_PROVIDER } from '../../providers/toll.provider';
 import { Panel } from '../../ui/panel';
 import { formatDistance } from '../route-builder/format';
+import { ScheduleState } from '../daily-legs/schedule-state';
 import { RouteState } from '../route-builder/route-state';
 import { TripStore } from '../trips/trip-store';
 import { CostSettings } from './cost-settings';
@@ -35,7 +36,6 @@ import { StopCosts } from './stop-costs';
           @if (view.periods.length) {
             <div>
               <h3 class="font-semibold">{{ view.periodHeading }}</h3>
-              <p class="text-muted-color">{{ view.periodNote }}</p>
               <ol aria-label="Cost breakdown" class="mt-1 flex flex-col gap-2">
                 @for (period of view.periods; track $index) {
                   <li>
@@ -77,6 +77,14 @@ export class CostsPanel {
   private readonly routeState = inject(RouteState);
   private readonly fuel = inject(FUEL_PRICE_PROVIDER);
   private readonly toll = inject(TOLL_PROVIDER);
+  private readonly schedule = inject(ScheduleState);
+
+  /** Where each day ends along the route; undefined while there are no current days. */
+  private readonly dayEndsMeters = computed(() => {
+    const days = this.schedule.stale() ? undefined : this.schedule.schedule()?.days;
+    let meters = 0;
+    return days?.map((day) => (meters += day.distanceMeters));
+  });
 
   /** Compared by value, so that other edits to the trip do not price the route again. */
   private readonly request = computed(
@@ -107,11 +115,11 @@ export class CostsPanel {
     const trip = this.store.trip();
     if (!trip) return null;
     const route = this.prices.hasValue() ? this.routeState.route() : null;
-    // Day boundaries will come from the daily-leg scheduler (T05); until then, per route leg.
     const estimate = estimateCosts({
       trip,
       route,
       prices: this.prices.hasValue() ? this.prices.value() : [],
+      dayEndsMeters: route ? this.dayEndsMeters() : undefined,
     });
     const { currency, travelers, fuelPricePerGallon, roundTrip } = trip.settings;
     const money = (amount: number | null) =>
@@ -153,10 +161,6 @@ export class CostsPanel {
       perTraveler: money(estimate.perTraveler),
       note: this.note(fuel === null, tolls === null, !!route, currency),
       periodHeading: estimate.periodKind === 'day' ? 'By day' : 'By leg',
-      periodNote:
-        estimate.periodKind === 'day'
-          ? ''
-          : 'Daily plans are not available yet, so this is per drive between stops.',
       periods: periods.map((period: CostPeriod, i) => ({
         title:
           estimate.periodKind === 'day'
