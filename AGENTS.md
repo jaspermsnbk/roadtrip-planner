@@ -67,7 +67,7 @@ This is the proposed stack. Check `package.json` for what is actually installed.
 
 ### Web app
 
-- Angular 22, TypeScript, npm
+- Angular 22, TypeScript, pnpm
 - Client-rendered static SPA. **No SSR.**
 - Signals for UI state; Angular CDK drag-drop for reordering stops
 - Components: Optimus UI (`@openng/optimus-ui`, MIT fork of PrimeNG). Do not add PrimeNG.

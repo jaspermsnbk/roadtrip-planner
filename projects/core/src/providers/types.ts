@@ -1,0 +1,126 @@
+import type { LngLat, Position } from '../model/geo';
+import type { RouteResult } from '../model/route';
+
+export interface RequestOptions {
+  /** Aborting rejects with `ProviderError('aborted')`. */
+  readonly signal?: AbortSignal;
+}
+
+export interface RouteRequest {
+  /** At least two, in driving order. */
+  readonly waypoints: readonly LngLat[];
+  /** Adds a final leg back to the first waypoint. */
+  readonly roundTrip?: boolean;
+}
+
+export interface MatrixRequest {
+  readonly sources: readonly LngLat[];
+  readonly targets: readonly LngLat[];
+}
+
+/** Indexed `[source][target]`; null where there is no route. */
+export interface MatrixResult {
+  readonly durationsSeconds: readonly (readonly (number | null)[])[];
+  readonly distancesMeters: readonly (readonly (number | null)[])[];
+}
+
+export interface RoutingProvider {
+  route(request: RouteRequest, options?: RequestOptions): Promise<RouteResult>;
+  matrix(request: MatrixRequest, options?: RequestOptions): Promise<MatrixResult>;
+}
+
+export interface Place {
+  readonly name: string;
+  /** Longer description that tells same-named places apart. */
+  readonly label: string;
+  readonly location: LngLat;
+}
+
+export interface GeocodingQuery {
+  readonly text: string;
+  /** Rank results near this point higher. */
+  readonly near?: LngLat;
+  readonly limit?: number;
+}
+
+export interface GeocodingProvider {
+  search(query: GeocodingQuery, options?: RequestOptions): Promise<readonly Place[]>;
+  reverse(location: LngLat, options?: RequestOptions): Promise<Place | null>;
+}
+
+export const POI_CATEGORIES = [
+  'park',
+  'viewpoint',
+  'museum',
+  'roadside',
+  'fuel',
+  'food',
+  'rest-area',
+  'restroom',
+] as const;
+export type PoiCategory = (typeof POI_CATEGORIES)[number];
+
+export interface Poi {
+  readonly id: string;
+  readonly name: string;
+  readonly category: PoiCategory;
+  readonly location: LngLat;
+  readonly website?: string;
+}
+
+export interface PoiQuery {
+  /** Route geometry to search along. */
+  readonly path: readonly Position[];
+  readonly bufferMeters: number;
+  readonly categories: readonly PoiCategory[];
+  readonly limit?: number;
+}
+
+export interface PoiProvider {
+  search(query: PoiQuery, options?: RequestOptions): Promise<readonly Poi[]>;
+}
+
+/** Provenance that the UI must show for any priced or adjusted figure. */
+export interface Sourced {
+  /** True for regional averages and the like; label these "estimated". */
+  readonly estimated: boolean;
+  /** Where the number came from. */
+  readonly source: string;
+  /** `YYYY-MM-DD` the data was current, when known. */
+  readonly asOf?: string;
+}
+
+export interface FuelPrice extends Sourced {
+  readonly pricePerGallon: number;
+  readonly currency: string;
+}
+
+export interface FuelPriceProvider {
+  getPrice(location: LngLat, options?: RequestOptions): Promise<FuelPrice>;
+}
+
+export interface TollEstimate extends Sourced {
+  readonly amount: number;
+  readonly currency: string;
+}
+
+export interface TollProvider {
+  /** Null when the cost of a tolled route cannot be estimated. Untolled routes are 0. */
+  estimate(route: RouteResult, options?: RequestOptions): Promise<TollEstimate | null>;
+}
+
+export interface TrafficRequest {
+  readonly route: RouteResult;
+  /** Local date and time, `YYYY-MM-DDTHH:MM`. */
+  readonly departureTime: string;
+}
+
+export interface TrafficEstimate extends Sourced {
+  /** One entry per route leg. */
+  readonly legDurationsSeconds: readonly number[];
+}
+
+/** Typical traffic only, never live. */
+export interface TrafficProvider {
+  adjust(request: TrafficRequest, options?: RequestOptions): Promise<TrafficEstimate>;
+}

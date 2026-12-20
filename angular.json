@@ -2,7 +2,7 @@
   "$schema": "./node_modules/@angular/cli/lib/config/schema.json",
   "version": 1,
   "cli": {
-    "packageManager": "npm"
+    "packageManager": "pnpm"
   },
   "newProjectRoot": "projects",
   "projects": {
@@ -22,17 +22,19 @@
               {
                 "glob": "**/*",
                 "input": "projects/roadtrip-planner/public"
+              },
+              {
+                "glob": "maplibre-gl-worker.mjs",
+                "input": "node_modules/maplibre-gl/dist",
+                "output": "/"
+              },
+              {
+                "glob": "maplibre-gl-shared.mjs",
+                "input": "node_modules/maplibre-gl/dist",
+                "output": "/"
               }
             ],
-            "styles": ["projects/roadtrip-planner/src/styles.css"],
-            "server": "projects/roadtrip-planner/src/main.server.ts",
-            "outputMode": "server",
-            "security": {
-              "allowedHosts": []
-            },
-            "ssr": {
-              "entry": "projects/roadtrip-planner/src/server.ts"
-            }
+            "styles": ["projects/roadtrip-planner/src/styles.css"]
           },
           "configurations": {
             "production": {
