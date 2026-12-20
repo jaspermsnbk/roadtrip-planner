@@ -34,7 +34,14 @@
                 "output": "/"
               }
             ],
-            "styles": ["projects/roadtrip-planner/src/styles.css"]
+            "styles": [
+              "projects/roadtrip-planner/src/styles.css",
+              {
+                "input": "projects/roadtrip-planner/src/app/map/maplibre.css",
+                "bundleName": "maplibre",
+                "inject": false
+              }
+            ]
           },
           "configurations": {
             "production": {

@@ -1,5 +1,70 @@
-import { Component } from '@angular/core';
+import { Component, inject, signal } from '@angular/core';
+import { Button } from '../../ui/button';
+import { Panel } from '../../ui/panel';
+import { UNSAVED_MESSAGE, describeProblem } from './messages';
+import { TripStore } from './trip-store';
 
-/** Slot owned by T02: replace the contents of this file. */
-@Component({ selector: 'app-trip-switcher', template: '' })
-export class TripSwitcher {}
+/** Planner slot: picks the trip being edited. Renaming and backups are on the trips page. */
+@Component({
+  selector: 'app-trip-switcher',
+  imports: [Button, Panel],
+  template: `
+    <app-panel heading="Trip">
+      @if (store.error(); as error) {
+        <p role="alert">{{ error }}</p>
+      } @else {
+        @if (store.unsaved()) {
+          <p role="alert" class="mb-2 text-sm text-red-700">{{ unsavedMessage }}</p>
+        }
+        @if (problem()) {
+          <p role="alert" class="mb-2 text-sm text-red-700">{{ problem() }}</p>
+        }
+        <div class="flex items-end gap-2">
+          <label class="flex min-w-0 flex-1 flex-col gap-1 text-sm font-medium">
+            Current trip
+            <select
+              #picker
+              class="border-surface bg-surface-0 w-full rounded-md border p-2 text-base font-normal"
+              [disabled]="!store.trip()"
+              (change)="open(picker)"
+            >
+              @for (summary of store.trips(); track summary.id) {
+                <option [value]="summary.id" [selected]="summary.id === store.trip()?.id">
+                  {{ summary.label }}
+                </option>
+              }
+            </select>
+          </label>
+          <app-button label="New trip" variant="secondary" (pressed)="create()" />
+        </div>
+      }
+    </app-panel>
+  `,
+})
+export class TripSwitcher {
+  protected readonly store = inject(TripStore);
+
+  protected readonly unsavedMessage = UNSAVED_MESSAGE;
+  protected readonly problem = signal('');
+
+  protected async create(): Promise<void> {
+    this.problem.set('');
+    try {
+      await this.store.createTrip();
+    } catch (error) {
+      this.problem.set(describeProblem(error));
+    }
+  }
+
+  protected async open(picker: HTMLSelectElement): Promise<void> {
+    this.problem.set('');
+    try {
+      if (await this.store.openTrip(picker.value)) return;
+      this.problem.set('That trip could not be read.');
+    } catch (error) {
+      this.problem.set(describeProblem(error));
+    }
+    // Show the trip that is still open.
+    picker.value = this.store.trip()?.id ?? '';
+  }
+}

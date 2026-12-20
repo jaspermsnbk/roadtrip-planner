@@ -9,6 +9,8 @@ test('planner shows a map with OpenStreetMap attribution and passes axe', async 
 
   await expect(page.locator('app-trip-map')).toHaveAttribute('data-map-state', 'ready');
   await expect(page.getByRole('link', { name: '© OpenStreetMap contributors' })).toBeInViewport();
+  // MapLibre's own stylesheet, loaded with the map, positions the controls.
+  await expect(page.locator('.maplibregl-ctrl-bottom-right')).toHaveCSS('position', 'absolute');
   await expect(page.getByRole('heading', { name: 'Route' })).toBeVisible();
   const overflow = await page.evaluate(() => document.body.scrollWidth - window.innerWidth);
   expect(overflow).toBeLessThanOrEqual(0);
