@@ -49,6 +49,16 @@ describe('SharePanel', () => {
     expect(field()).toBeNull();
   });
 
+  it('says so when the trip changes while the link is being made', async () => {
+    const { store, fixture, button, field, status } = await start();
+    store.addStop(DENVER);
+    await fixture.whenStable();
+    button('Create share link').click();
+    store.addStop(MOAB);
+    await vi.waitFor(() => expect(status()).toContain('trip changed'));
+    expect(field()).toBeNull();
+  });
+
   it('copies the link, or selects it when copying is not available', async () => {
     const { store, fixture, button, field, status, create } = await start();
     store.addStop(DENVER);

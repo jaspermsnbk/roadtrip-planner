@@ -48,8 +48,10 @@ test('shares a trip as a link that opens read-only, keeping it out of requests',
   await context.close();
 });
 
-test('explains a damaged link', async ({ page }) => {
-  await page.goto('/share#1.damaged');
-  await expect(page.getByRole('alert')).toContainText('incomplete or damaged');
-  await expectNoAxeViolations(page);
-});
+for (const fragment of ['1.damaged', '1.cut%E0%A4', '1.broken%zz']) {
+  test(`explains a damaged link: ${fragment}`, async ({ page }) => {
+    await page.goto(`/share#${fragment}`);
+    await expect(page.getByRole('alert')).toContainText('incomplete or damaged');
+    await expectNoAxeViolations(page);
+  });
+}

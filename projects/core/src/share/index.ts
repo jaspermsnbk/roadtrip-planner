@@ -4,12 +4,16 @@
  * the fields of `Trip`: derived data (route, days, totals) is never included.
  */
 import type { Trip } from '../model';
-import { MAX_TRIP_FILE_BYTES, TripDataError, parseTrip } from '../trip-file';
+import { TripDataError, parseTrip } from '../trip-file';
 
 /** Version of the encoding; the trip inside has its own `schemaVersion`. */
 export const SHARE_VERSION = 1;
-/** Largest trip JSON a link may hold, so that a small link cannot expand without bound. */
-export const MAX_SHARE_BYTES = MAX_TRIP_FILE_BYTES;
+/**
+ * Largest trip JSON a link may hold, so that a small link cannot expand without bound. Well below
+ * the backup file limit: a link is opened by someone who did not make it, often on a phone, and
+ * real trips are far smaller.
+ */
+export const MAX_SHARE_BYTES = 2 * 1024 * 1024;
 /** Longer text cannot be a trip within `MAX_SHARE_BYTES`, even if it did not compress. */
 export const MAX_SHARE_LENGTH = Math.ceil((MAX_SHARE_BYTES * 4) / 3) + 10_000;
 
@@ -18,7 +22,7 @@ const FORMAT = 'deflate-raw';
 const CHUNK_BYTES = 1024;
 const DAMAGED = 'This link is incomplete or damaged.';
 const TOO_LARGE =
-  'This trip is too large for a link (the limit is 10 MB). Export a backup instead.';
+  'This trip is too large for a link (the limit is 2 MB). Export a backup instead.';
 
 /** Throws `TripDataError` for a trip that `decodeShareTrip` would not accept. */
 export async function encodeShareTrip(trip: Trip): Promise<string> {

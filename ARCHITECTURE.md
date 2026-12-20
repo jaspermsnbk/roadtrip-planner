@@ -77,7 +77,7 @@ One document per trip (IndexedDB `roadtrip:trip:<id>`) and one index of summarie
 
 ### Share links
 
-`share` in core: `encodeShareTrip(trip)` and `decodeShareTrip(text)`, both async. The text is `<SHARE_VERSION>.<base64url of raw-deflated trip JSON>`; the app's link is `<base>share#<text>`. Decoding validates with `parseTrip`, throws `TripDataError`, and stops at `MAX_SHARE_BYTES` (10 MB) of output. The share page (`features/share`) never touches `TripStore`.
+`share` in core: `encodeShareTrip(trip)` and `decodeShareTrip(text)`, both async. The text is `<SHARE_VERSION>.<base64url of raw-deflated trip JSON>`; the app's link is `<base>share#<text>`. Decoding validates with `parseTrip`, throws `TripDataError`, and stops at `MAX_SHARE_BYTES` (2 MB) of output. The share page (`features/share`) never touches `TripStore`.
 
 ## Adding things
 
