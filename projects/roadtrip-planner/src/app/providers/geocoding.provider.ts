@@ -1,6 +1,7 @@
 import { inject, InjectionToken, type Provider } from '@angular/core';
 import { PhotonGeocodingProvider, type GeocodingProvider } from '@roadtrip/core';
 import { RUNTIME_CONFIG } from '../config/runtime-config';
+import { retryRateLimited } from './retry-rate-limited';
 
 export const GEOCODING_PROVIDER = new InjectionToken<GeocodingProvider>('GeocodingProvider');
 
@@ -10,7 +11,7 @@ export function provideGeocoding(): Provider {
     useFactory: () =>
       new PhotonGeocodingProvider({
         baseUrl: inject(RUNTIME_CONFIG).geocodingUrl,
-        send: (url, init) => fetch(url, init),
+        send: retryRateLimited((url, init) => fetch(url, init)),
       }),
   };
 }

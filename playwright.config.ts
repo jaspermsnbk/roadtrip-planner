@@ -5,6 +5,8 @@ const port = Number(process.env['E2E_PORT'] ?? 4300);
 export default defineConfig({
   testDir: 'e2e',
   fullyParallel: true,
+  // Each map renders in software on the CPU: more workers than this run into test timeouts.
+  workers: 4,
   forbidOnly: !!process.env['CI'],
   reporter: 'list',
   use: {

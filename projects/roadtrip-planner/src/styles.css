@@ -15,3 +15,17 @@
     color: var(--p-text-color, #334155);
   }
 }
+
+/* CDK drag-drop: the dragged copy, the gap it leaves, and rows making way. */
+.cdk-drag-preview {
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.2);
+  list-style: none;
+}
+
+.cdk-drag-placeholder {
+  opacity: 0.3;
+}
+
+.cdk-drop-list-dragging .cdk-drag:not(.cdk-drag-placeholder) {
+  transition: transform 150ms;
+}

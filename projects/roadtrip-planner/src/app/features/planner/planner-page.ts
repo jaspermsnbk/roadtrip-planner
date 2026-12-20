@@ -1,3 +1,4 @@
+import { CdkScrollable } from '@angular/cdk/scrolling';
 import { Component } from '@angular/core';
 import { MapContext } from '../../map/map-context';
 import { CostsPanel } from '../costs/costs-panel';
@@ -14,6 +15,7 @@ import { TripMap } from './trip-map';
 @Component({
   selector: 'app-planner-page',
   imports: [
+    CdkScrollable,
     CostsPanel,
     DailyLegsPanel,
     DiscoveryPanel,
@@ -28,7 +30,9 @@ import { TripMap } from './trip-map';
   host: { class: 'flex h-full flex-col md:flex-row' },
   template: `
     <h1 class="sr-only">Trip planner</h1>
+    <!-- cdkScrollable: dragging a stop to an edge scrolls a long list. -->
     <div
+      cdkScrollable
       class="border-surface min-h-0 flex-1 overflow-y-auto md:w-96 md:flex-none md:border-r"
       role="region"
       aria-label="Trip details"
