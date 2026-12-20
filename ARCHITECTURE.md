@@ -101,7 +101,7 @@ A wrapper not listed is named after the ticket's need (`ui/date-picker.ts`); tel
 
 ## Initial bundle
 
-About 491 kB of the 500 kB warning budget is used. Components that import `CommonModule` (many Optimus ones, including its dialog) or `DatePipe` pull `@angular/common` code into the initial bundle even from lazy routes, about 11 to 18 kB; check before adding one. `app/ui/dialog` uses the native element for this reason. **T04, T05 and T08 (and anyone else) must check `pnpm build`.** Anything imported by `app.config.ts`, `app.ts` or a provider file lands in the initial bundle; keep UI libraries, CDK and MapLibre behind lazy routes.
+About 496 kB of the 500 kB warning budget is used. Components that import `CommonModule` (many Optimus ones, including its dialog) or `DatePipe` pull `@angular/common` code into the initial bundle even from lazy routes, about 11 to 18 kB; check before adding one. `app/ui/dialog` uses the native element for this reason. **T04, T05 and T08 (and anyone else) must check `pnpm build`.** Anything imported by `app.config.ts`, `app.ts` or a provider file lands in the initial bundle; keep UI libraries, CDK and MapLibre behind lazy routes.
 
 ## Runtime configuration
 
