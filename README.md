@@ -34,6 +34,26 @@ Without Docker, you can point `routingUrl` at `https://valhalla1.openstreetmap.d
 
 The public OSRM demo server is not used.
 
+## Cost estimate defaults
+
+The defaults are bundled in `projects/core/src/cost/defaults.ts`, are not updated automatically and are labeled as estimates in the app. All are US dollars; trips in another currency get no estimate, only the user's own fuel price.
+
+**Fuel.** Retail regular gasoline including taxes, week of 2026-12-14, from the U.S. Energy Information Administration's [Gasoline and Diesel Fuel Update](https://www.eia.gov/petroleum/gasdiesel/) (released 2026-12-15, retrieved 2026-12-19), in dollars per US gallon:
+
+| Region                          | Price |
+| ------------------------------- | ----- |
+| East Coast                      | 3.346 |
+| Midwest                         | 3.130 |
+| Gulf Coast                      | 2.944 |
+| Rocky Mountain                  | 3.098 |
+| West Coast excluding California | 3.916 |
+| California                      | 5.051 |
+| U.S. average (anywhere else)    | 3.393 |
+
+A leg is priced where it starts. The default fuel economy of 25 mpg is an unsourced assumption; enter your own car's figure. The region outlines are hand-drawn approximations, so places near a border may get the neighbouring region's price.
+
+**Tolls.** 10.6 cents per mile: the Ohio Turnpike's 2026 cash/card rate for passenger cars, from the [Ohio Turnpike](https://www.ohioturnpike.org/) news release of 2026-12-16 (retrieved 2026-12-19), which also announces 10.9 cents from 2027-01-01. It is one road's rate, not an average (no sourced average was found). It is applied to the tolled distance the router reports, which can be far too long, so treat the figure as a rough estimate.
+
 ## Share links
 
 "Create share link" in the planner puts the whole trip, compressed, in the part of the address after `#`, which browsers do not send to servers. No server or account is involved, and the link opens a read-only view.
