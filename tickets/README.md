@@ -15,9 +15,9 @@ One branch and git worktree per ticket. A worker implements it; a separate revie
 ## Status
 | Ticket | Title | Spec | Depends on | Status |
 |---|---|---|---|---|
-| T01 | Foundation | stack | - | todo |
-| T02 | Trip store and backup | F19 | T01 | todo |
-| T03 | Routing and geocoding providers | F1 | T01 | todo |
+| T01 | Foundation | stack | - | done |
+| T02 | Trip store and backup | F19 | T01 | in progress |
+| T03 | Routing and geocoding providers | F1 | T01 | in progress |
 | T04 | Route builder | F1 | T02, T03 | todo |
 | T05 | Daily legs and overnights | F2 | T04 | todo |
 | T06 | Stop details | F5 | T04 | todo |
