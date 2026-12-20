@@ -12,8 +12,13 @@ pnpm start       # http://localhost:4200
 pnpm build       # static SPA in dist/roadtrip-planner/browser
 pnpm test        # web app unit tests
 pnpm test:core   # core library type-check and tests
+pnpm test:server # optional server type-check and tests
 pnpm e2e         # Playwright + axe; set E2E_PORT to change the port
 ```
+
+## Optional server
+
+Short, revocable share links, a public API and a caching provider proxy: see [`projects/server/README.md`](projects/server/README.md). The app works without it.
 
 ## Routing and place search
 
@@ -59,7 +64,7 @@ A leg is priced where it starts. The default fuel economy of 25 mpg is an unsour
 "Create share link" in the planner puts the whole trip, compressed, in the part of the address after `#`, which browsers do not send to servers. No server or account is involved, and the link opens a read-only view.
 
 - A link holds everything in the trip, including notes, reference links and costs. Anyone who has the link can read it.
-- A link cannot be revoked, and it does not follow later changes to the trip.
+- Such a link cannot be revoked (one stored on a share server can), and it does not follow later changes to the trip.
 - Long trips make long links, and some chat and mail apps cut those off. Export a backup from Trips instead.
 - The host must serve `index.html` for `/share`.
 

@@ -229,3 +229,25 @@ describe('route points', () => {
     expect(Math.abs(pointAlongLeg(leg, 0.5).lng)).toBeCloseTo(180);
   });
 });
+
+describe('a long leg with a detailed line', () => {
+  it('places hundreds of nights without measuring the line again for each', () => {
+    const geometry = Array.from({ length: 150_000 }, (_, i) => [i / 10_000, 0] as const);
+    const leg = {
+      distanceMeters: 1_600_000,
+      durationSeconds: 900 * 3600,
+      geometry,
+      hasTolls: false,
+    };
+    const stops = [0, 15].map((lng) =>
+      createStop({ name: String(lng), location: { lng, lat: 0 } }),
+    );
+    const settings = { ...DEFAULT_TRIP_SETTINGS, maxDriveMinutesPerDay: 60 };
+    const started = performance.now();
+    const { days } = scheduleTrip({ stops, legs: [leg], settings });
+    // Well over ten seconds when each night measured the whole line.
+    expect(performance.now() - started).toBeLessThan(2000);
+    expect(days).toHaveLength(900);
+    expect(days[449].night!.location.lng).toBeCloseTo(7.5, 2);
+  });
+});

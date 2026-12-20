@@ -19,21 +19,41 @@ function between(a: Position, b: Position, t: number): LngLat {
   return { lng: turn(a[0] + turn(b[0] - a[0]) * t), lat: a[1] + (b[1] - a[1]) * t };
 }
 
-const lengths = (line: readonly Position[]) =>
-  line.slice(1).map((to, i) => haversineMeters(fromPosition(line[i]), fromPosition(to)));
+const measured = new WeakMap<readonly Position[], Float64Array>();
+
+/**
+ * Meters from the start of the line to each of its points. Kept per line, which must not change:
+ * a long trip asks for many points along the same leg.
+ */
+function distances(line: readonly Position[]): Float64Array {
+  let cumulative = measured.get(line);
+  if (!cumulative) {
+    cumulative = new Float64Array(line.length);
+    for (let i = 1; i < line.length; i++) {
+      cumulative[i] =
+        cumulative[i - 1] + haversineMeters(fromPosition(line[i - 1]), fromPosition(line[i]));
+    }
+    measured.set(line, cumulative);
+  }
+  return cumulative;
+}
 
 /** The point a share of the way along a leg, taking its speed as even. */
 export function pointAlongLeg(leg: RouteLeg, fraction: number): LngLat {
   const line = leg.geometry;
-  const segments = lengths(line);
-  let left = segments.reduce((sum, length) => sum + length, 0) * Math.min(1, Math.max(0, fraction));
-  for (let i = 0; i < segments.length; i++) {
-    if (left <= segments[i] && segments[i] > 0) {
-      return between(line[i], line[i + 1], left / segments[i]);
-    }
-    left -= segments[i];
+  const cumulative = distances(line);
+  const target = (cumulative.at(-1) ?? 0) * Math.min(1, Math.max(0, fraction));
+  // The first point at or past the target that is also past the start ends the wanted segment.
+  let low = 1;
+  let high = line.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (cumulative[middle] >= target && cumulative[middle] > 0) high = middle;
+    else low = middle + 1;
   }
-  return fromPosition(line[line.length - 1]);
+  if (low >= line.length) return fromPosition(line[line.length - 1]);
+  const from = cumulative[low - 1];
+  return between(line[low - 1], line[low], (target - from) / (cumulative[low] - from));
 }
 
 /** The point reached after this much driving, clamped to the route. `legs` must not be empty. */
@@ -74,10 +94,11 @@ export function nearestRoutePoint(
   let best = { distance: Infinity, seconds: fromSeconds };
   let before = 0;
   for (const leg of legs) {
-    const segments = lengths(leg.geometry);
-    const total = segments.reduce((sum, length) => sum + length, 0);
-    let done = 0;
-    segments.forEach((length, i) => {
+    const cumulative = distances(leg.geometry);
+    const total = cumulative.at(-1) ?? 0;
+    for (let i = 0; i < leg.geometry.length - 1; i++) {
+      const done = cumulative[i];
+      const length = cumulative[i + 1] - done;
       const seconds = (meters: number) =>
         before + (total ? (meters / total) * leg.durationSeconds : 0);
       const [ax, ay] = flat(leg.geometry[i]);
@@ -92,8 +113,7 @@ export function nearestRoutePoint(
       const distance = Math.hypot(ax + dx * held, ay + dy * held);
       const inside = seconds(done + length) >= fromSeconds && seconds(done) <= toSeconds;
       if (inside && distance < best.distance) best = { distance, seconds: at };
-      done += length;
-    });
+    }
     before += leg.durationSeconds;
   }
   return locateDriveTime(legs, best.seconds);

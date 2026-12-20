@@ -13,6 +13,7 @@ Scope is in `SPEC.md`, stack and design rules in `AGENTS.md`. This file says whe
 | `app/providers`                      | One file per external service: token and `provideX()`.                    |
 | `app/ui`                             | Wrappers around Optimus. Features import these, not `@openng/optimus-ui`. |
 | `app/map`, `app/config`, `app/theme` | Map context, runtime config, theme.                                       |
+| `projects/server`                    | Optional server: see its `README.md`.                                     |
 | `e2e`                                | Playwright specs, one file per feature.                                   |
 
 ## Core contracts
@@ -160,6 +161,10 @@ About 342 kB of the 500 kB warning budget is used. **T04, T05 and T08 (and anyon
 
 MapLibre's stylesheet is not in the initial styles: it is built as `maplibre.css` and linked by `loadMapStyles()` in `app/map`. Every map, T10's included, awaits it before creating `<mgl-map>`. The file name is not hashed; the `?v=` MapLibre version on the link busts caches, so cache it by full URL.
 
+## Server
+
+`projects/server` (Hono, `node:sqlite`) holds the share service, the public API and the provider proxy, and reuses core for validation, routing, scheduling and costs. It is bundled by esbuild into one file. The proxy forwards only the requests core's adapters make: a change to what an adapter sends must be allowed in `proxy.ts` too. The app's side is `features/share/share-server.ts`.
+
 ## Runtime configuration
 
 `public/config.json` is read at startup; edit the deployed copy, no rebuild. Keys and defaults are in `app/config/runtime-config.ts`. Invalid values, or a file that does not load within 5 seconds, fall back to the defaults. Relative URLs resolve against the app's base URL. Service URLs are base URLs with no trailing slash (one is stripped on load), so adapters append `/path`. A service worker (T12) must not serve it stale.
@@ -172,10 +177,11 @@ The build output is `dist/roadtrip-planner/browser`. The host must serve `index.
 
 ## Tests
 
-| Command          | Covers                                                                                                                                            |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm test`      | Web app unit tests                                                                                                                                |
-| `pnpm test:core` | Type-check and test core                                                                                                                          |
-| `pnpm e2e`       | Playwright and axe in installed Google Chrome, at 1280px and 360px. `E2E_PORT` sets the port (default 4300); give each parallel worktree its own. |
+| Command            | Covers                                                                                                                                            |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm test`        | Web app unit tests                                                                                                                                |
+| `pnpm test:core`   | Type-check and test core                                                                                                                          |
+| `pnpm test:server` | Type-check and test the server                                                                                                                    |
+| `pnpm e2e`         | Playwright and axe in installed Google Chrome, at 1280px and 360px. `E2E_PORT` sets the port (default 4300); give each parallel worktree its own. |
 
 In e2e specs import `test` from `./fixtures`: it blocks all non-localhost requests. To build a route, call `stubServices(page)` from `e2e/stubs.ts` before `goto`: it answers geocoding (the places in `PLACES`) and routing, and returns the route requests made.
