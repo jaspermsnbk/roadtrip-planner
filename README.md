@@ -33,3 +33,12 @@ Without Docker, you can point `routingUrl` at `https://valhalla1.openstreetmap.d
 **Place search (Photon).** The default is `https://photon.komoot.io`, komoot's public demo server. It is fine for occasional searches, is throttled under heavy use and has no availability guarantee ([terms](https://photon.komoot.io)). Debounce search-as-you-type, and [host your own](https://github.com/komoot/photon) for anything more.
 
 The public OSRM demo server is not used.
+
+## Share links
+
+"Create share link" in the planner puts the whole trip, compressed, in the part of the address after `#`, which browsers do not send to servers. No server or account is involved, and the link opens a read-only view.
+
+- A link holds everything in the trip, including notes, reference links and costs. Anyone who has the link can read it.
+- A link cannot be revoked, and it does not follow later changes to the trip.
+- Long trips make long links, and some chat and mail apps cut those off. Export a backup from Trips instead.
+- The host must serve `index.html` for `/share`.

@@ -70,6 +70,10 @@ One document per trip (IndexedDB `roadtrip:trip:<id>`) and one index of summarie
 
 `trip-file` in core: `parseTrip`, `parseStop`, `parseSettings`, `parseLink`, `parseCost`, `parseTripName` take `unknown`, return a fresh value with only the known fields, and throw `TripDataError`. Limits are in `TRIP_LIMITS`; links must be absolute http or https. `serializeTripFile(trip, now)` and `parseTripFile(text)` handle the backup format `{ format: 'roadtrip-planner/trip', version: 1, exportedAt, trip }`, at most `MAX_TRIP_FILE_BYTES` (10 MB). There is no cap on stops; whoever reads other input (T10, T17) must bound its size.
 
+### Share links
+
+`share` in core: `encodeShareTrip(trip)` and `decodeShareTrip(text)`, both async. The text is `<SHARE_VERSION>.<base64url of raw-deflated trip JSON>`; the app's link is `<base>share#<text>`. Decoding validates with `parseTrip`, throws `TripDataError`, and stops at `MAX_SHARE_BYTES` (10 MB) of output. The share page (`features/share`) never touches `TripStore`.
+
 ## Adding things
 
 **A panel.** Each planner slot is already placed: replace the contents of your component (`features/<name>/...`), keeping its class name and selector. `PlannerPage` should not need edits.
