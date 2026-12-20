@@ -63,6 +63,8 @@ describe('CostsPanel', () => {
     store.addStop(DENVER);
     store.addStop(MOAB);
     await vi.waitFor(() => expect(text()).toContain('Fuel (estimated)'));
+    // Before there is a route again, only tolls are being waited for.
+    store.addStop(VEGAS);
     TestBed.inject(VehicleStore).save({
       kind: 'electric',
       name: 'EV',
@@ -72,6 +74,8 @@ describe('CostsPanel', () => {
       connectors: ['nacs'],
     });
     await fixture.whenStable();
+    expect(text()).not.toContain('fuel and tolls');
+    await vi.waitFor(() => expect(text()).toContain('charging not estimated'));
     expect(text()).toContain('ChargingNot estimated');
     expect(text()).toContain('Total without charging');
     expect(text()).toContain('charging not estimated');

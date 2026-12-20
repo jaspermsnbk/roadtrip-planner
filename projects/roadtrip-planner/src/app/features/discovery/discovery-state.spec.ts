@@ -68,7 +68,8 @@ describe('DiscoveryState', () => {
     await vi.waitFor(() => expect(names()).toEqual(['tesla', 'ccs', 'unlisted']));
 
     state.add(state.results()[1]);
-    expect(store.trip()!.stops[1]).toMatchObject({ name: 'ccs', refuel: true });
+    expect(store.trip()!.stops[1]).toMatchObject({ name: 'ccs', charge: true });
+    expect(store.trip()!.stops[1].refuel).toBeUndefined();
   });
 
   it('lists places within the detour limit in driving order, with their distances', async () => {

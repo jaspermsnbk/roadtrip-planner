@@ -194,9 +194,63 @@ describe('vehicles', () => {
     expect(box.parentElement!.textContent).toContain('Charge at Moab');
     box.click();
     await fixture.whenStable();
-    expect(store.trip()!.stops[1].refuel).toBe(true);
+    expect(store.trip()!.stops[1].charge).toBe(true);
+    expect(store.trip()!.stops[1].refuel).toBeUndefined();
     await vi.waitFor(() =>
       expect(host.querySelector('details p')!.textContent).toContain('estimated'),
     );
+  });
+
+  it('keeps filling up and charging apart when the kind of vehicle changes', async () => {
+    // 200 mi then 150 mi: too far for a 250 mi range unless refilled at Moab.
+    const leg = (miles: number) => ({
+      distanceMeters: miles * 1609.344,
+      durationSeconds: miles * 60,
+      geometry: [
+        [DENVER.location.lng, DENVER.location.lat],
+        [MOAB.location.lng, MOAB.location.lat],
+      ],
+      hasTolls: false,
+    });
+    const route = async () => ({ ...leg(350), legs: [leg(200), leg(150)] });
+    const { store, host, text, fixture } = await render(undefined, {
+      provide: ROUTING_PROVIDER,
+      useValue: { route },
+    });
+    store.addStop(DENVER);
+    store.addStop(MOAB);
+    store.addStop(VEGAS);
+    const vehicles = TestBed.inject(VehicleStore);
+    const car = vehicles.save({ kind: 'fuel', name: 'Car', mpg: 25, tankGallons: 10 });
+    const ev = vehicles.save({
+      kind: 'electric',
+      name: 'EV',
+      rangeMiles: 250,
+      batteryKwh: 70,
+      maxChargeKw: 150,
+      connectors: ['ccs'],
+    });
+    const moab = () => store.trip()!.stops[1];
+    const box = () => host.querySelector<HTMLInputElement>('details input[type=checkbox]')!;
+    const use = async (id: string, expected: string) => {
+      vehicles.select(id);
+      await fixture.whenStable();
+      await vi.waitFor(() => expect(text()).toContain(expected));
+    };
+
+    // A gas stop is no charge.
+    store.updateStop(moab().id, { refuel: true });
+    await use(car.id, 'No fuel stop needed.');
+    await use(ev.id, '1 charging stop suggested.');
+    expect(box().checked).toBe(false);
+
+    // A charge is no fill-up.
+    store.updateStop(moab().id, { refuel: false });
+    box().click();
+    await fixture.whenStable();
+    expect(moab()).toMatchObject({ charge: true, refuel: false });
+    await use(ev.id, 'No charging stop needed.');
+    await use(car.id, '1 fuel stop suggested.');
+    expect(box().checked).toBe(false);
   });
 });

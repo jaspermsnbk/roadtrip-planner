@@ -39,10 +39,11 @@ interface Move {
 
 /** A stop that only marks where to sleep, so it can be moved rather than replaced. */
 function isOnlyOvernight(stop: Stop): boolean {
-  const { overnight, name, note, visitMinutes, links, costs, refuel } = stop;
+  const { overnight, name, note, visitMinutes, links, costs, refuel, charge } = stop;
   return (
     overnight &&
     !refuel &&
+    !charge &&
     /^Overnight($| near )/.test(name) &&
     !note &&
     !visitMinutes &&

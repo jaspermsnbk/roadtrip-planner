@@ -126,6 +126,7 @@ export function parseCost(value: unknown, path = 'cost'): StopCost {
 export function parseStop(value: unknown, path = 'stop'): Stop {
   const stop = record(value, path);
   const refuel = stop['refuel'];
+  const charge = stop['charge'];
   return {
     id: id(stop['id'], `${path}.id`),
     name: text(stop['name'], `${path}.name`, TRIP_LIMITS.name),
@@ -136,6 +137,7 @@ export function parseStop(value: unknown, path = 'stop'): Stop {
     links: list(stop['links'], `${path}.links`, parseLink),
     costs: list(stop['costs'], `${path}.costs`, parseCost),
     ...(refuel === undefined ? {} : { refuel: bool(refuel, `${path}.refuel`) }),
+    ...(charge === undefined ? {} : { charge: bool(charge, `${path}.charge`) }),
   };
 }
 

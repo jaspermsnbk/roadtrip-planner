@@ -194,20 +194,23 @@ describe('parseVehicle', () => {
   });
 });
 
-describe('Stop.refuel', () => {
+describe('Stop.refuel and Stop.charge', () => {
   const stop = createStop({ name: 'A', location: { lng: 0, lat: 0 } });
   const now = '2026-01-01T00:00:00Z';
 
   it('is optional, so that trips saved before it still load', () => {
     expect(parseStop(stop)).not.toHaveProperty('refuel');
+    expect(parseStop(stop)).not.toHaveProperty('charge');
   });
 
   it('survives a trip file', () => {
-    const trip = createTrip({ now, stops: [{ ...stop, refuel: true }] });
-    expect(parseTripFile(serializeTripFile(trip, now)).stops[0].refuel).toBe(true);
+    const trip = createTrip({ now, stops: [{ ...stop, refuel: true, charge: false }] });
+    const [read] = parseTripFile(serializeTripFile(trip, now)).stops;
+    expect(read).toMatchObject({ refuel: true, charge: false });
   });
 
   it('must be true or false', () => {
     expect(() => parseStop({ ...stop, refuel: 'yes' })).toThrow('refuel');
+    expect(() => parseStop({ ...stop, charge: 1 })).toThrow('charge');
   });
 });

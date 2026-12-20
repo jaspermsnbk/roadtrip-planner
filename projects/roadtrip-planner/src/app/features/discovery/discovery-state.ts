@@ -319,10 +319,8 @@ export class DiscoveryState {
     const stop = {
       name: poi.name.slice(0, TRIP_LIMITS.name),
       location: poi.location,
-      // An electric vehicle added here is charged here.
-      ...(poi.category === 'charging' && this.vehicle()?.kind === 'electric'
-        ? { refuel: true }
-        : {}),
+      // Only electric vehicles read this, so it is safe whichever is selected.
+      ...(poi.category === 'charging' ? { charge: true } : {}),
     };
     const links = poi.website ? [{ id: createId(), url: poi.website }] : [];
     try {

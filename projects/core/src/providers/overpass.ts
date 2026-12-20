@@ -237,8 +237,13 @@ function toPoi(element: unknown, categories: readonly PoiCategory[]): Poi[] {
       selectors.some(({ key, values }) => values.includes(tags[key] as string)),
     ),
   );
+  const charger = category === 'charging' ? charging(tags) : {};
   // Chargers for bicycles only are no use on a road trip.
-  if (!category || (category === 'charging' && tags['motorcar'] === 'no')) {
+  const bicycleOnly =
+    category === 'charging' &&
+    (tags['motorcar'] === 'no' ||
+      (tags['bicycle'] === 'yes' && tags['motorcar'] !== 'yes' && !charger.connectors));
+  if (!category || bicycleOnly) {
     return [];
   }
   const name =
@@ -257,7 +262,7 @@ function toPoi(element: unknown, categories: readonly PoiCategory[]): Poi[] {
       category,
       location: { lng: longitude, lat: latitude },
       ...(url ? { website: url } : {}),
-      ...(category === 'charging' ? charging(tags) : {}),
+      ...charger,
     },
   ];
 }

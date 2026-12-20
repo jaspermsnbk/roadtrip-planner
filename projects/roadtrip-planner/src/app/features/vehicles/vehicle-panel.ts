@@ -18,6 +18,7 @@ import {
   vehicleRangeMeters,
   type LngLat,
   type RefuelSuggestion,
+  type Stop,
   type Vehicle,
   type VehicleDraft,
 } from '@roadtrip/core';
@@ -54,6 +55,9 @@ const WORDS = {
     hint: 'Points between stops are on the route, not chargers. To find one, search for “EV chargers” under “Along the way” and add it: a charger added there is marked to charge at.',
   },
 };
+
+/** The mark that says this kind of vehicle is refilled at a stop. */
+const flag = (kind: Vehicle['kind']) => (kind === 'electric' ? 'charge' : 'refuel');
 
 const percent = (share: number) => `${Math.round(share * 100)}%`;
 
@@ -205,7 +209,8 @@ const percent = (share: number) => `${Math.round(share * 100)}%`;
                 >Full EV routing in A Better Route Planner (opens in a new tab)</a
               >
               <p class="text-muted-color">
-                The link sends your stops’ names and locations to that site. Choose your car there.
+                The link sends your stops’ names and locations to that site. Choose your car there;
+                if none was selected, choose one and open this link again.
               </p>
             </div>
           }
@@ -242,7 +247,7 @@ export class VehiclePanel {
     const vehicle = this.vehicles.selected();
     return trip && route && vehicle
       ? planRefuels({
-          stops: trip.stops,
+          stops: trip.stops.map((stop) => ({ ...stop, refuel: !!stop[flag(vehicle.kind)] })),
           legs: route.legs,
           settings: trip.settings,
           rangeMeters: vehicleRangeMeters(vehicle),
@@ -316,7 +321,7 @@ export class VehiclePanel {
         return {
           id: stop.id,
           name: stop.name || `stop ${i + 2}`,
-          refuel: !!stop.refuel,
+          refuel: !!stop[flag(vehicle.kind)],
           time: remaining === undefined ? '' : charge(remaining),
         };
       }),
@@ -386,7 +391,7 @@ export class VehiclePanel {
 
   protected setRefuel(stopId: string, refuel: boolean): void {
     this.added.set('');
-    this.store.updateStop(stopId, { refuel });
+    this.store.updateStop(stopId, { [this.flag()]: refuel });
   }
 
   /** For a suggestion at a stop already on the route. */
@@ -399,7 +404,12 @@ export class VehiclePanel {
 
   protected add({ legIndex, location }: RefuelSuggestion): void {
     const { placeholder } = this.words();
-    const stopId = this.store.addStop({ name: placeholder, location, refuel: true }, legIndex + 1);
+    const init: Pick<Stop, 'name' | 'location' | 'refuel' | 'charge'> = {
+      name: placeholder,
+      location,
+      [this.flag()]: true,
+    };
+    const stopId = this.store.addStop(init, legIndex + 1);
     this.added.set(`${placeholder} added.`);
     // The list is rebuilt for the new route.
     this.focus('.status');
@@ -416,6 +426,10 @@ export class VehiclePanel {
       },
       { injector: this.injector },
     );
+  }
+
+  private flag() {
+    return flag(this.vehicles.selected()?.kind ?? 'fuel');
   }
 
   private words() {

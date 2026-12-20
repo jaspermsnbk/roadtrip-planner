@@ -202,9 +202,12 @@ export class CostsPanel {
   private note(noFuel: boolean, noTolls: boolean, priced: boolean, currency: string): string {
     if (!noFuel && !noTolls) return '';
     if (!priced) {
-      return this.routeState.status() === 'error'
-        ? 'Fuel and tolls need a route, which could not be calculated.'
-        : 'Calculating fuel and tolls…';
+      const electric = this.electric();
+      if (this.routeState.status() === 'error') {
+        const what = electric ? 'Tolls' : 'Fuel and tolls';
+        return `${what} need a route, which could not be calculated.`;
+      }
+      return `Calculating ${electric ? 'tolls' : 'fuel and tolls'}…`;
     }
     if (currency !== 'USD') {
       const own = noFuel ? ` Enter your own fuel price in ${currency}.` : '';

@@ -200,6 +200,7 @@ describe('OverpassPoiProvider charging stations', () => {
         }),
         station(2, {}),
         station(3, { motorcar: 'no', bicycle: 'yes' }),
+        station(4, { bicycle: 'yes', 'socket:schuko': '2' }),
       ],
     });
     const [full, bare, ...rest] = (await pois.search(charging)).pois;
