@@ -78,8 +78,9 @@ One document per trip (IndexedDB `roadtrip:trip:<id>`) and one index of summarie
 |---|---|
 | `TripSwitcher` | T02 |
 | `RoutePanel`, `RouteMapLayers` | T04 |
+| `StopSchedule` (`daily-legs/stop-schedule.ts`, input `stopId`; in each stop-list item) | T05 |
 | `DailyLegsPanel`, `OvernightMapLayers` | T05 |
-| `StopDetails` (input `stopId`; T04's stop list renders it) | T06 |
+| `StopDetails` (input `stopId`; in each stop-list item, below `StopSchedule`) | T06 |
 | `CostsPanel` | T07 |
 | `DiscoveryPanel`, `DiscoveryMapLayers` | T08 |
 | `HandoffPanel` | T09 |
@@ -89,6 +90,10 @@ One document per trip (IndexedDB `roadtrip:trip:<id>`) and one index of summarie
 Use `<app-panel heading="...">` for the side-panel section.
 
 **Map content.** `*MapLayers` components render inside `<mgl-map>`, so `mgl-marker`, `mgl-layer` and `mgl-geojson-source` work in their templates. For imperative work (clicks, `fitBounds`), inject `MapContext` and react to its `map()` signal, which is null until loaded. Offer a keyboard alternative for anything done on the map.
+
+**Map clicks add a stop** (`RouteMapLayers`). A layer that handles its own clicks must claim them by calling `event.preventDefault()` in its handler, or a stop is added under the feature too: `map.on('click', layerId, (event) => { event.preventDefault(); ... })`, or `(layerClick)="$event.preventDefault()"` on `<mgl-layer>`. DOM markers and popups need nothing.
+
+**The view** is the user's: it is framed when a trip opens, then moves only to show a newly added or selected stop that is out of sight.
 
 **A route.** `/`, `/trips`, `/share` and `/print` exist; replace the page component. For a new one, add a `loadComponent` entry above `**` in `app.routes.ts` and give it a `title` and an `h1`.
 
@@ -104,9 +109,26 @@ Use `<app-panel heading="...">` for the side-panel section.
 | `textarea` | T06 |
 | `checkbox` | T08 |
 
+The T04 wrappers are on native elements, like `dialog`, to keep `CommonModule` out of the bundle: `Autocomplete<T>` (`[(query)]`, `options`, `optionLabel`, `status`, `(selected)`), `Toggle` (`[(checked)]`), `InputNumber` (`[(value)]`, `number | null`) and `Select` (`[(value)]`, `options` of `{ value, label }`). The last three also work with `[formField]`, and emit `touch` on blur. None needs a theme beyond `inputtext`.
+
 A wrapper not listed is named after the ticket's need (`ui/date-picker.ts`); tell the orchestrator so parallel tickets do not duplicate it.
 
 **A second map (T10).** `TripMap` and its layers belong to the planner and read planner state. The share page gets its own `features/share/share-map.ts` with its own `<mgl-map>` (after `loadMapStyles()`; style from `RUNTIME_CONFIG`, `MAP_ATTRIBUTION` from `app/map`) and its own `share-map-layers.ts`, fed by inputs from the decoded trip. Provide `MapContext` there if layers need it.
+
+## Route and selected stop
+
+`RouteState` (`app/features/route-builder/route-state.ts`, root, lazy code only) is how features read the route. Do not call the routing provider's `route` yourself for the trip's own path.
+
+| Member | Notes |
+|---|---|
+| `route()` | `RouteResult` for the open trip's current stops, or null (fewer than two stops, loading, failed). `legs[i]` starts at `trip().stops[i]`; in a round trip the last leg returns to the first stop. |
+| `status()`, `error()`, `retry()` | `idle`, `loading`, `ready` or `error`, with a user-facing message. The route panel already shows these. |
+| `drawnRoute()` | For map drawing only: keeps the previous line while the next loads, so it may not match the stops. |
+| `selectedStop()`, `selectedStopId()`, `selectStop(id \| null)` | Shared by the list and markers. A removed stop or one from another trip reads as null. Selecting scrolls its row into view and pans the map if it is out of sight. |
+
+It re-routes only when stop positions, their order or `roundTrip` change, after 250 ms of quiet, and aborts stale requests. A 429 is retried by `retryRateLimited` in the routing and geocoding provider factories. Distances and durations are formatted with `route-builder/format.ts`.
+
+**The stop list.** `route-builder/stop-list*.ts` belong to T04: T05 fills `StopSchedule` (day breaks, arrival times, overnight controls) and T06 fills `StopDetails`, so neither edits the list. Each is created once per stop, so keep them light and put trip-wide computation in a shared service. A row is cloned while dragged, so it must not depend on unique ids inside the clone. To add a stop from elsewhere (T08), call `TripStore.addStop(init, index?)`; the list, map and route follow.
 
 ## Initial bundle
 
@@ -134,4 +156,4 @@ The build output is `dist/roadtrip-planner/browser`. The host must serve `index.
 | `pnpm test:core` | Type-check and test core |
 | `pnpm e2e` | Playwright and axe in installed Google Chrome, at 1280px and 360px. `E2E_PORT` sets the port (default 4300); give each parallel worktree its own. |
 
-In e2e specs import `test` from `./fixtures`: it blocks all non-localhost requests.
+In e2e specs import `test` from `./fixtures`: it blocks all non-localhost requests. To build a route, call `stubServices(page)` from `e2e/stubs.ts` before `goto`: it answers geocoding (the places in `PLACES`) and routing, and returns the route requests made.
