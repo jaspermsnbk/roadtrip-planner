@@ -1,30 +1,62 @@
-import { Component, computed, DestroyRef, inject, input, signal } from '@angular/core';
+import {
+  Component,
+  computed,
+  DestroyRef,
+  ElementRef,
+  inject,
+  input,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { TRIP_LIMITS, type Stop } from '@roadtrip/core';
 import { InputNumber } from '../../ui/input-number';
 import { Textarea } from '../../ui/textarea';
 import { TripStore, type StopPatch } from '../trips/trip-store';
 import { DeferredSave } from './deferred-save';
 
-interface Duration {
-  readonly hours: number | null;
-  readonly minutes: number | null;
+/** One duration field as typed. `invalid` is text that is not a number, such as `2-`. */
+interface Entry {
+  readonly value: number | null;
+  readonly invalid: boolean;
 }
+
+interface Duration {
+  readonly hours: Entry;
+  readonly minutes: Entry;
+}
+
+const DURATION_ERROR = 'Enter a duration from 0 up to 365 days.';
+
+const entry = (value: number | null): Entry => ({ value, invalid: false });
+
+/** A browser reports text it cannot read as an empty value, so validity has to be asked for. */
+const readEntry = (field: HTMLInputElement): Entry => ({
+  value: Number.isNaN(field.valueAsNumber) ? null : field.valueAsNumber,
+  invalid: field.validity.badInput,
+});
+
+const isRejected = ({ value, invalid }: Entry) => invalid || (value ?? 0) < 0;
 
 /** Whole minutes, or null if the entry cannot be a visit duration. */
 function totalMinutes({ hours, minutes }: Duration): number | null {
-  if ((hours ?? 0) < 0 || (minutes ?? 0) < 0) return null;
-  const total = Math.round((hours ?? 0) * 60 + (minutes ?? 0));
+  if (isRejected(hours) || isRejected(minutes)) return null;
+  const total = Math.round((hours.value ?? 0) * 60 + (minutes.value ?? 0));
   return total <= TRIP_LIMITS.visitMinutes ? total : null;
 }
 
 /**
- * A stop's note and visit duration. Both save when typing pauses and when the field is left; until
- * then the field shows what was typed, not the stored value.
+ * A stop's note and visit duration. Both save when typing pauses, and when the note or the duration
+ * as a whole is left; until then the fields show what was typed, not the stored value.
  */
 @Component({
   selector: 'app-stop-notes',
   imports: [InputNumber, Textarea],
-  host: { class: 'flex flex-col gap-3', '(window:pagehide)': 'flush()' },
+  // A write started on `pagehide` is too late for a reload; `beforeunload` is early enough.
+  host: {
+    class: 'flex flex-col gap-3',
+    '(window:beforeunload)': 'flush()',
+    '(window:pagehide)': 'flush()',
+  },
   template: `
     <app-textarea
       label="Note"
@@ -33,27 +65,23 @@ function totalMinutes({ hours, minutes }: Duration): number | null {
       (valueChange)="editNote($event)"
       (touch)="leaveNote()"
     />
-    <fieldset>
+    <!-- Read from the fields themselves: typing "-" into an empty one changes no value. -->
+    <fieldset #durationFields (input)="editDuration()" (focusout)="leaveDuration($event)">
       <legend class="mb-1 text-sm font-medium">Visit duration</legend>
       <div class="grid grid-cols-2 gap-2">
         <app-input-number
           label="Hours"
           [min]="0"
-          [value]="duration().hours"
-          (valueChange)="editDuration({ hours: $event })"
-          (touch)="leaveDuration()"
+          [value]="duration().hours.value"
+          [error]="hoursError()"
         />
         <app-input-number
           label="Minutes"
           [min]="0"
-          [value]="duration().minutes"
-          (valueChange)="editDuration({ minutes: $event })"
-          (touch)="leaveDuration()"
+          [value]="duration().minutes.value"
+          [error]="minutesError()"
         />
       </div>
-      @if (durationError(); as error) {
-        <p role="alert" class="mt-1 text-sm text-red-700">{{ error }}</p>
-      }
     </fieldset>
   `,
 })
@@ -72,14 +100,22 @@ export class StopNotes {
     if (draft) return draft;
     const total = this.stop().visitMinutes;
     return total
-      ? { hours: Math.floor(total / 60), minutes: total % 60 }
-      : { hours: null, minutes: null };
+      ? { hours: entry(Math.floor(total / 60)), minutes: entry(total % 60) }
+      : { hours: entry(null), minutes: entry(null) };
   });
-  protected readonly durationError = computed(() => {
+  protected readonly hoursError = computed(() => {
     const draft = this.durationDraft();
-    return draft && totalMinutes(draft) === null ? 'Enter a duration from 0 up to 365 days.' : null;
+    if (!draft || totalMinutes(draft) !== null) return null;
+    // A total that is too long is put on the hours.
+    return isRejected(draft.hours) || !isRejected(draft.minutes) ? DURATION_ERROR : null;
+  });
+  protected readonly minutesError = computed(() => {
+    const draft = this.durationDraft();
+    return draft && isRejected(draft.minutes) ? DURATION_ERROR : null;
   });
 
+  private readonly durationFields =
+    viewChild.required<ElementRef<HTMLFieldSetElement>>('durationFields');
   private readonly noteSave = new DeferredSave();
   private readonly durationSave = new DeferredSave();
 
@@ -90,7 +126,7 @@ export class StopNotes {
 
   protected editNote(note: string): void {
     this.noteDraft.set(note);
-    this.noteSave.schedule(() => this.save({ note }));
+    this.noteSave.schedule(this.saveLater({ note }));
   }
 
   protected leaveNote(): void {
@@ -98,18 +134,23 @@ export class StopNotes {
     this.noteDraft.set(null);
   }
 
-  protected editDuration(change: Partial<Duration>): void {
-    const draft = { ...this.duration(), ...change };
+  protected editDuration(): void {
+    const [hours, minutes] = this.durationFields().nativeElement.querySelectorAll('input');
+    const draft = { hours: readEntry(hours), minutes: readEntry(minutes) };
     this.durationDraft.set(draft);
     const visitMinutes = totalMinutes(draft);
+    // A rejected entry leaves the stored duration as it was.
     if (visitMinutes === null) this.durationSave.cancel();
-    else this.durationSave.schedule(() => this.save({ visitMinutes }));
+    else this.durationSave.schedule(this.saveLater({ visitMinutes }));
   }
 
-  protected leaveDuration(): void {
+  /** Moving between hours and minutes is not leaving: redrawing then would change what is typed. */
+  protected leaveDuration({ relatedTarget }: FocusEvent): void {
+    if (this.durationFields().nativeElement.contains(relatedTarget as Node | null)) return;
     this.durationSave.flush();
+    const draft = this.durationDraft();
     // A rejected entry stays, beside its error.
-    if (!this.durationError()) this.durationDraft.set(null);
+    if (draft && totalMinutes(draft) !== null) this.durationDraft.set(null);
   }
 
   protected flush(): void {
@@ -117,8 +158,12 @@ export class StopNotes {
     this.durationSave.flush();
   }
 
-  private save(patch: StopPatch): void {
-    // No trip is open while another one loads.
-    if (this.store.trip()) this.store.updateStop(this.stop().id, patch);
+  /** A save for the trip open now: another trip may hold a stop with the same id. */
+  private saveLater(patch: StopPatch): () => void {
+    const tripId = this.store.trip()?.id;
+    const stopId = this.stop().id;
+    return () => {
+      if (tripId && this.store.trip()?.id === tripId) this.store.updateStop(stopId, patch);
+    };
   }
 }

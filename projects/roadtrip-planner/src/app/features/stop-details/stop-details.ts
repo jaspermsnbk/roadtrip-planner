@@ -23,10 +23,13 @@ import { StopNotes } from './stop-notes';
         <span class="summary text-muted-color text-xs">{{ summary() }}</span>
       </div>
       @if (open()) {
-        <div class="flex flex-col gap-3 pt-1 pr-2 pb-2">
-          <app-stop-notes [stop]="stop" />
-          <app-stop-links [stop]="stop" />
-        </div>
+        <!-- Rebuilt for another trip, even one with the same stop ids: no typing carries over. -->
+        @for (id of [tripId()]; track id) {
+          <div class="flex flex-col gap-3 pt-1 pr-2 pb-2">
+            <app-stop-notes [stop]="stop" />
+            <app-stop-links [stop]="stop" />
+          </div>
+        }
       }
     }
   `,
@@ -39,6 +42,7 @@ export class StopDetails {
   protected readonly stop = computed(() =>
     this.store.trip()?.stops.find((stop) => stop.id === this.stopId()),
   );
+  protected readonly tripId = computed(() => this.store.trip()?.id);
   protected readonly open = signal(false);
 
   protected readonly summary = computed(() => {

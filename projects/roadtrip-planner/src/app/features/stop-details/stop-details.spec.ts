@@ -45,11 +45,14 @@ describe('StopDetails', () => {
 
   function type(field: HTMLInputElement | HTMLTextAreaElement, value: string) {
     field.value = value;
-    field.dispatchEvent(new Event('input'));
+    field.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
   const inputs = (element: HTMLElement) => [...element.querySelectorAll('input')];
-  const leave = (field: Element) => field.dispatchEvent(new Event('blur'));
+  const leave = (field: Element) => {
+    field.dispatchEvent(new Event('blur'));
+    field.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+  };
 
   it('saves a note when the field is left, not on each keystroke', async () => {
     const { fixture, element, stop } = await render();
@@ -101,12 +104,48 @@ describe('StopDetails', () => {
     await fixture.whenStable();
     expect(stop().visitMinutes).toBe(90);
     expect(element.querySelector('[role=alert]')!.textContent).toContain('Enter a duration');
+    expect(minutes.getAttribute('aria-invalid')).toBe('true');
+    expect(minutes.getAttribute('aria-describedby')).toBe(
+      element.querySelector('[role=alert]')!.id,
+    );
+    expect(hours.getAttribute('aria-invalid')).toBeNull();
 
     type(hours, '');
     type(minutes, '');
     leave(minutes);
     await fixture.whenStable();
     expect(stop().visitMinutes).toBe(0);
+  });
+
+  it('keeps the duration as typed while focus moves between its fields', async () => {
+    const { fixture, element, stop } = await render();
+    await click(fixture, 'Details');
+    const [hours, minutes] = inputs(element);
+    type(hours, '1.5');
+    hours.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: minutes }));
+    await fixture.whenStable();
+    expect([hours.value, minutes.value]).toEqual(['1.5', '']);
+    type(minutes, '10');
+    leave(minutes);
+    await fixture.whenStable();
+    expect(stop().visitMinutes).toBe(100);
+    expect([hours.value, minutes.value]).toEqual(['1', '40']);
+  });
+
+  it('carries no typing or open form to another trip with the same stop ids', async () => {
+    const { store, fixture, element, stop } = await render();
+    await click(fixture, 'Details');
+    await click(fixture, 'Add a link');
+    const copy = await store.exportTrip(store.trip()!.id);
+    const original = stop().id;
+    type(element.querySelector('textarea')!, 'for the first trip');
+    await store.importTrip(copy);
+    await fixture.whenStable();
+    expect(stop().id).toBe(original);
+    expect(element.querySelector('form')).toBeNull();
+    expect(element.querySelector('textarea')!.value).toBe('');
+    await new Promise((resolve) => setTimeout(resolve, 650));
+    expect(stop().note).toBe('');
   });
 
   it('adds, edits and removes links, showing each domain', async () => {

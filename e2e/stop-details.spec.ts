@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test';
 import { expect, expectNoAxeViolations, test } from './fixtures';
 import { stubServices } from './stubs';
 
@@ -63,4 +64,87 @@ test('keeps a note, visit duration and reference links for a stop', async ({ pag
   await page.getByRole('button', { name: 'Remove Moab' }).click();
   await expect(page.locator('app-stop-details')).toHaveCount(0);
   expect(errors).toEqual([]);
+});
+
+async function openDetails(page: Page) {
+  await page.getByRole('button', { name: 'Details for Moab' }).click();
+  return {
+    note: page.getByRole('textbox', { name: 'Note' }),
+    hours: page.getByRole('spinbutton', { name: 'Hours' }),
+    minutes: page.getByRole('spinbutton', { name: 'Minutes' }),
+    summary: page.locator('app-stop-details .summary'),
+  };
+}
+
+async function addMoab(page: Page) {
+  await stubServices(page);
+  await page.goto('/');
+  await page.getByRole('combobox', { name: 'Add a stop by name' }).fill('Moab');
+  await page.getByRole('option', { name: 'Moab' }).click();
+  return openDetails(page);
+}
+
+test('keeps what was typed just before a reload', async ({ page }) => {
+  const { note, minutes } = await addMoab(page);
+  await note.pressSequentially('typed, then reloaded');
+  await expect(note).toBeFocused();
+  await page.reload();
+  const reopened = await openDetails(page);
+  await expect(reopened.note).toHaveValue('typed, then reloaded');
+
+  await reopened.minutes.pressSequentially('45');
+  await page.reload();
+  await openDetails(page);
+  await expect(minutes).toHaveValue('45');
+});
+
+test('takes the visit duration as typed from the keyboard', async ({ page }) => {
+  const { note, hours, minutes, summary } = await addMoab(page);
+  // Longer than the pause after which typing is saved.
+  const pause = () => page.waitForTimeout(700);
+  const retype = async (field: typeof hours, keys: string) => {
+    await field.focus();
+    await field.press('ControlOrMeta+a');
+    await field.press('Delete');
+    await field.pressSequentially(keys);
+  };
+
+  await hours.pressSequentially('1.5');
+  await page.keyboard.press('Tab');
+  await expect(minutes).toBeFocused();
+  await pause();
+  await page.keyboard.type('10');
+  await note.focus();
+  await expect(summary).toHaveText('Visit 1 h 40 min');
+  await expect(hours).toHaveValue('1');
+  await expect(minutes).toHaveValue('40');
+
+  // Text that is not a number keeps the stored duration, and says so.
+  for (const typo of ['2-', '1e']) {
+    await retype(hours, '3');
+    await pause();
+    await retype(hours, typo);
+    await note.focus();
+    await pause();
+    await expect(summary).toHaveText('Visit 3 h 40 min');
+    await expect(hours).toHaveAttribute('aria-invalid', 'true');
+    await expect(hours).toHaveAccessibleDescription(/Enter a duration/);
+  }
+  await expectNoAxeViolations(page);
+
+  // From empty, where the typo changes no value.
+  await retype(hours, '');
+  await retype(minutes, '');
+  await note.focus();
+  await expect(summary).toHaveText('');
+  for (const typo of ['-', 'e']) {
+    await retype(minutes, typo);
+    await note.focus();
+    await expect(minutes).toHaveAttribute('aria-invalid', 'true');
+    await expect(summary).toHaveText('');
+  }
+  await retype(minutes, '5');
+  await note.focus();
+  await expect(minutes).not.toHaveAttribute('aria-invalid');
+  await expect(summary).toHaveText('Visit 5 min');
 });
