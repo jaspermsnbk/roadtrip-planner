@@ -32,7 +32,7 @@ One branch and git worktree per ticket. A worker implements it; a separate revie
 | T14 | Vehicle profile and range (v2) | F7 | v1 | in progress |
 | T15 | EV charging (v2) | F8 | T14 | todo |
 | T16 | Co-editing (v2) | F11 | T11 | in progress |
-| T17 | GPX/KML import (v2) | F12 | v1 | in progress |
+| T17 | GPX/KML import (v2) | F12 | v1 | done |
 | T18 | Typical traffic (v2, tier unconfirmed) | F14 | T05, T11 | todo |
 | T19 | Offline access (v2) | F16 | T12 | todo |
 

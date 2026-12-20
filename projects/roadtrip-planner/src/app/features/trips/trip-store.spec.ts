@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { TripDataError, createTrip, serializeTripFile } from '@roadtrip/core';
+import { TripDataError, createStop, createTrip, serializeTripFile } from '@roadtrip/core';
 import { IDBFactory } from 'fake-indexeddb';
 import 'fake-indexeddb/auto';
 import { StorageError, TripStorage } from './trip-storage';
@@ -115,6 +115,23 @@ describe('TripStore', () => {
 
     store = await reload();
     expect(store.trips()).toHaveLength(1);
+  });
+
+  it('adds a trip from outside as a new one, with all its stops', async () => {
+    let store = await load();
+    const source = createTrip({
+      now: new Date().toISOString(),
+      name: 'Imported',
+      stops: ['A', 'B', 'C'].map((name) => createStop({ name, location })),
+    });
+
+    const id = await store.addTrip(source);
+    expect(id).not.toBe(source.id);
+    await expect(store.addTrip({ ...source, name: '' })).rejects.toThrow(TripDataError);
+
+    store = await reload();
+    expect(stopNames(store)).toEqual(['A', 'B', 'C']);
+    expect(store.trips()).toHaveLength(2);
   });
 
   it('imports an exported trip as a new one', async () => {
