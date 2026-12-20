@@ -36,7 +36,8 @@ let down = false;
 const replaced = new Map<string, string>();
 
 test.use({ serviceWorkers: 'allow' });
-test.describe.configure({ mode: 'serial' });
+// Each test installs the whole app, some several times over.
+test.describe.configure({ mode: 'serial', timeout: 90_000 });
 // One build is enough: nothing here depends on the screen size.
 test.skip(({ isMobile }) => isMobile, 'covered on desktop');
 
@@ -80,8 +81,11 @@ test.beforeEach(() => {
   replaced.clear();
 });
 
+/** Longer than the default: the map draws in software, beside the other workers. */
 const mapReady = (page: Page) =>
-  expect(page.locator('app-trip-map')).toHaveAttribute('data-map-state', 'ready');
+  expect(page.locator('app-trip-map')).toHaveAttribute('data-map-state', 'ready', {
+    timeout: 20_000,
+  });
 
 /** Waits until the service worker controls the page and has the whole app. */
 async function install(page: Page): Promise<void> {
