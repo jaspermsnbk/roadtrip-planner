@@ -119,6 +119,8 @@ Use `<app-panel heading="...">` for the side-panel section.
 
 The T04 wrappers are on native elements, like `dialog`, to keep `CommonModule` out of the bundle: `Autocomplete<T>` (`[(query)]`, `options`, `optionLabel`, `status`, `(selected)`), `Toggle` (`[(checked)]`), `InputNumber` (`[(value)]`, `number | null`) and `Select` (`[(value)]`, `options` of `{ value, label }`). The last three also work with `[formField]`, and emit `touch` on blur. None needs a theme beyond `inputtext`.
 
+`TimeInput` (`ui/time-input.ts`, T05; `[(value)]` as `HH:MM`, '' while unfinished) uses the `inputtext` theme.
+
 A wrapper not listed is named after the ticket's need (`ui/date-picker.ts`); tell the orchestrator so parallel tickets do not duplicate it.
 
 **A second map (T10).** `TripMap` and its layers belong to the planner and read planner state. The share page gets its own `features/share/share-map.ts` with its own `<mgl-map>` (after `loadMapStyles()`; style from `RUNTIME_CONFIG`, `MAP_ATTRIBUTION` from `app/map`) and its own `share-map-layers.ts`, fed by inputs from the decoded trip. Provide `MapContext` there if layers need it.
@@ -137,6 +139,18 @@ A wrapper not listed is named after the ticket's need (`ui/date-picker.ts`); tel
 It re-routes only when stop positions, their order or `roundTrip` change, after 250 ms of quiet, and aborts stale requests. A 429 is retried by `retryRateLimited` in the routing and geocoding provider factories. Distances and durations are formatted with `route-builder/format.ts`.
 
 **The stop list.** `route-builder/stop-list*.ts` belong to T04: T05 fills `StopSchedule` (day breaks, arrival times, overnight controls) and T06 fills `StopDetails`, so neither edits the list. Each is created once per stop, so keep them light and put trip-wide computation in a shared service. A row is cloned while dragged, so it must not depend on unique ids inside the clone. To add a stop from elsewhere (T08), call `TripStore.addStop(init, index?)`; the list, map and route follow.
+
+## Daily schedule
+
+Core `scheduleTrip({ stops, legs, settings })` (`schedule/`) splits a routed trip into `days`. It is pure; use it from T07 (per-day costs) and T18 (pass legs with adjusted `durationSeconds`).
+
+- `legs[i]` starts at `stops[i]`, as in `RouteResult`. It returns no days for fewer than two stops or legs that do not match.
+- A day ends at a stop marked `overnight`, where driving reaches `maxDriveMinutesPerDay`, or at a stop whose visit runs past the next day's start (`night.longVisit`). Visits move the clock, not the drive total; one at the start delays day 1. A chosen night up to `OVERNIGHT_GRACE_SECONDS` (2 h) past the limit is driven to, and the day reports `overLimitSeconds`.
+- Each `Day` has `driveSeconds`, `distanceMeters`, `startMinutes`, `arrivalMinutes` (minutes after 00:00 of the first day), `dayOffset`, `date`, `visits` and `night` (null on the last day). A stop slept at is in the day it ends. A night with `stopId: null` is a suggestion, partway along `legs[night.legIndex]`; it has no stop and so no stop costs.
+- `dayWaypoints(stops, schedule)` gives the stops and suggested nights with the day ends `navigationLinks` takes. The cost panel passes cumulative `distanceMeters` to `estimateCosts` as `dayEndsMeters`.
+- `pointAlongLeg`, `locateDriveTime` and `nearestRoutePoint` convert between drive time and places on the route.
+
+In the app, `ScheduleState.schedule()` (`features/daily-legs/schedule-state.ts`, root, lazy code only) is the open trip's schedule, or null. While a changed route loads it keeps the previous one, with `stale()` true. A kept or moved night is an ordinary stop with `overnight: true`, named "Overnight near ...".
 
 ## Initial bundle
 

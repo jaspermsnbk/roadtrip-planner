@@ -40,7 +40,10 @@ test('hands a route off to navigation apps, files and paper', async ({ page }) =
 
   await page.getByRole('link', { name: 'Printable itinerary' }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Untitled trip' })).toBeVisible();
-  await expect(page.getByRole('heading', { level: 2 })).toHaveText(['Denver', 'Moab']);
+  await expect(page.getByRole('heading', { level: 2 })).toHaveText(['Days', 'Denver', 'Moab']);
+  await expect(page.getByRole('list', { name: 'Days' })).toContainText(
+    'Day 1: 100 mi, 1 h driving',
+  );
   await expect(page.locator('app-print-page')).toContainText('Drive to Moab: 100 mi, 1 h');
   const overflow = await page.evaluate(() => document.body.scrollWidth - window.innerWidth);
   expect(overflow).toBeLessThanOrEqual(0);

@@ -14,7 +14,14 @@ export default defineConfig({
     channel: 'chrome',
     trace: 'retain-on-failure',
     // Software WebGL, so the map renders headless.
-    launchOptions: { args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] },
+    launchOptions: {
+      args: [
+        '--use-angle=swiftshader',
+        '--enable-unsafe-swiftshader',
+        // Second line of defense behind e2e/fixtures.ts: no name but localhost resolves.
+        '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost',
+      ],
+    },
   },
   projects: [
     { name: 'desktop', use: { viewport: { width: 1280, height: 800 } } },

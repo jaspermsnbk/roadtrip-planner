@@ -1,2 +1,4 @@
-// Owned by T05. Export the module’s public API from here.
-export {};
+/** The daily-leg scheduler. See `scheduleTrip`. */
+export * from './geometry';
+export * from './schedule';
+export * from './waypoints';
