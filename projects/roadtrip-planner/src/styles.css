@@ -29,3 +29,24 @@
 .cdk-drop-list-dragging .cdk-drag:not(.cdk-drag-placeholder) {
   transition: transform 150ms;
 }
+
+/* Paper: drop the app chrome, and let the page flow past one screen. */
+@media print {
+  html,
+  body {
+    height: auto;
+  }
+
+  app-root {
+    display: block;
+    height: auto;
+  }
+
+  app-root > header {
+    display: none;
+  }
+
+  app-root > main {
+    overflow: visible;
+  }
+}

@@ -1,0 +1,115 @@
+import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
+import { createStop, createTrip, toGpx, toKml } from '@roadtrip/core';
+import { DENVER, MOAB, VEGAS, setUp } from '../route-builder/test-setup.spec-helper';
+import { HandoffPanel } from './handoff-panel';
+import PrintPage from './print-page';
+
+const links = (element: HTMLElement) =>
+  [...element.querySelectorAll<HTMLAnchorElement>('a[target="_blank"]')].map((a) =>
+    a.textContent!.trim(),
+  );
+
+describe('export files', () => {
+  it.each([
+    ['GPX', toGpx],
+    ['KML', toKml],
+  ])('%s parses as XML and gives hostile text back unchanged', (_, build) => {
+    const name = `<script>&amp; "x" 'y' ]]> 🚗`;
+    const location = { lng: 1, lat: 2 };
+    const trip = createTrip({
+      now: '2026-01-01T00:00:00Z',
+      name,
+      stops: [
+        createStop({ name, location, links: [{ id: 'l', url: 'https://a.test/?"<&' }] }),
+        createStop({ name: 'b\u0001c', location }),
+      ],
+    });
+
+    const xml = new DOMParser().parseFromString(
+      build(trip, { geometry: [[1, 2]] }),
+      'application/xml',
+    );
+
+    expect(xml.getElementsByTagName('parsererror')).toHaveLength(0);
+    const names = [...xml.getElementsByTagName('name')].map((node) => node.textContent);
+    expect(names).toContain(name);
+    expect(names).toContain('bc');
+    expect(xml.getElementsByTagName('script')).toHaveLength(0);
+  });
+});
+
+describe('HandoffPanel', () => {
+  async function render() {
+    TestBed.configureTestingModule({ providers: [provideRouter([])] });
+    const { store } = await setUp();
+    const fixture = TestBed.createComponent(HandoffPanel);
+    const element: HTMLElement = fixture.nativeElement;
+    await fixture.whenStable();
+    return { store, fixture, element };
+  }
+
+  it('asks for stops before offering directions or files', async () => {
+    const { element } = await render();
+
+    expect(element.textContent).toContain('Add at least two stops');
+    expect(links(element)).toEqual([]);
+    expect(element.textContent).not.toContain('Download GPX');
+  });
+
+  it('links each day in both apps, split at overnight stops', async () => {
+    const { store, fixture, element } = await render();
+    store.addStop(DENVER);
+    store.addStop({ ...MOAB, overnight: true });
+    store.addStop(VEGAS);
+    await fixture.whenStable();
+
+    expect(links(element).map((text) => text.replace(/\s+/g, ' '))).toEqual(
+      ['Google Maps', 'Apple Maps'].flatMap((app) => [
+        `Day 1: Denver to Moab in ${app} (opens in a new tab)`,
+        `Day 2: Moab to Las Vegas in ${app} (opens in a new tab)`,
+      ]),
+    );
+    expect(element.querySelector('a[href="/print"]')).not.toBeNull();
+  });
+
+  it('splits Google links further when shorter links are chosen', async () => {
+    const { store, fixture, element } = await render();
+    for (let i = 0; i < 6; i++) store.addStop(DENVER);
+    await fixture.whenStable();
+    const google = () =>
+      element.querySelectorAll('a[href^="https://www.google.com/maps/dir/"]').length;
+    expect(google()).toBe(1);
+
+    element.querySelector<HTMLInputElement>('input[role="switch"]')!.click();
+    await fixture.whenStable();
+
+    expect(google()).toBe(2);
+  });
+});
+
+describe('PrintPage', () => {
+  it('lists every stop with its details and drives', async () => {
+    TestBed.configureTestingModule({ providers: [provideRouter([])] });
+    const { store } = await setUp();
+    store.addStop({ ...DENVER, note: 'Fill up', visitMinutes: 90 });
+    store.addStop({ ...MOAB, overnight: true });
+    store.addCost(store.trip()!.stops[1].id, { category: 'lodging', amount: 120 });
+    store.updateSettings({ roundTrip: true });
+    const fixture = TestBed.createComponent(PrintPage);
+    const element: HTMLElement = fixture.nativeElement;
+
+    await vi.waitFor(() => expect(element.textContent).toContain('Total drive:'), {
+      timeout: 3000,
+    });
+
+    const items = [...element.querySelectorAll('ol > li')].map((li) => li.textContent!);
+    expect(items).toHaveLength(2);
+    expect(items[0]).toContain('Fill up');
+    expect(items[0]).toContain('Time here: 1 h 30 min');
+    expect(items[0]).toContain('Drive to Moab:');
+    expect(items[1]).toContain('Overnight stay');
+    expect(items[1]).toContain('lodging: $120.00');
+    expect(items[1]).toContain('Drive to Denver:');
+  });
+});
