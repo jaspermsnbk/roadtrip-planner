@@ -13,6 +13,8 @@ export default defineConfig({
     baseURL: `http://localhost:${port}`,
     channel: 'chrome',
     trace: 'retain-on-failure',
+    // Playwright's routes miss what a service worker fetches. `pwa.spec.ts` allows it again.
+    serviceWorkers: 'block',
     // Software WebGL, so the map renders headless.
     launchOptions: {
       args: [

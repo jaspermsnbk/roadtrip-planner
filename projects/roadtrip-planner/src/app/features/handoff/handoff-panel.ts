@@ -1,5 +1,5 @@
 import { DOCUMENT } from '@angular/common';
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, inject, linkedSignal, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import {
   GOOGLE_MAPS_MAX_WAYPOINTS,
@@ -44,7 +44,7 @@ interface AppLinks {
                   @for (link of group.links; track $index) {
                     <li>
                       <a
-                        class="text-primary inline-block py-1 break-words underline"
+                        class="text-primary inline-block py-1 wrap-anywhere underline"
                         target="_blank"
                         rel="noopener noreferrer"
                         [href]="link.url"
@@ -100,7 +100,11 @@ export class HandoffPanel {
   protected readonly short = signal(
     this.document.defaultView?.matchMedia?.('(pointer: coarse)').matches ?? false,
   );
-  protected readonly message = signal('');
+  /** Cleared by any change to the trip: what was downloaded no longer matches it. */
+  protected readonly message = linkedSignal<Trip | null, string>({
+    source: this.store.trip,
+    computation: () => '',
+  });
 
   protected readonly apps = computed<readonly AppLinks[]>(() => {
     const trip = this.store.trip();

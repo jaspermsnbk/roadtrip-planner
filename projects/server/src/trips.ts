@@ -86,11 +86,15 @@ export class Planner {
   private readonly gate = new Gate(2);
 
   constructor(
-    private readonly config: Pick<ServerConfig, 'routingUrl' | 'maxApiRouteKm'>,
+    private readonly config: Pick<
+      ServerConfig,
+      'routingUrl' | 'maxApiRouteKm' | 'maxRoutingSeconds'
+    >,
     private readonly upstream: Upstream,
   ) {}
 
-  async plan(trip: Trip): Promise<Itinerary> {
+  /** `client` aborts when whoever asked has gone, which stops the routing. */
+  async plan(trip: Trip, client?: AbortSignal): Promise<Itinerary> {
     if (trip.stops.length < 2) return { route: null, schedule: null };
     if (!this.config.routingUrl) {
       throw new ApiError(503, 'routing-not-configured', 'This server has no routing service.');
@@ -108,10 +112,18 @@ export class Planner {
         `This server routes trips of at most ${this.config.maxApiRouteKm} km.`,
       );
     }
-    return this.gate.run(() => this.route(trip));
+    // One deadline for all of it: the wait for a turn and every request.
+    const deadline = AbortSignal.timeout(this.config.maxRoutingSeconds * 1000);
+    const signal = client ? AbortSignal.any([deadline, client]) : deadline;
+    try {
+      return await this.gate.run(() => this.route(trip, signal), signal);
+    } catch (error) {
+      if (!signal.aborted) throw error;
+      throw new ApiError(504, 'routing-timeout', 'Routing this trip took too long.');
+    }
   }
 
-  private async route(trip: Trip): Promise<Itinerary> {
+  private async route(trip: Trip, signal: AbortSignal): Promise<Itinerary> {
     let requests = 0;
     let bytes = 0;
     const tooLarge = () =>
@@ -131,10 +143,13 @@ export class Planner {
     });
     let route: RouteResult;
     try {
-      route = await routing.route({
-        waypoints: trip.stops.map((stop) => stop.location),
-        roundTrip: trip.settings.roundTrip,
-      });
+      route = await routing.route(
+        {
+          waypoints: trip.stops.map((stop) => stop.location),
+          roundTrip: trip.settings.roundTrip,
+        },
+        { signal },
+      );
     } catch (error) {
       throw routingError(error);
     }
@@ -150,8 +165,12 @@ export class Planner {
   }
 }
 
-export async function costOfTrip(trip: Trip, planner: Planner): Promise<CostEstimate> {
-  const { route, schedule } = await planner.plan(trip);
+export async function costOfTrip(
+  trip: Trip,
+  planner: Planner,
+  client?: AbortSignal,
+): Promise<CostEstimate> {
+  const { route, schedule } = await planner.plan(trip, client);
   let meters = 0;
   return estimateTripCost(
     trip,

@@ -1,0 +1,208 @@
+/**
+ * The service worker exists only in a production build, so this builds one and serves it itself.
+ * Playwright's routes do not reach what a service worker fetches, so this server hands out a blank
+ * map style of its own: nothing here may ask for OpenStreetMap tiles.
+ */
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { extname, join } from 'node:path';
+import type { Page } from '@playwright/test';
+import { expect, expectNoAxeViolations, test } from './fixtures';
+
+const TYPES: Record<string, string> = {
+  '.css': 'text/css',
+  '.html': 'text/html',
+  '.ico': 'image/x-icon',
+  '.js': 'text/javascript',
+  '.json': 'application/json',
+  '.mjs': 'text/javascript',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.webmanifest': 'application/manifest+json',
+};
+const BLANK_STYLE = JSON.stringify({ version: 8, sources: {}, layers: [] });
+
+let directory: string;
+let server: Server;
+let address: string;
+/** Stands for no network: every connection is dropped. */
+let down = false;
+/** Files served in place of the built ones. */
+const replaced = new Map<string, string>();
+
+test.use({ serviceWorkers: 'allow' });
+// Each test installs the whole app, some several times over.
+test.describe.configure({ mode: 'serial', timeout: 90_000 });
+// One build is enough: nothing here depends on the screen size.
+test.skip(({ isMobile }) => isMobile, 'covered on desktop');
+
+test.beforeAll(async () => {
+  test.setTimeout(240_000);
+  directory = mkdtempSync(join(tmpdir(), 'roadtrip-pwa-'));
+  execFileSync('pnpm', ['exec', 'ng', 'build', '--output-path', directory], { timeout: 180_000 });
+  const root = join(directory, 'browser');
+  server = createServer(async (request, response) => {
+    if (down) {
+      request.socket.destroy();
+      return;
+    }
+    const { pathname } = new URL(request.url!, 'http://localhost');
+    const file = extname(pathname) ? pathname.slice(1) : 'index.html';
+    try {
+      const body =
+        replaced.get(file) ??
+        (file === 'map-style.json' ? BLANK_STYLE : await readFile(join(root, file)));
+      response.writeHead(200, {
+        'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream',
+        'Cache-Control': 'no-cache',
+      });
+      response.end(body);
+    } catch {
+      response.writeHead(404).end();
+    }
+  });
+  await new Promise<void>((done) => server.listen(0, done));
+  address = `http://localhost:${(server.address() as AddressInfo).port}`;
+});
+
+test.afterAll(() => {
+  server?.closeAllConnections();
+  server?.close();
+  if (directory) rmSync(directory, { recursive: true, force: true });
+});
+
+test.beforeEach(() => {
+  down = false;
+  replaced.clear();
+});
+
+/** Longer than the default: the map draws in software, beside the other workers. */
+const mapReady = (page: Page) =>
+  expect(page.locator('app-trip-map')).toHaveAttribute('data-map-state', 'ready', {
+    timeout: 20_000,
+  });
+
+/** Waits until the service worker controls the page and has the whole app. */
+async function install(page: Page): Promise<void> {
+  const { assetGroups } = JSON.parse(
+    await readFile(join(directory, 'browser', 'ngsw.json'), 'utf8'),
+  ) as { assetGroups: { urls: string[] }[] };
+  await page.goto(address);
+  await mapReady(page);
+  await page.waitForFunction(
+    async (urls) =>
+      !!navigator.serviceWorker.controller &&
+      (await Promise.all(urls.map((url) => caches.match(url, { ignoreSearch: true })))).every(
+        Boolean,
+      ),
+    assetGroups.flatMap(({ urls }) => urls),
+    { timeout: 30_000 },
+  );
+  // Once more under its control, which keeps the settings files.
+  await page.reload();
+  await mapReady(page);
+}
+
+const cached = (page: Page) =>
+  page.evaluate(async () => {
+    const names = await caches.keys();
+    const requests = await Promise.all(names.map(async (name) => (await caches.open(name)).keys()));
+    return requests.flat().map(({ url }) => url);
+  });
+
+test('can be installed', async ({ page, context }) => {
+  await install(page);
+  const session = await context.newCDPSession(page);
+  const manifest = await session.send('Page.getAppManifest');
+  expect(manifest.errors).toEqual([]);
+  const { installabilityErrors } = await session.send('Page.getInstallabilityErrors');
+  // Test contexts keep nothing, like a private window.
+  expect(installabilityErrors.filter(({ errorId }) => errorId !== 'in-incognito')).toEqual([]);
+});
+
+test('opens without a network, map included', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await install(page);
+
+  down = true;
+  await page.reload();
+  await mapReady(page);
+  await expect(page.getByRole('heading', { name: 'Route' })).toBeVisible();
+  // MapLibre's unhashed stylesheet, asked for with a version query, came from the cache.
+  await expect(page.locator('.maplibregl-ctrl-bottom-right')).toHaveCSS('position', 'absolute');
+  await page.goto(`${address}/trips`);
+  await expect(page.getByRole('heading', { name: 'Trips', level: 1 })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('takes a changed config.json at once, and keeps a copy', async ({ page }) => {
+  await install(page);
+
+  // As the self-hosted stack does: its own config.json, pointing at its own map style.
+  replaced.set('config.json', JSON.stringify({ mapStyleUrl: 'deploy/map-style.json' }));
+  replaced.set('deploy/map-style.json', BLANK_STYLE);
+  const style = page.waitForRequest(`${address}/deploy/map-style.json`);
+  await page.reload();
+  await style;
+  await mapReady(page);
+
+  down = true;
+  const again = page.waitForRequest(`${address}/deploy/map-style.json`);
+  await page.reload();
+  await again;
+  await mapReady(page);
+});
+
+test('leaves other origins, the server and tiles alone', async ({ page, context }) => {
+  await install(page);
+  // A route sees a request only if no service worker has taken it up.
+  await context.route('https://elsewhere.invalid/**', (route) =>
+    route.fulfill({ body: 'routed', headers: { 'Access-Control-Allow-Origin': '*' } }),
+  );
+  const answer = await page.evaluate(async () =>
+    (await fetch('https://elsewhere.invalid/tile.png')).text(),
+  );
+  expect(answer).toBe('routed');
+  replaced.set('tiles/0.png', 'tile');
+  replaced.set('server/data.json', '{}');
+  await page.evaluate(async () => {
+    await fetch('tiles/0.png');
+    await fetch('server/data.json');
+  });
+  const urls = await cached(page);
+  expect(urls.filter((url) => !url.startsWith(address))).toEqual([]);
+  expect(urls.filter((url) => /\/(tiles|server)\//.test(url))).toEqual([]);
+  // Nor is a page there answered with the app.
+  replaced.set('server/index.html', '');
+  const response = await page.goto(`${address}/server/health`);
+  expect(response!.fromServiceWorker()).toBe(false);
+});
+
+test('offers a new version and takes it on reload', async ({ page }) => {
+  await install(page);
+  const built = (name: string) => readFile(join(directory, 'browser', name), 'utf8');
+  const index = (await built('index.html')).replace('<title>', '<title>New ');
+  const manifest = JSON.parse(await built('ngsw.json')) as { hashTable: Record<string, string> };
+  manifest.hashTable['/index.html'] = createHash('sha1').update(index).digest('hex');
+  replaced.set('index.html', index);
+  replaced.set('ngsw.json', JSON.stringify(manifest));
+
+  // What `SwUpdate.checkForUpdate` sends.
+  await page.evaluate(() =>
+    navigator.serviceWorker.controller!.postMessage({ action: 'CHECK_FOR_UPDATES', nonce: 1 }),
+  );
+  const reload = page.getByRole('button', { name: 'Reload' });
+  await expect(reload).toBeVisible({ timeout: 30_000 });
+  await expectNoAxeViolations(page);
+  const loaded = page.waitForEvent('load');
+  await reload.click();
+  await loaded;
+  await mapReady(page);
+  await expect(reload).toBeHidden();
+});

@@ -1,6 +1,7 @@
 import { Component, computed, effect, inject, untracked } from '@angular/core';
 import { GeoJSONSourceComponent, LayerComponent, MarkerComponent } from '@maplibre/ngx-maplibre-gl';
-import type { LngLatBoundsLike, MapMouseEvent } from 'maplibre-gl';
+import type { MapMouseEvent } from 'maplibre-gl';
+import { boundsOf, inView } from '../../map/bounds';
 import { MapContext } from '../../map/map-context';
 import { TripStore } from '../trips/trip-store';
 import { RouteState } from './route-state';
@@ -130,19 +131,14 @@ export class RouteMapLayers {
       const bounds = map.getBounds();
       const points = added
         .map(({ location }) => location)
-        .filter(({ lng, lat }) => opened || !bounds.contains([lng, lat]));
+        .filter((location) => opened || !inView(bounds, location));
       if (!points.length) return;
       // A single new stop is panned to, which keeps the zoom.
       if (!opened && points.length === 1) {
         map.panTo([points[0].lng, points[0].lat]);
         return;
       }
-      const lngs = points.map(({ lng }) => lng);
-      const lats = points.map(({ lat }) => lat);
-      const box: LngLatBoundsLike = [
-        [Math.min(...lngs), Math.min(...lats)],
-        [Math.max(...lngs), Math.max(...lats)],
-      ];
+      const box = boundsOf(points);
       // More on the right, so that no marker ends up under the map controls.
       const padding = { top: 40, bottom: 40, left: 40, right: 72 };
       map.fitBounds(box, { padding, maxZoom: opened ? 10 : map.getZoom() });
@@ -153,7 +149,7 @@ export class RouteMapLayers {
       const location = untracked(this.state.selectedStop)?.location;
       // Panning would cut short a fit that is under way.
       if (!map || !id || !location || map.isMoving()) return;
-      if (!map.getBounds().contains([location.lng, location.lat])) {
+      if (!inView(map.getBounds(), location)) {
         map.panTo([location.lng, location.lat]);
       }
     });

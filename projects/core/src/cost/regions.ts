@@ -177,8 +177,10 @@ const OUTLINES: readonly (readonly [FuelRegion, readonly Position[]])[] = [
       [-87.5, 30.25],
       [-85.5, 29.5],
       [-84, 29.5],
-      [-83, 28.5],
-      [-82.3, 26.5],
+      // Kept offshore of the barrier islands.
+      [-83.1, 28.5],
+      [-82.95, 27.5],
+      [-82.35, 26.3],
       [-82.2, 24.4],
       [-80, 24.8],
       [-79.9, 26],

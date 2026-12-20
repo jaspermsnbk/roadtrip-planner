@@ -1,4 +1,4 @@
-import { DestroyRef, Service, inject, signal } from '@angular/core';
+import { DOCUMENT, DestroyRef, Service, effect, inject, signal } from '@angular/core';
 import {
   TripDataError,
   createId,
@@ -112,6 +112,7 @@ export class TripStore {
         'Your trips could not be opened. Check that this browser allows sites to store data.',
       );
     });
+    this.warnBeforeLeaving();
     inject(DestroyRef).onDestroy(() => {
       this.storage.dispose();
       void this.current?.close();
@@ -325,6 +326,20 @@ export class TripStore {
     });
   }
 
+  /**
+   * Has the browser ask before a reload or close would lose a change. Listening only then keeps the
+   * page eligible for the back/forward cache the rest of the time.
+   */
+  private warnBeforeLeaving(): void {
+    const view = inject(DOCUMENT).defaultView;
+    effect((onCleanup) => {
+      if (!view || !this.unsaved()) return;
+      const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+      view.addEventListener('beforeunload', warn);
+      onCleanup(() => view.removeEventListener('beforeunload', warn));
+    });
+  }
+
   private async start(): Promise<void> {
     // Asks the browser not to evict trips when space runs low. Best effort.
     void navigator.storage?.persist?.().catch(() => false);
@@ -337,14 +352,24 @@ export class TripStore {
     if (!last || !(await this.switchTo(last))) await this.openAny();
   }
 
-  /** Unlists trips whose database is gone: deleted when the list could not be updated. */
+  /**
+   * Unlists trips whose database is gone: deleted when the list could not be updated. No tombstone:
+   * if the browser's list of databases was wrong, saving the trip again lists it again.
+   */
   private async dropMissing(): Promise<void> {
     if (typeof indexedDB.databases !== 'function') return;
     // Listed first: a trip is stored before it is listed.
     const listed = [...summaries(this.requireIndex()).keys()];
-    const stored = new Set((await indexedDB.databases()).map(({ name }) => name));
+    let databases: IDBDatabaseInfo[];
+    try {
+      databases = await indexedDB.databases();
+    } catch {
+      // Only tidying up: the trips load without it.
+      return;
+    }
+    const stored = new Set(databases.map(({ name }) => name));
     for (const id of listed) {
-      if (!stored.has(tripDb(id))) this.unlist(id);
+      if (!stored.has(tripDb(id))) summaries(this.requireIndex()).delete(id);
     }
   }
 

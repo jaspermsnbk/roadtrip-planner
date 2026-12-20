@@ -89,7 +89,11 @@ export class SharePanel {
       };
     }
     // The trip may have changed while it was being encoded.
-    if (this.store.trip() === trip) this.state.set(state);
+    this.state.set(
+      this.store.trip() === trip
+        ? state
+        : { message: 'The trip changed while the link was being made. Create it again.' },
+    );
   }
 
   protected async copy(link: NonNullable<ShareState['link']>): Promise<void> {

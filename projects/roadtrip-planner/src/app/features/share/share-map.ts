@@ -8,6 +8,7 @@ import type { Stop } from '@roadtrip/core';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import { RUNTIME_CONFIG } from '../../config/runtime-config';
 import { MAP_ATTRIBUTION } from '../../map/attribution';
+import { boundsOf } from '../../map/bounds';
 import { loadMapStyles } from '../../map/map-styles';
 import { ShareMapLayers } from './share-map-layers';
 
@@ -58,13 +59,8 @@ export class ShareMap {
       const map = this.map();
       const points = this.stops().map(({ location }) => location);
       if (!map || !points.length) return;
-      const lngs = points.map(({ lng }) => lng);
-      const lats = points.map(({ lat }) => lat);
       map.fitBounds(
-        [
-          [Math.min(...lngs), Math.min(...lats)],
-          [Math.max(...lngs), Math.max(...lats)],
-        ],
+        boundsOf(points),
         // More on the right, so that no marker ends up under the map controls.
         { padding: { top: 40, bottom: 40, left: 40, right: 72 }, maxZoom: 10, animate: false },
       );

@@ -9,7 +9,7 @@ Requires Node 24 and pnpm (and Google Chrome for end-to-end tests).
 ```bash
 pnpm install
 pnpm start       # http://localhost:4200
-pnpm build       # static SPA in dist/roadtrip-planner/browser
+pnpm build       # static, installable SPA in dist/roadtrip-planner/browser
 pnpm test        # web app unit tests
 pnpm test:core   # core library type-check and tests
 pnpm test:server # optional server type-check and tests
@@ -73,7 +73,7 @@ Large regions need a lot of disk, memory and build time. For the whole planet, P
 If you use another web server, copy what [`deploy/nginx.conf.template`](deploy/nginx.conf.template) does:
 
 - Only files with a content hash in their name (`main-*.js`, `chunk-*.js`, `styles-*.css`, `media/`) may be cached for good (`immutable`).
-- Everything else must be revalidated (`Cache-Control: no-cache`): `index.html`, `config.json`, the map style, `maplibre.css`, the `maplibre-gl-*.mjs` worker files, the web manifest and any service worker files (`ngsw-worker.js`, `ngsw.json`). A service worker must also not serve a stale `config.json`.
+- Everything else must be revalidated (`Cache-Control: no-cache`): `index.html`, `config.json`, the map style, `maplibre.css`, the `maplibre-gl-*.mjs` worker files, the web manifest and the service worker files (`sw.js`, `ngsw-worker.js`, `ngsw.json`). The service worker fetches `config.json` and the map style from the network first, so edits to them reach installed apps.
 - Serve `.mjs` as `text/javascript`, answer unknown paths with `index.html`, and answer missing files with 404.
 
 ## Basemap

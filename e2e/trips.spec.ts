@@ -94,8 +94,17 @@ test('exports a trip file, imports it back and rejects a bad one', async ({ page
 });
 
 test('says so when the browser stops saving changes', async ({ page }) => {
+  // Loads the planner too, and its map draws in software.
+  test.slow();
+  const dialogs: string[] = [];
+  page.on('dialog', (dialog) => {
+    dialogs.push(dialog.type());
+    void dialog.accept();
+  });
   // Every write is aborted once the flag is set.
   await page.addInitScript(() => {
+    // Cleared by the next page itself: cleared any earlier, the old page's retry could still save.
+    if (location.search === '?healthy') localStorage.removeItem('fail');
     const add = IDBObjectStore.prototype.add;
     IDBObjectStore.prototype.add = function (...args) {
       const request = add.apply(this, args);
@@ -145,7 +154,8 @@ test('says so when the browser stops saving changes', async ({ page }) => {
   await page.getByRole('link', { name: 'Planner' }).click();
   await expect(banner).toBeVisible();
 
-  await page.evaluate(() => localStorage.removeItem('fail'));
-  await page.goto('/trips');
+  await page.goto('/trips?healthy');
   await expect(names(page)).toHaveText(['Untitled trip']);
+  // The browser was asked to hold the page while the rename was unsaved.
+  expect(dialogs).toEqual(['beforeunload']);
 });

@@ -266,6 +266,72 @@ describe('TripStore', () => {
     expect([first, second]).not.toContain(store.trip()!.id);
   });
 
+  it('unlists a trip with no database without ruling it out for good', async () => {
+    let store = await load();
+    const first = store.trip()!.id;
+    vi.spyOn(indexedDB, 'databases').mockResolvedValueOnce([{ name: 'roadtrip:index' }]);
+    store = await reload();
+    expect(store.trips().map((t) => t.id)).not.toContain(first);
+    const index = await new TripStorage(
+      () => undefined,
+      () => undefined,
+    ).read('roadtrip:index');
+    expect([...index.getMap('deleted').keys()]).toEqual([]);
+  });
+
+  it('loads when the browser cannot list its databases', async () => {
+    let store = await load();
+    const first = store.trip()!.id;
+    vi.spyOn(indexedDB, 'databases').mockRejectedValueOnce(new Error('denied'));
+    store = await reload();
+    expect(store.error()).toBeNull();
+    expect(store.trip()!.id).toBe(first);
+  });
+
+  it('asks before leaving only while a change is unsaved', async () => {
+    const store = await load();
+    const asks = () => {
+      TestBed.tick();
+      const event = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(asks()).toBe(false);
+
+    const failing = failWrites();
+    store.addStop({ name: 'A', location });
+    await vi.waitFor(() => expect(store.unsaved()).toBe(true));
+    expect(asks()).toBe(true);
+
+    failing.mockRestore();
+    store.addStop({ name: 'B', location });
+    await vi.waitFor(() => expect(store.unsaved()).toBe(false));
+    expect(asks()).toBe(false);
+  });
+
+  it('commits each edit at once, so that a reload does not drop it', async () => {
+    const store = await load();
+    const commit = vi.spyOn(IDBTransaction.prototype, 'commit');
+    store.addStop({ name: 'A', location });
+    expect(commit).toHaveBeenCalled();
+  });
+
+  it('does not count a discarded document as unsaved again when a retry is under way', async () => {
+    const onUnsaved = vi.fn();
+    const storage = new TripStorage(() => undefined, onUnsaved);
+    const stored = await storage.load('roadtrip:trip:race');
+    const failing = failWrites();
+    stored.doc.getMap('meta').set('name', 'x');
+    await vi.waitFor(() => expect(onUnsaved).toHaveBeenLastCalledWith(true));
+
+    // As the retry timer would, just ahead of the delete.
+    await Promise.all([stored.flush().catch(() => undefined), stored.close(true)]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(onUnsaved).toHaveBeenLastCalledWith(false);
+    failing.mockRestore();
+    storage.dispose();
+  });
+
   it('exports while changes cannot be saved', async () => {
     let store = await load();
     const first = store.trip()!.id;

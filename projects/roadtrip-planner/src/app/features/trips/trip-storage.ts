@@ -44,7 +44,13 @@ function commit(persistence: IndexeddbPersistence, update: Uint8Array): Promise<
     const transaction = persistence.db!.transaction('updates', 'readwrite');
     transaction.oncomplete = () => resolve();
     transaction.onabort = transaction.onerror = () => reject(new StorageError());
-    transaction.objectStore('updates').add(update);
+    try {
+      transaction.objectStore('updates').add(update);
+      // Without this the commit waits for a round trip to the page, which a reload cuts short.
+      transaction.commit();
+    } catch {
+      reject(new StorageError());
+    }
   });
 }
 
@@ -151,24 +157,29 @@ export class TripStorage {
     }
 
     const token = {};
+    /** Set once the document is being thrown away: nothing about it is saved or retried after. */
+    let discarded = false;
     let pending: Promise<unknown> = Promise.resolve();
     const save = (update: Uint8Array) => {
+      if (discarded) return;
       // After a failure, later updates build on a lost one, so write the whole state.
       const whole = this.unsaved.has(token);
       const write = commit(persistence, whole ? Y.encodeStateAsUpdate(doc) : update).then(
         () => {
           if (whole) this.setSaved(token);
         },
-        () => this.setUnsaved(token, flush),
+        () => {
+          if (!discarded) this.setUnsaved(token, flush);
+        },
       );
       pending = pending.then(() => write);
     };
     const flush = async () => {
       await pending;
-      if (this.unsaved.has(token)) {
+      if (!discarded && this.unsaved.has(token)) {
         save(Y.encodeStateAsUpdate(doc));
         await pending;
-        if (this.unsaved.has(token)) throw new StorageError();
+        if (!discarded && this.unsaved.has(token)) throw new StorageError();
       }
     };
     doc.on('update', (update: Uint8Array, origin: unknown) => {
@@ -183,6 +194,7 @@ export class TripStorage {
       flush,
       close: async (discard = false) => {
         if (discard) {
+          discarded = true;
           await pending;
           this.setSaved(token);
         } else {

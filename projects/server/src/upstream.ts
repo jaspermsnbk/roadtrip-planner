@@ -44,7 +44,12 @@ export class Upstream {
     private readonly now: () => number = Date.now,
   ) {}
 
-  async request(service: ServiceName, request: UpstreamRequest): Promise<UpstreamResponse> {
+  /** `signal` is the caller giving up: it leaves the queue, or cuts its request short. */
+  async request(
+    service: ServiceName,
+    request: UpstreamRequest,
+    signal?: AbortSignal,
+  ): Promise<UpstreamResponse> {
     const key = JSON.stringify([request.method, request.url, request.body ?? '']);
     const cached = this.cached(key);
     if (cached) return cached;
@@ -54,21 +59,25 @@ export class Upstream {
       // An identical request may have been answered while this one waited.
       const answered = this.cached(key);
       if (answered) return answered;
-      const response = await this.fetch(service, request);
+      const response = await this.fetch(service, request, signal);
       if (cacheable(service, response)) this.keep(key, response, LIMITS[service].ttlMs);
       return response;
-    });
+    }, signal);
   }
 
   /** The provider adapters' view of one service. */
   adapter(service: ServiceName, received: (bytes: number) => void = () => undefined): HttpFetch {
     return async (url, init) => {
-      const { status, body, retryAfter } = await this.request(service, {
-        method: init.method === 'POST' ? 'POST' : 'GET',
-        url,
-        contentType: init.headers?.['Content-Type'],
-        body: init.body,
-      });
+      const { status, body, retryAfter } = await this.request(
+        service,
+        {
+          method: init.method === 'POST' ? 'POST' : 'GET',
+          url,
+          contentType: init.headers?.['Content-Type'],
+          body: init.body,
+        },
+        init.signal,
+      );
       received(body.length);
       return {
         ok: status >= 200 && status < 300,
@@ -82,8 +91,10 @@ export class Upstream {
   private async fetch(
     service: ServiceName,
     { method, url, contentType, body }: UpstreamRequest,
+    caller?: AbortSignal,
   ): Promise<UpstreamResponse> {
-    const signal = AbortSignal.timeout(LIMITS[service].timeoutMs);
+    const timeout = AbortSignal.timeout(LIMITS[service].timeoutMs);
+    const signal = caller ? AbortSignal.any([timeout, caller]) : timeout;
     try {
       const response = await this.send(url, {
         method,
@@ -103,7 +114,7 @@ export class Upstream {
     } catch (error) {
       if (error instanceof ApiError) throw error;
       // The cause names the upstream address, which callers need not know.
-      if (signal.aborted) {
+      if (timeout.aborted) {
         throw new ApiError(504, 'upstream-timeout', 'The service took too long to answer.');
       }
       throw new ApiError(502, 'upstream-failed', 'The service could not be reached.');
@@ -172,7 +183,9 @@ export class Gate {
 
   constructor(private readonly concurrency: number) {}
 
-  async run<T>(task: () => Promise<T>): Promise<T> {
+  /** Rejects with the reason of `signal` if it aborts before the task's turn. */
+  async run<T>(task: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    signal?.throwIfAborted();
     if (this.running < this.concurrency) {
       this.running++;
     } else {
@@ -180,7 +193,18 @@ export class Gate {
         throw new ApiError(503, 'busy', 'The server is busy. Try again shortly.', 5);
       }
       // The finishing task hands its place over.
-      await new Promise<void>((resolve) => this.waiting.push(resolve));
+      await new Promise<void>((resolve, reject) => {
+        const leave = () => {
+          this.waiting.splice(this.waiting.indexOf(turn), 1);
+          reject(signal!.reason as Error);
+        };
+        const turn = () => {
+          signal?.removeEventListener('abort', leave);
+          resolve();
+        };
+        this.waiting.push(turn);
+        signal?.addEventListener('abort', leave, { once: true });
+      });
     }
     try {
       return await task();

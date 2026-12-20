@@ -13,6 +13,8 @@
   body {
     background: var(--p-content-background, #fff);
     color: var(--p-text-color, #334155);
+    /* A long name or address wraps rather than pushing a phone screen wide. */
+    overflow-wrap: break-word;
   }
 }
 

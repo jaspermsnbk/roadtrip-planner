@@ -37,6 +37,11 @@ import { ScheduleState } from './schedule-state';
                   }
                   @if (day.night; as night) {
                     <p class="text-muted-color">{{ night.text }}</p>
+                    @if (night.longVisit) {
+                      <p class="text-muted-color" [id]="'long-visit-' + day.number">
+                        It cannot move later: the visit here runs into the next day.
+                      </p>
+                    }
                     <div class="mt-1 flex flex-wrap gap-2">
                       <button
                         type="button"
@@ -52,6 +57,9 @@ import { ScheduleState } from './schedule-state';
                         class="later border-surface min-h-8 rounded border px-2 aria-disabled:opacity-40"
                         [attr.aria-label]="'Day ' + day.number + ' overnight 30 min later'"
                         [attr.aria-disabled]="!night.later"
+                        [attr.aria-describedby]="
+                          night.longVisit ? 'long-visit-' + day.number : null
+                        "
                         (click)="state.shift(day.number, 1)"
                       >
                         30 min later
@@ -156,6 +164,7 @@ export class DailyLegsPanel {
       night: night && {
         text: this.nightText(day),
         chosen: night.chosen,
+        longVisit: night.longVisit,
         earlier: !stale && this.state.canMoveEarlier(day),
         later: !stale && this.state.canMoveLater(day),
       },

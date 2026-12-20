@@ -2,10 +2,11 @@ import { Component, ElementRef, inject, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { filter } from 'rxjs';
+import { UpdatePrompt } from './pwa/update-prompt';
 
 @Component({
   selector: 'app-root',
-  imports: [RouterLink, RouterLinkActive, RouterOutlet],
+  imports: [RouterLink, RouterLinkActive, RouterOutlet, UpdatePrompt],
   host: { class: 'flex h-dvh flex-col' },
   template: `
     <a
@@ -36,6 +37,7 @@ import { filter } from 'rxjs';
         </ul>
       </nav>
     </header>
+    <app-update-prompt class="print:hidden" />
     <main #main id="main" tabindex="-1" class="min-h-0 flex-1 overflow-y-auto">
       <router-outlet />
     </main>
