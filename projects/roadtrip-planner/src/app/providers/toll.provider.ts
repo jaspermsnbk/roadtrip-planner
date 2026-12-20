@@ -1,12 +1,11 @@
 import { InjectionToken, type Provider } from '@angular/core';
-import type { TollProvider } from '@roadtrip/core';
-import { notConfigured } from './not-configured';
+import { PerMileTollProvider, type TollProvider } from '@roadtrip/core';
 
 export const TOLL_PROVIDER = new InjectionToken<TollProvider>('TollProvider');
 
 export function provideTolls(): Provider {
   return {
     provide: TOLL_PROVIDER,
-    useFactory: () => notConfigured<TollProvider>('Toll', ['estimate']),
+    useFactory: (): TollProvider => new PerMileTollProvider(),
   };
 }

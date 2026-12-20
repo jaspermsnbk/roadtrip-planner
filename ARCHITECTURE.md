@@ -25,6 +25,10 @@ Scope is in `SPEC.md`, stack and design rules in `AGENTS.md`. This file says whe
 - Treat any trip from outside (file, link, import) as untrusted: pass it through `parseTrip` from `trip-file`. See "Trip files and validation".
 - Changing a `Trip` field affects saved and shared data: bump `TRIP_SCHEMA_VERSION` once data exists in the wild.
 
+## Costs
+
+The engine is in core `cost`: `priceRoute(route, providers)` asks the providers for each leg's fuel price and toll, and the pure `estimateCosts` adds them to the hand-entered stop costs; `estimateTripCost` does both (for T11). The breakdown is by route leg unless `dayEndsMeters` (where each day ends along the route, from the start) is given. `RegionalFuelPriceProvider` and `PerMileTollProvider` use the bundled defaults.
+
 ## Trip store
 
 `TripStore` (`app/features/trips/trip-store.ts`, `providedIn` root) is the only way features read or change saved trips. Import it from lazy code only: it brings in Yjs.
