@@ -1,18 +1,54 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test as base, type Page } from '@playwright/test';
+import { expect, test as base, type BrowserContext, type Page } from '@playwright/test';
+
+/** The default style loads live OpenStreetMap tiles; tests get a blank one in its place. */
+const BLANK_STYLE = {
+  version: 8,
+  sources: {},
+  layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#e8ece6' } }],
+};
+
+/**
+ * Keeps a context on localhost. A request for a map tile is recorded in `tiles`, since it would
+ * otherwise fail without a test noticing.
+ */
+async function isolate(context: BrowserContext, tiles: string[]): Promise<void> {
+  await context.route(
+    (url) => url.hostname !== 'localhost',
+    (route) => route.abort(),
+  );
+  await context.route('**/map-style.json', (route) => route.fulfill({ json: BLANK_STYLE }));
+  context.on('request', (request) => {
+    if (new URL(request.url()).hostname.endsWith('tile.openstreetmap.org')) {
+      tiles.push(request.url());
+    }
+  });
+}
 
 /**
  * Import `test` from here: requests leaving localhost are aborted, so no test can reach a live
- * service. Stub the ones a test needs with `page.route`.
+ * service, and a test that asks for a map tile fails. Stub the services a test needs with
+ * `page.route`. Contexts made with `browser.newContext` are covered too.
  */
-export const test = base.extend({
-  context: async ({ context }, use) => {
-    await context.route(
-      (url) => url.hostname !== 'localhost',
-      (route) => route.abort(),
-    );
-    await use(context);
-  },
+export const test = base.extend<{ isolation: void }>({
+  isolation: [
+    async ({ browser }, use) => {
+      const tiles: string[] = [];
+      const newContext = browser.newContext;
+      browser.newContext = async (options) => {
+        const context = await newContext.call(browser, options);
+        await isolate(context, tiles);
+        return context;
+      };
+      try {
+        await use();
+      } finally {
+        browser.newContext = newContext;
+      }
+      expect(tiles, 'no test may request OpenStreetMap tiles').toEqual([]);
+    },
+    { auto: true },
+  ],
 });
 
 export { expect };
