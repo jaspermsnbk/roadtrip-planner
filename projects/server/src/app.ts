@@ -6,7 +6,10 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { ServerConfig } from './config';
 import { ApiError, notFound } from './errors';
 import { geocodingRequest, poiRequest, routingRequest } from './proxy';
+import { MergeGuard } from './merge-guard';
 import { RateLimiter, clientKey } from './rate-limit';
+import { bearer, jsonBody } from './request';
+import { addRoomRoutes } from './rooms';
 import type { Store } from './store';
 import { Planner, costOfTrip, tripFromInput } from './trips';
 import type { ServiceName, Upstream, UpstreamRequest } from './upstream';
@@ -18,6 +21,7 @@ export interface AppDependencies {
   /** The address of the connection's other end. */
   readonly remoteAddress?: (context: Context) => string | undefined;
   readonly now?: () => Date;
+  readonly guard?: MergeGuard;
 }
 
 export function createApp({
@@ -26,6 +30,7 @@ export function createApp({
   upstream,
   remoteAddress = () => undefined,
   now = () => new Date(),
+  guard = new MergeGuard(),
 }: AppDependencies): Hono {
   const app = new Hono();
   const planner = new Planner(config, upstream);
@@ -106,6 +111,22 @@ export function createApp({
   app.delete('/api/shares/:id', writes, (context) => {
     store.delete('share', context.req.param('id'), bearer(context));
     return context.body(null, 204);
+  });
+
+  // Co-editing (F11). A message holds at most a whole document in base64.
+  const maxMessage = Math.ceil(config.maxRoomBytes / 3) * 4 + 4096;
+  addRoomRoutes(app, {
+    store,
+    guard,
+    now,
+    maxRoomBytes: config.maxRoomBytes,
+    limits: { create: writes, end: writes, sync: limit(config.rateLimits.sync) },
+    body: bodyLimit({
+      maxSize: maxMessage,
+      onError: () => {
+        throw new ApiError(413, 'too-large', `The request is over ${maxMessage} bytes.`);
+      },
+    }),
   });
 
   // Public API (F6).
@@ -209,23 +230,4 @@ function errorNumber(body: string): { error_code?: number } {
   } catch {
     return {};
   }
-}
-
-/** Only `application/json`, which a page elsewhere cannot send without a CORS preflight. */
-async function jsonBody(context: Context): Promise<unknown> {
-  if (!/^application\/json\b/i.test(context.req.header('Content-Type') ?? '')) {
-    throw new ApiError(415, 'unsupported-type', 'Send application/json.');
-  }
-  const text = await context.req.text();
-  try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    throw new ApiError(400, 'invalid-json', 'The body is not valid JSON.');
-  }
-}
-
-function bearer(context: Context): string {
-  const match = /^Bearer ([\w-]{1,200})$/.exec(context.req.header('Authorization') ?? '');
-  if (!match) throw new ApiError(403, 'wrong-token', 'Send the token as Authorization: Bearer.');
-  return match[1];
 }

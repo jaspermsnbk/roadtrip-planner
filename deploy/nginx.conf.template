@@ -14,6 +14,8 @@ server {
     set $upstream server:8787;
     rewrite ^/server(/.*)$ $1 break;
     proxy_pass http://$upstream;
+    # A co-editing message holds a trip of up to MAX_ROOM_BYTES in base64; nginx allows 1 MB.
+    client_max_body_size 2m;
     # The server compares a page's Origin with Host, and rate limits by the last forwarded address.
     proxy_set_header Host $http_host;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;

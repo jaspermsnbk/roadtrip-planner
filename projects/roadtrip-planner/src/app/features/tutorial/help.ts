@@ -4,8 +4,8 @@ import { Tutorial } from './tutorial';
 
 export const TUTORIAL_SEEN_KEY = 'roadtrip:tutorial-seen';
 
-/** Pages for reading or paper, which get no tutorial and no button for it. */
-const WITHOUT_TUTORIAL = ['/share', '/print'];
+/** Pages for reading or paper, and invitations, which get no tutorial and no button for it. */
+const WITHOUT_TUTORIAL = ['/share', '/print', '/join'];
 
 /**
  * The header's Help button. Opens the tutorial, and does so by itself on the first visit.
