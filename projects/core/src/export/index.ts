@@ -111,6 +111,10 @@ export function toKml(trip: Trip, { geometry = [] }: ExportOptions = {}): string
   return document([
     '<kml xmlns="http://www.opengis.net/kml/2.2">',
     `<Document>${element('name', trip.name)}`,
+    // KML has no notion of a round trip: said here so that importing the file keeps it.
+    ...(trip.settings.roundTrip
+      ? ['<ExtendedData><Data name="roadtrip:roundTrip"><value>true</value></Data></ExtendedData>']
+      : []),
     ...placemarks,
     ...path,
     '</Document>',

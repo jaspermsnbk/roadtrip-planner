@@ -53,7 +53,7 @@ Notes for later tickets:
 
 - `trip()` changes on every edit and is briefly null while switching trips. T04: derive the route from a `computed` whose `equal` compares stop coordinates (and `roundTrip`), so that editing a note does not re-route, and keep null from clearing state you want to keep.
 - T06: each call to `updateStop` is a stored change. Debounce text such as notes, or commit it on blur.
-- T17: there is no bulk add. `addStop` in a loop writes once per stop; add a `addStops` method that uses one transaction if imports are large.
+- Imports of other formats use `addTrip(trip)`, which writes all stops at once as a new trip.
 - Raising `TRIP_SCHEMA_VERSION` needs a migration: stored documents and files with another version are currently unreadable.
 
 ### Yjs document
@@ -74,6 +74,10 @@ One document per trip (IndexedDB `roadtrip:trip:<id>`) and one index of summarie
 ### Trip files and validation
 
 `trip-file` in core: `parseTrip`, `parseStop`, `parseSettings`, `parseLink`, `parseCost`, `parseTripName` take `unknown`, return a fresh value with only the known fields, and throw `TripDataError`. Limits are in `TRIP_LIMITS`; links must be absolute http or https. `serializeTripFile(trip, now)` and `parseTripFile(text)` handle the backup format `{ format: 'roadtrip-planner/trip', version: 1, exportedAt, trip }`, at most `MAX_TRIP_FILE_BYTES` (10 MB). There is no cap on stops; whoever reads other input (T10, T17) must bound its size.
+
+### GPX and KML import
+
+`import` in core: `parseRouteFile(text, { now, fallbackName })` returns `{ trip, warnings }` or throws `TripDataError`; `decodeRouteFile(bytes)` gets the text. Its own XML reader (`import/xml.ts`) refuses DOCTYPEs. Files are limited to `MAX_IMPORT_FILE_BYTES` (20 MB) and `MAX_IMPORT_STOPS` (1000). Stops come from waypoints or KML points (ordered by a matching GPX route), else route points, else the ends of a line. KML files the app writes mark round trips in `ExtendedData`.
 
 ### Share links
 

@@ -136,6 +136,14 @@ A leg is priced where it starts. The default fuel economy of 25 mpg is an unsour
 - Long trips make long links, and some chat and mail apps cut those off. Export a backup from Trips instead.
 - The host must serve `index.html` for `/share`.
 
+## Importing from other maps
+
+On the Trips page, "Import a trip file" takes a backup, a GPX file or a KML file (not KMZ), and always makes a new trip. Google Maps saved lists have no public API and are not read; a map made in Google My Maps can be exported as KML.
+
+- Waypoints (GPX) and placemarks with a point (KML) become stops, with their names, notes and web links. A file with only a route uses its points; one with only a track or line gets stops at its ends, and the route between is worked out again.
+- GPX and KML do not carry overnight stops, visit times, costs or trip settings (round trip aside). Use a backup to move a trip without loss.
+- Limits: 20 MB and 1000 places.
+
 ## Places along the route
 
 Set `poiUrl` in `config.json` to an [Overpass](https://wiki.openstreetmap.org/wiki/Overpass_API) interpreter. The default, `https://overpass-api.de/api/interpreter`, is a shared public server with [usage limits](https://dev.overpass-api.de/overpass-doc/en/preface/commons.html), often busy, and meant for light use: for anything more, run your own or put a caching proxy in front. A search covers at most 500 km of route, as a few requests sent one at a time. Each request returns at most 200 places per category (national parks are counted apart); the app says which lists were cut short, and when part of the route could not be searched.
