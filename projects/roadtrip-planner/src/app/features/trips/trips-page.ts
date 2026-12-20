@@ -8,7 +8,14 @@ import {
   viewChild,
 } from '@angular/core';
 import { Router } from '@angular/router';
-import { MAX_TRIP_FILE_BYTES, TRIP_LIMITS, TripDataError } from '@roadtrip/core';
+import {
+  MAX_IMPORT_FILE_BYTES,
+  MAX_TRIP_FILE_BYTES,
+  TRIP_LIMITS,
+  TripDataError,
+  decodeRouteFile,
+  parseRouteFile,
+} from '@roadtrip/core';
 import { Button } from '../../ui/button';
 import { Dialog } from '../../ui/dialog';
 import { InputText } from '../../ui/input-text';
@@ -17,7 +24,7 @@ import { ShareServerError } from '../share/share-server';
 import { UNSAVED_MESSAGE, describeProblem } from './messages';
 import { TripStore, type TripSummary } from './trip-store';
 
-/** Route owned by T02 (T17 adds import of other formats). */
+/** Route owned by T02; T17 added GPX and KML import. */
 @Component({
   selector: 'app-trips-page',
   imports: [Button, Dialog, InputText],
@@ -38,12 +45,17 @@ import { TripStore, type TripSummary } from './trip-store';
           <input
             #file
             type="file"
-            accept=".json,application/json"
+            accept=".json,.gpx,.kml,application/json,application/gpx+xml,application/vnd.google-earth.kml+xml"
+            aria-describedby="import-help"
             class="max-w-full font-normal"
             (change)="import(file)"
           />
         </label>
       </div>
+      <p id="import-help" class="text-muted-color mb-4 text-sm">
+        Import a backup, or a GPX or KML file from another map tool. Google Maps saved lists cannot
+        be read directly; a map made in Google My Maps can be exported as KML.
+      </p>
 
       @if (store.unsaved()) {
         <p role="alert" class="mb-2 text-sm font-medium text-red-700">{{ unsavedMessage }}</p>
@@ -253,12 +265,38 @@ export default class TripsPage {
     input.value = '';
     if (!file) return Promise.resolve();
     return this.attempt(async () => {
-      if (file.size > MAX_TRIP_FILE_BYTES) {
-        throw new TripDataError('This file is too large to be a trip file (the limit is 10 MB).');
+      if (/\.kmz$/i.test(file.name)) {
+        throw new TripDataError('KMZ files cannot be read. Export the map as KML instead.');
       }
-      await this.store.importTrip(await file.text());
-      this.message.set(`Imported ${this.store.trip()?.name}.`);
+      // Told apart by content too: phones do not always keep a file's extension.
+      const start = (await file.slice(0, 100).text()).replace(/[\0\uFFFD]/g, '').trimStart();
+      const warnings =
+        /\.(gpx|kml)$/i.test(file.name) || start.startsWith('<')
+          ? await this.importRoute(file)
+          : await this.importBackup(file);
+      this.message.set([`Imported ${this.store.trip()?.name}.`, ...warnings].join(' '));
     });
+  }
+
+  private async importBackup(file: File): Promise<readonly string[]> {
+    if (file.size > MAX_TRIP_FILE_BYTES) {
+      throw new TripDataError('This file is too large to be a trip file (the limit is 10 MB).');
+    }
+    await this.store.importTrip(await file.text());
+    return [];
+  }
+
+  private async importRoute(file: File): Promise<readonly string[]> {
+    if (file.size > MAX_IMPORT_FILE_BYTES) {
+      throw new TripDataError('This file is too large to import (the limit is 20 MB).');
+    }
+    const content = decodeRouteFile(new Uint8Array(await file.arrayBuffer()));
+    const { trip, warnings } = parseRouteFile(content, {
+      now: new Date().toISOString(),
+      fallbackName: file.name.replace(/\.[^.]*$/, ''),
+    });
+    await this.store.addTrip(trip);
+    return warnings;
   }
 
   /** Not `DatePipe`: it would add about 12 kB to the initial bundle. */

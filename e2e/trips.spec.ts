@@ -93,6 +93,53 @@ test('exports a trip file, imports it back and rejects a bad one', async ({ page
   await expect(names(page)).toHaveCount(2);
 });
 
+test('imports GPX and KML files as new trips', async ({ page }) => {
+  const dialogs: string[] = [];
+  page.on('dialog', (dialog) => {
+    dialogs.push(dialog.type());
+    void dialog.dismiss();
+  });
+  await page.goto('/trips');
+  const input = page.getByLabel('Import a trip file');
+  const upload = (name: string, content: string) =>
+    input.setInputFiles({ name, mimeType: '', buffer: Buffer.from(content) });
+  const status = page.getByRole('status');
+
+  await upload(
+    'alps.gpx',
+    '<gpx version="1.1"><wpt lat="46" lon="7"><name>A</name></wpt>' +
+      '<wpt lat="47" lon="8"><name>B</name><link href="javascript:alert(1)"/></wpt></gpx>',
+  );
+  await expect(status).toHaveText('Imported alps. Links that are not web addresses: 1 skipped.');
+  await expect(list(page).getByRole('listitem').filter({ hasText: 'alps' })).toContainText(
+    '2 stops',
+  );
+
+  // Without its extension, the content tells the kind of file.
+  await upload(
+    'download',
+    '<?xml version="1.0"?><kml><Document><name>Coast</name><Placemark><name><![CDATA[<img src=x onerror=alert(2)>]]></name>' +
+      '<Point><coordinates>-124,44</coordinates></Point></Placemark></Document></kml>',
+  );
+  await expect(status).toHaveText('Imported Coast.');
+  await expect(names(page)).toHaveCount(3);
+  await expectNoAxeViolations(page);
+
+  await upload('evil.gpx', '<!DOCTYPE gpx [<!ENTITY a "b">]><gpx/>');
+  await expect(page.getByRole('alert')).toContainText('document type declaration');
+  await upload('map.kmz', 'PK');
+  await expect(page.getByRole('alert')).toContainText('Export the map as KML');
+  await expect(names(page)).toHaveCount(3);
+
+  await page.reload();
+  await expect(names(page)).toHaveCount(3);
+  await page.getByRole('button', { name: 'Open Coast' }).click();
+  await expect(page.getByRole('list', { name: /stops/i }).first()).toContainText('<img');
+  const overflow = await page.evaluate(() => document.body.scrollWidth - window.innerWidth);
+  expect(overflow).toBeLessThanOrEqual(0);
+  expect(dialogs).toEqual([]);
+});
+
 test('says so when the browser stops saving changes', async ({ page }) => {
   // Loads the planner too, and its map draws in software.
   test.slow();

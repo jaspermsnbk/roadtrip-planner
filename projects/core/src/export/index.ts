@@ -83,17 +83,23 @@ export function toGpx(trip: Trip, { geometry = [] }: ExportOptions = {}): string
   ]);
 }
 
+/** A link on a line of its own in a description, in a form importing can read back. */
+function linkLine({ url, title }: Stop['links'][number]): string {
+  // Browsers drop tabs and line breaks in an address, and encode other spaces.
+  const address = url
+    .replace(/[\t\r\n]/g, '')
+    .trim()
+    .replace(/\s/g, encodeURIComponent);
+  const label = title?.replace(/\s*[\r\n\u2028\u2029]+\s*/g, ' ');
+  return label ? `${label}: ${address}` : address;
+}
+
 const kmlPosition = ([lng, lat]: Position) => `${lng},${lat}`;
 
 /** Stops as placemarks; the driven line, if given, as a path. */
 export function toKml(trip: Trip, { geometry = [] }: ExportOptions = {}): string {
   const placemarks = trip.stops.map((stop) => {
-    const description = [
-      stop.note,
-      ...stop.links.map(({ url, title }) => (title ? `${title}: ${url}` : url)),
-    ]
-      .filter(Boolean)
-      .join('\n');
+    const description = [stop.note, ...stop.links.map(linkLine)].filter(Boolean).join('\n');
     const { lng, lat } = stop.location;
     return (
       `<Placemark>${element('name', stop.name)}${element('description', description)}` +
@@ -111,6 +117,10 @@ export function toKml(trip: Trip, { geometry = [] }: ExportOptions = {}): string
   return document([
     '<kml xmlns="http://www.opengis.net/kml/2.2">',
     `<Document>${element('name', trip.name)}`,
+    // KML has no notion of a round trip: said here so that importing the file keeps it.
+    ...(trip.settings.roundTrip
+      ? ['<ExtendedData><Data name="roadtrip:roundTrip"><value>true</value></Data></ExtendedData>']
+      : []),
     ...placemarks,
     ...path,
     '</Document>',

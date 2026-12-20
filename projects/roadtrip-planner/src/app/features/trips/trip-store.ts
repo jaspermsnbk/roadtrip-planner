@@ -8,6 +8,7 @@ import {
   parseLink,
   parseSettings,
   parseStop,
+  parseTrip,
   parseTripFile,
   parseTripName,
   serializeTripFile,
@@ -194,6 +195,18 @@ export class TripStore {
       const trip = { ...parseTripFile(content), id: createId() };
       await this.save(trip);
       return trip.id;
+    });
+  }
+
+  /**
+   * Adds a trip from outside, such as an imported GPX file, as a new trip, opens it and resolves
+   * with its id. All its stops are written at once. Invalid data throws `TripDataError`.
+   */
+  addTrip(trip: Trip): Promise<string> {
+    return this.task(async () => {
+      const added = { ...parseTrip(trip), id: createId() };
+      await this.save(added);
+      return added.id;
     });
   }
 
