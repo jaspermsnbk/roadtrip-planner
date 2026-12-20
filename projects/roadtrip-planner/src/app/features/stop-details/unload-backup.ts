@@ -1,4 +1,4 @@
-import type { Stop } from '@roadtrip/core';
+import type { Stop, Trip } from '@roadtrip/core';
 
 /*
  * IndexedDB writes are asynchronous, and a reload can drop one started as the page unloads. So an
@@ -7,13 +7,16 @@ import type { Stop } from '@roadtrip/core';
 
 /** The fields that are saved late, each as the value before the edit and the value typed. */
 interface Backup {
+  /** The trip's `updatedAt` before each edit backed up here, the first one first. */
+  since?: string[];
   note?: [string, string];
   visitMinutes?: [number, number];
 }
 
 export type Edit = Partial<Pick<Stop, 'note' | 'visitMinutes'>>;
 
-const key = (tripId: string, stopId: string) => `roadtrip:unsaved:${tripId}:${stopId}`;
+const PREFIX = 'roadtrip:unsaved:';
+const key = (tripId: string, stopId: string) => `${PREFIX}${tripId}:${stopId}`;
 
 function read(name: string): Backup {
   try {
@@ -23,10 +26,19 @@ function read(name: string): Backup {
   }
 }
 
-/** `stop` is as stored before the edit. */
-export function backUp(tripId: string, stop: Stop, edit: Edit): void {
-  const name = key(tripId, stop.id);
+function remove(name: string): void {
+  try {
+    localStorage.removeItem(name);
+  } catch {
+    // Harmless: `takeBackup` will not apply it over a later change.
+  }
+}
+
+/** `trip` and `stop` are as stored before the edit. */
+export function backUp(trip: Trip, stop: Stop, edit: Edit): void {
+  const name = key(trip.id, stop.id);
   const backup = read(name);
+  backup.since = [...(backup.since ?? []), trip.updatedAt];
   if (edit.note !== undefined) backup.note = [stop.note, edit.note];
   if (edit.visitMinutes !== undefined) {
     backup.visitMinutes = [stop.visitMinutes, edit.visitMinutes];
@@ -39,18 +51,15 @@ export function backUp(tripId: string, stop: Stop, edit: Edit): void {
 }
 
 /**
- * The edits that did not reach storage, forgetting the backup. A field that no longer holds the old
- * value was either saved after all or changed since, and is left alone.
+ * The edits that did not reach storage, forgetting the backup. None apply once the trip has changed
+ * since: the edit was saved after all, or it has been overtaken, perhaps by deleting what was typed.
  */
-export function takeBackup(tripId: string, stop: Stop): Edit | null {
-  const name = key(tripId, stop.id);
-  const { note, visitMinutes } = read(name);
-  if (!note && !visitMinutes) return null;
-  try {
-    localStorage.removeItem(name);
-  } catch {
-    // Harmless: applying it again changes nothing.
-  }
+export function takeBackup(trip: Trip, stop: Stop): Edit | null {
+  const name = key(trip.id, stop.id);
+  const { since, note, visitMinutes } = read(name);
+  if (!since) return null;
+  remove(name);
+  if (!since.includes(trip.updatedAt)) return null;
   const edit: Edit = {
     ...(note && note[0] === stop.note ? { note: note[1] } : {}),
     ...(visitMinutes && visitMinutes[0] === stop.visitMinutes
@@ -58,4 +67,20 @@ export function takeBackup(tripId: string, stop: Stop): Edit | null {
       : {}),
   };
   return Object.keys(edit).length ? edit : null;
+}
+
+/** Forgets what was typed for trips that are gone, and for stops no longer in the open trip. */
+export function dropBackups(tripIds: readonly string[], open: Trip): void {
+  let names: string[];
+  try {
+    names = Object.keys(localStorage).filter((name) => name.startsWith(PREFIX));
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    const [tripId, stopId] = name.slice(PREFIX.length).split(':');
+    const gone =
+      tripId === open.id ? !open.stops.some(({ id }) => id === stopId) : !tripIds.includes(tripId);
+    if (gone) remove(name);
+  }
 }

@@ -3,7 +3,7 @@ import { formatDuration } from '../route-builder/format';
 import { TripStore } from '../trips/trip-store';
 import { StopLinks } from './stop-links';
 import { StopNotes } from './stop-notes';
-import { takeBackup } from './unload-backup';
+import { dropBackups, takeBackup } from './unload-backup';
 
 /** Slot owned by T06. T04 renders one inside each stop-list item. */
 @Component({
@@ -56,7 +56,12 @@ export class StopDetails {
       if (!tripId || !stop || tripId === recovered) return;
       recovered = tripId;
       untracked(() => {
-        const edit = takeBackup(tripId, stop);
+        const trip = this.store.trip()!;
+        dropBackups(
+          this.store.trips().map(({ id }) => id),
+          trip,
+        );
+        const edit = takeBackup(trip, stop);
         if (edit) this.store.updateStop(stop.id, edit);
       });
     });

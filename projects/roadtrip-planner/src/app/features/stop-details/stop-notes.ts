@@ -69,7 +69,12 @@ function totalMinutes({ hours, minutes }: Duration): number | null {
       (touch)="leaveNote()"
     />
     <!-- Read from the fields themselves: typing "-" into an empty one changes no value. -->
-    <fieldset #durationFields (input)="editDuration()" (focusout)="leaveDuration($event)">
+    <fieldset
+      #durationFields
+      (input)="editDuration()"
+      (focusout)="leaveDuration($event)"
+      (mousedown)="keepFocus($event)"
+    >
       <legend class="mb-1 text-sm font-medium">Visit duration</legend>
       <div class="grid grid-cols-2 gap-2">
         <app-input-number
@@ -149,6 +154,14 @@ export class StopNotes {
     else this.durationSave.schedule(this.saveLater({ visitMinutes }));
   }
 
+  /**
+   * Pressing on a label or a gap would blur the field before the click reaches the next one, which
+   * looks like leaving the duration.
+   */
+  protected keepFocus(event: MouseEvent): void {
+    if (!(event.target instanceof HTMLInputElement)) event.preventDefault();
+  }
+
   /** Moving between hours and minutes is not leaving: redrawing then would change what is typed. */
   protected leaveDuration({ relatedTarget }: FocusEvent): void {
     if (this.durationFields().nativeElement.contains(relatedTarget as Node | null)) return;
@@ -186,7 +199,7 @@ export class StopNotes {
       const trip = this.store.trip();
       const stop = trip?.id === tripId && trip?.stops.find(({ id }) => id === stopId);
       if (!trip || !stop) return;
-      if (this.unloading) backUp(trip.id, stop, edit);
+      if (this.unloading) backUp(trip, stop, edit);
       this.store.updateStop(stopId, edit);
     };
   }

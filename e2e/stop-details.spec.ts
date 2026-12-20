@@ -148,3 +148,15 @@ test('takes the visit duration as typed from the keyboard', async ({ page }) => 
   await expect(minutes).not.toHaveAttribute('aria-invalid');
   await expect(summary).toHaveText('Visit 5 min');
 });
+
+test('keeps the duration as typed when its other label is clicked', async ({ page }) => {
+  const { note, hours, minutes, summary } = await addMoab(page);
+  await hours.pressSequentially('1.5');
+  await page.locator('app-stop-notes label', { hasText: 'Minutes' }).click();
+  await expect(minutes).toBeFocused();
+  await page.keyboard.type('10');
+  await note.focus();
+  await expect(summary).toHaveText('Visit 1 h 40 min');
+  await expect(hours).toHaveValue('1');
+  await expect(minutes).toHaveValue('40');
+});

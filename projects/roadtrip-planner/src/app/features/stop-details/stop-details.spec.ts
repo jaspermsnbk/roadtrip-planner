@@ -173,7 +173,7 @@ describe('StopDetails', () => {
     // The page is still alive while the store shows the save: the backup must survive that.
     await fixture.whenStable();
     const key = `roadtrip:unsaved:${store.trip()!.id}:${id}`;
-    expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ note: ['', 'last words'] });
+    expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ note: ['', 'last words'] });
     expect(stop().note).toBe('last words');
   });
 
@@ -181,13 +181,45 @@ describe('StopDetails', () => {
     const { store } = await setUp();
     const id = store.addStop({ ...DENVER, note: 'old', visitMinutes: 30 });
     const key = `roadtrip:unsaved:${store.trip()!.id}:${id}`;
-    localStorage.setItem(key, JSON.stringify({ note: ['old', 'typed'], visitMinutes: [10, 45] }));
+    const since = [store.trip()!.updatedAt];
+    localStorage.setItem(
+      key,
+      JSON.stringify({ since, note: ['old', 'typed'], visitMinutes: [10, 45] }),
+    );
     const fixture = TestBed.createComponent(StopDetails, {
       bindings: [inputBinding('stopId', () => id)],
     });
     await fixture.whenStable();
     expect(store.trip()!.stops[0]).toMatchObject({ note: 'typed', visitMinutes: 30 });
     expect(localStorage.getItem(key)).toBeNull();
+  });
+
+  it('does not bring back an edit that was saved, then reverted elsewhere', async () => {
+    const { fixture, element, store, id, stop } = await render();
+    await click(fixture, 'Details');
+    type(element.querySelector('textarea')!, 'secret');
+    window.dispatchEvent(new Event('beforeunload'));
+    // `updatedAt` counts milliseconds.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    store.updateStop(id, { note: '' });
+    const next = TestBed.createComponent(StopDetails, {
+      bindings: [inputBinding('stopId', () => id)],
+    });
+    await next.whenStable();
+    expect(stop().note).toBe('');
+    expect(Object.keys(localStorage).filter((key) => key.includes('unsaved'))).toEqual([]);
+  });
+
+  it('forgets backups for deleted trips and removed stops', async () => {
+    const { store } = await setUp();
+    const id = store.addStop(DENVER);
+    const gone = ['roadtrip:unsaved:deleted:x', `roadtrip:unsaved:${store.trip()!.id}:removed`];
+    for (const key of gone) localStorage.setItem(key, '{}');
+    const fixture = TestBed.createComponent(StopDetails, {
+      bindings: [inputBinding('stopId', () => id)],
+    });
+    await fixture.whenStable();
+    expect(gone.map((key) => localStorage.getItem(key))).toEqual([null, null]);
   });
 
   it('adds, edits and removes links, showing each domain', async () => {
