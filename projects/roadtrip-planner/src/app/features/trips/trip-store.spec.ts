@@ -1,8 +1,17 @@
 import { TestBed } from '@angular/core/testing';
-import { TripDataError } from '@roadtrip/core';
+import { TripDataError, createTrip, serializeTripFile } from '@roadtrip/core';
 import { IDBFactory } from 'fake-indexeddb';
 import 'fake-indexeddb/auto';
+import { StorageError, TripStorage } from './trip-storage';
 import { TripStore } from './trip-store';
+
+type RejectionListener = (reason: unknown, promise: Promise<unknown>) => void;
+/** The little of Node's `process` used here; the specs are not typed for Node. */
+declare const process: {
+  listeners(event: 'unhandledRejection'): RejectionListener[];
+  removeAllListeners(event: 'unhandledRejection'): void;
+  on(event: 'unhandledRejection', listener: RejectionListener): void;
+};
 
 const location = { lng: -109.55, lat: 38.57 };
 
@@ -143,6 +152,200 @@ describe('TripStore', () => {
       expect(other.trips().map((t) => t.id)).not.toContain(deleted);
       expect(other.trip()?.stops).toEqual([]);
     });
+  });
+
+  let restoreRejections = () => undefined as void;
+  afterEach(async () => {
+    // Late rejections from the library arrive after the test body.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    restoreRejections();
+    restoreRejections = () => undefined;
+    vi.restoreAllMocks();
+  });
+
+  /** `y-indexeddb` leaves its own failed writes unhandled; ignore only those. */
+  function ignoreAbortedWrites() {
+    const original = process.listeners('unhandledRejection');
+    process.removeAllListeners('unhandledRejection');
+    process.on('unhandledRejection', (reason, promise) => {
+      if (!/abort|transaction/i.test(String(reason))) {
+        original.forEach((listener) => listener(reason, promise));
+      }
+    });
+    restoreRejections = () => {
+      process.removeAllListeners('unhandledRejection');
+      original.forEach((listener) => process.on('unhandledRejection', listener));
+    };
+  }
+
+  /** Aborts every transaction that adds data, as a full disk would. */
+  function failWrites() {
+    ignoreAbortedWrites();
+    const add = IDBObjectStore.prototype.add;
+    return vi.spyOn(IDBObjectStore.prototype, 'add').mockImplementation(function (
+      this: IDBObjectStore,
+      ...args
+    ) {
+      const request = add.apply(this, args);
+      this.transaction.abort();
+      return request;
+    });
+  }
+
+  it('rejects create and import when the trip cannot be saved, leaving no entry', async () => {
+    let store = await load();
+    const before = store.trips();
+    const content = serializeTripFile(createTrip({ now: '2026-01-01T00:00:00Z' }), '2026-01-01');
+    const failing = failWrites();
+
+    await expect(store.createTrip('Lost')).rejects.toThrow(StorageError);
+    await expect(store.importTrip(content)).rejects.toThrow(StorageError);
+    expect(store.trips()).toEqual(before);
+    expect(store.trip()!.id).toBe(before[0].id);
+
+    failing.mockRestore();
+    store = await reload();
+    expect(store.trips().map((t) => t.id)).toEqual(before.map((t) => t.id));
+  });
+
+  it('flags edits that were not saved and saves them once writing works again', async () => {
+    let store = await load();
+    const failing = failWrites();
+    store.addStop({ name: 'A', location });
+    await vi.waitFor(() => expect(store.unsaved()).toBe(true));
+    await expect(store.renameTrip(store.trip()!.id, 'Utah')).rejects.toThrow(StorageError);
+
+    failing.mockRestore();
+    store.addStop({ name: 'B', location });
+    await vi.waitFor(() => expect(store.unsaved()).toBe(false));
+    store = await reload();
+    expect(stopNames(store)).toEqual(['A', 'B']);
+    expect(store.trip()!.name).toBe('Utah');
+  });
+
+  it('keeps a trip whose deletion cannot be saved', async () => {
+    let store = await load();
+    const id = store.trip()!.id;
+    const failing = failWrites();
+    await expect(store.deleteTrip(id)).rejects.toThrow(StorageError);
+    expect(store.trips().map((t) => t.id)).toEqual([id]);
+
+    failing.mockRestore();
+    store = await reload();
+    expect(store.trip()!.id).toBe(id);
+  });
+
+  it('does not bring a deleted trip back when another tab saves it at the same time', async () => {
+    // Holds messages between tabs, to make their changes concurrent.
+    const held: (() => void)[] = [];
+    const channels: FakeChannel[] = [];
+    class FakeChannel extends EventTarget {
+      constructor() {
+        super();
+        channels.push(this);
+      }
+      postMessage(data: unknown) {
+        for (const other of channels.filter((c) => c !== this)) {
+          held.push(() => other.dispatchEvent(new MessageEvent('message', { data })));
+        }
+      }
+      close() {
+        channels.splice(channels.indexOf(this), 1);
+      }
+    }
+    vi.stubGlobal('BroadcastChannel', FakeChannel);
+    const one = await load();
+    const id = one.trip()!.id;
+    await one.createTrip('Open in both');
+    const other = TestBed.runInInjectionContext(() => new TripStore());
+    await other.ready;
+    held.splice(0).forEach((deliver) => deliver());
+
+    // Neither tab has seen the other's change yet, and Yjs lets the rename beat the delete.
+    await other.renameTrip(id, 'Still here');
+    await one.deleteTrip(id);
+    held.splice(0).forEach((deliver) => deliver());
+
+    for (const store of [one, other]) {
+      expect(store.trips().map((t) => t.id)).not.toContain(id);
+    }
+    expect((await reload()).trips().map((t) => t.id)).not.toContain(id);
+    vi.unstubAllGlobals();
+  });
+
+  it('leaves a trip from a newer version listed and untouched', async () => {
+    let store = await load();
+    const newer = store.trip()!.id;
+    await store.createTrip('Current');
+    const storage = new TripStorage(
+      () => undefined,
+      () => undefined,
+    );
+    const stored = await storage.load(`roadtrip:trip:${newer}`);
+    stored.doc.getMap('meta').set('schemaVersion', 2);
+    await stored.close();
+    storage.dispose();
+
+    store = await reload();
+    expect(await store.openTrip(newer)).toBe(false);
+    await expect(store.renameTrip(newer, 'X')).rejects.toThrow();
+    await expect(store.exportTrip(newer)).rejects.toThrow();
+    expect(store.trip()!.name).toBe('Current');
+    expect(store.trips().map((t) => t.id)).toContain(newer);
+
+    const check = new TripStorage(
+      () => undefined,
+      () => undefined,
+    );
+    const after = await check.load(`roadtrip:trip:${newer}`);
+    expect(after.doc.getMap('meta').toJSON()).toMatchObject({
+      schemaVersion: 2,
+      name: 'Untitled trip',
+    });
+    await after.close();
+    check.dispose();
+  });
+
+  it('renames and exports a trip that is not open', async () => {
+    let store = await load();
+    const first = store.trip()!.id;
+    store.addStop({ name: 'A', location });
+    const second = await store.createTrip('Second');
+
+    await store.renameTrip(first, 'First');
+    const file = JSON.parse(await store.exportTrip(first));
+    expect(file.trip).toMatchObject({ id: first, name: 'First', stops: [{ name: 'A' }] });
+    expect(store.trip()!.id).toBe(second);
+
+    store = await reload();
+    expect(store.trips().find((t) => t.id === first)).toMatchObject({ name: 'First' });
+  });
+
+  it('tells apart trips that share a name', async () => {
+    const store = await load();
+    await store.createTrip('Utah');
+    await store.createTrip('Utah');
+    await store.createTrip('Utah (1)');
+    const labels = store.trips().map((t) => t.label);
+    expect(labels.sort()).toEqual(['Untitled trip', 'Utah (1)', 'Utah (2)', 'Utah (3)']);
+  });
+
+  it('asks the browser to keep the data', async () => {
+    const persist = vi.fn().mockResolvedValue(true);
+    Object.defineProperty(navigator, 'storage', { value: { persist }, configurable: true });
+    await load();
+    expect(persist).toHaveBeenCalled();
+    Reflect.deleteProperty(navigator, 'storage');
+  });
+
+  it('gives up on storage that never opens', async () => {
+    vi.spyOn(indexedDB, 'open').mockReturnValue({} as IDBOpenDBRequest);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const store = TestBed.inject(TripStore);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await store.ready;
+    expect(store.error()).toContain('could not be opened');
+    vi.useRealTimers();
   });
 
   it('reports storage that is not available', async () => {

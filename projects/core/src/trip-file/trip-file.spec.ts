@@ -31,6 +31,14 @@ describe('trip file', () => {
     expect(parseTripFile(content)).toEqual(trip);
   });
 
+  it('refuses to write a file too large to import, counting bytes', () => {
+    // Under the limit in characters, over it in UTF-8 bytes.
+    const stops = Array.from({ length: 200 }, () =>
+      createStop({ name: 'A', location: { lng: 0, lat: 0 }, note: '€'.repeat(20_000) }),
+    );
+    expect(() => serializeTripFile({ ...trip, stops }, now)).toThrow(/too large to export/);
+  });
+
   it('drops unknown fields', () => {
     const parsed = parseTrip({ ...trip, extra: 1, stops: [{ ...stop, html: '<b>' }] });
     expect(parsed).toEqual(trip);

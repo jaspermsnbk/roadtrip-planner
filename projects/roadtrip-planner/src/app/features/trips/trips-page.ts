@@ -4,6 +4,7 @@ import { MAX_TRIP_FILE_BYTES, TRIP_LIMITS, TripDataError } from '@roadtrip/core'
 import { Button } from '../../ui/button';
 import { Dialog } from '../../ui/dialog';
 import { InputText } from '../../ui/input-text';
+import { UNSAVED_MESSAGE, describeProblem } from './messages';
 import { TripStore, type TripSummary } from './trip-store';
 
 /** Route owned by T02 (T17 adds import of other formats). */
@@ -34,6 +35,9 @@ import { TripStore, type TripSummary } from './trip-store';
         </label>
       </div>
 
+      @if (store.unsaved()) {
+        <p role="alert" class="mb-2 text-sm font-medium text-red-700">{{ unsavedMessage }}</p>
+      }
       <p role="status" class="text-sm">{{ message() }}</p>
       @if (problem()) {
         <p role="alert" class="mb-2 text-sm text-red-700">{{ problem() }}</p>
@@ -42,7 +46,7 @@ import { TripStore, type TripSummary } from './trip-store';
       <ul aria-label="Saved trips">
         @for (trip of store.trips(); track trip.id) {
           <li class="border-surface border-t py-3">
-            <h2 class="font-semibold break-words">{{ trip.name }}</h2>
+            <h2 class="font-semibold break-words">{{ trip.label }}</h2>
             <p class="text-muted-color mb-2 text-sm">
               {{ trip.stopCount }} {{ trip.stopCount === 1 ? 'stop' : 'stops' }}, changed
               {{ changedAt(trip) }}
@@ -51,23 +55,23 @@ import { TripStore, type TripSummary } from './trip-store';
               }
             </p>
             <div class="flex flex-wrap gap-2">
-              <app-button label="Open" [ariaLabel]="'Open ' + trip.name" (pressed)="open(trip)" />
+              <app-button label="Open" [ariaLabel]="'Open ' + trip.label" (pressed)="open(trip)" />
               <app-button
                 label="Rename"
                 variant="secondary"
-                [ariaLabel]="'Rename ' + trip.name"
+                [ariaLabel]="'Rename ' + trip.label"
                 (pressed)="startRename(trip)"
               />
               <app-button
                 label="Export"
                 variant="secondary"
-                [ariaLabel]="'Export ' + trip.name"
+                [ariaLabel]="'Export ' + trip.label"
                 (pressed)="export(trip)"
               />
               <app-button
                 label="Delete"
                 variant="secondary"
-                [ariaLabel]="'Delete ' + trip.name"
+                [ariaLabel]="'Delete ' + trip.label"
                 (pressed)="startDelete(trip)"
               />
             </div>
@@ -92,7 +96,9 @@ import { TripStore, type TripSummary } from './trip-store';
     </app-dialog>
 
     <app-dialog header="Delete trip?" [(visible)]="deleting">
-      <p class="mb-3 break-words">“{{ target()?.name }}” will be deleted. This cannot be undone.</p>
+      <p class="mb-3 break-words">
+        “{{ target()?.label }}” will be deleted. This cannot be undone.
+      </p>
       <div class="flex justify-end gap-2">
         <app-button label="Cancel" variant="secondary" (pressed)="deleting.set(false)" />
         <app-button label="Delete trip" (pressed)="delete()" />
@@ -106,6 +112,7 @@ export default class TripsPage {
   private readonly document = inject(DOCUMENT);
   private readonly heading = viewChild.required<ElementRef<HTMLElement>>('heading');
 
+  protected readonly unsavedMessage = UNSAVED_MESSAGE;
   protected readonly maxName = TRIP_LIMITS.name;
   protected readonly message = signal('');
   protected readonly problem = signal('');
@@ -201,9 +208,7 @@ export default class TripsPage {
     try {
       await action();
     } catch (error) {
-      this.problem.set(
-        error instanceof TripDataError ? error.message : 'Something went wrong. Please try again.',
-      );
+      this.problem.set(describeProblem(error));
     }
   }
 }

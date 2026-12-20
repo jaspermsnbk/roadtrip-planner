@@ -10,10 +10,25 @@ export const TRIP_FILE_VERSION = 1;
 /** Check a file's size against this before reading it. */
 export const MAX_TRIP_FILE_BYTES = 10_000_000;
 
-/** `now` is passed in (ISO 8601). */
+/**
+ * `now` is passed in (ISO 8601). Whatever this returns, `parseTripFile` accepts: it throws
+ * `TripDataError` rather than write a file that could not be imported.
+ */
 export function serializeTripFile(trip: Trip, now: string): string {
-  const file = { format: TRIP_FILE_FORMAT, version: TRIP_FILE_VERSION, exportedAt: now, trip };
-  return JSON.stringify(file, null, 2);
+  const file = {
+    format: TRIP_FILE_FORMAT,
+    version: TRIP_FILE_VERSION,
+    exportedAt: now,
+    trip: parseTrip(trip),
+  };
+  // Not indented, to leave as much of the limit as possible for the trip.
+  const content = JSON.stringify(file);
+  if (new TextEncoder().encode(content).length > MAX_TRIP_FILE_BYTES) {
+    throw new TripDataError(
+      'This trip is too large to export (the limit is 10 MB). Shorten notes or remove stops.',
+    );
+  }
+  return content;
 }
 
 /** Reads an untrusted trip file. Throws `TripDataError` with a message fit to show the user. */

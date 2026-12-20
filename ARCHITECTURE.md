@@ -32,16 +32,24 @@ Scope is in `SPEC.md`, stack and design rules in `AGENTS.md`. This file says whe
 | Member | Notes |
 |---|---|
 | `trip()` | The open trip, an immutable `Trip`; null while loading or if storage failed. Loading picks the last opened trip and makes one if there is none. |
-| `trips()` | `TripSummary` list, newest trip first. |
+| `trips()` | `TripSummary` list, newest trip first. `label` is the name, numbered when trips share one. |
+| `unsaved()` | True while a change has not reached storage. The switcher and trips page say so. |
 | `error()`, `ready` | Storage failure message; `ready` settles once loading ends. |
 | `createTrip`, `openTrip`, `renameTrip`, `deleteTrip`, `exportTrip`, `importTrip` | Async, run one at a time. Import always adds a new trip. |
 | `addStop(init, index?)`, `updateStop(id, patch)`, `moveStop(id, toIndex)`, `removeStop(id)` | Synchronous edits to the open trip. `toIndex` is where the stop ends up. |
 | `addLink` / `updateLink` / `removeLink`, `addCost` / `updateCost` / `removeCost` | By stop id. `updateStop` does not touch links or costs. |
 | `updateSettings(patch)`, `rename(name)` | |
 
-- Edits save themselves; there is no save call. An edit that breaks the rules below throws `TripDataError` and changes nothing: catch it in forms. Wrap map longitudes to -180..180 (`lngLat.wrap()`), and give whole `visitMinutes`.
+- Edits save themselves; there is no save call. A failed write sets `unsaved()`; `createTrip`, `importTrip`, `renameTrip` and `deleteTrip` reject with `StorageError`. An edit that breaks the rules below throws `TripDataError` and changes nothing: catch it in forms. Wrap map longitudes to -180..180 (`lngLat.wrap()`), and give whole `visitMinutes`.
 - Editing calls throw if no trip is open. Editing a stop that no longer exists does nothing (adding to one throws).
 - An edit applies to whichever trip is open when it is made. After an `await`, check `trip()?.id` if that matters.
+
+Notes for later tickets:
+
+- `trip()` changes on every edit and is briefly null while switching trips. T04: derive the route from a `computed` whose `equal` compares stop coordinates (and `roundTrip`), so that editing a note does not re-route, and keep null from clearing state you want to keep.
+- T06: each call to `updateStop` is a stored change. Debounce text such as notes, or commit it on blur.
+- T17: there is no bulk add. `addStop` in a loop writes once per stop; add a `addStops` method that uses one transaction if imports are large.
+- Raising `TRIP_SCHEMA_VERSION` needs a migration: stored documents and files with another version are currently unreadable.
 
 ### Yjs document
 
@@ -53,6 +61,7 @@ One document per trip (IndexedDB `roadtrip:trip:<id>`) and one index of summarie
 | `settings` | One key per `TripSettings` field |
 | `stops` | Stop id to a map of the stop's fields, plus `order`, `links` and `costs`. The last two are maps from item id to a map of fields plus `order`. |
 
+- Deleted trip ids are kept in the index's `deleted` map, so that a concurrent save cannot list one again.
 - Order is the `order` string (fractional index, `order-key.ts`), ties broken by id; it is not part of `Trip`. Moving a stop rewrites only that key, so a move and an edit made at the same time both survive, and nothing is duplicated. Never use a `Y.Array` for stops.
 - Concurrent changes to different fields merge. Concurrent changes to one field, including a note's text or two moves of one stop, keep one of them. Deleting a stop or item wins over editing it.
 - Co-editing (T16) attaches its provider to `store.doc`, which is replaced when another trip is opened (track `trip()?.id`). Updates from a provider appear in `trip()`. Data from peers is not validated on arrival, except that non-http(s) links are hidden.
@@ -97,11 +106,15 @@ Use `<app-panel heading="...">` for the side-panel section.
 
 A wrapper not listed is named after the ticket's need (`ui/date-picker.ts`); tell the orchestrator so parallel tickets do not duplicate it.
 
-**A second map (T10).** `TripMap` and its layers belong to the planner and read planner state. The share page gets its own `features/share/share-map.ts` with its own `<mgl-map>` (style from `RUNTIME_CONFIG`, `MAP_ATTRIBUTION` from `app/map`) and its own `share-map-layers.ts`, fed by inputs from the decoded trip. Provide `MapContext` there if layers need it.
+**A second map (T10).** `TripMap` and its layers belong to the planner and read planner state. The share page gets its own `features/share/share-map.ts` with its own `<mgl-map>` (after `loadMapStyles()`; style from `RUNTIME_CONFIG`, `MAP_ATTRIBUTION` from `app/map`) and its own `share-map-layers.ts`, fed by inputs from the decoded trip. Provide `MapContext` there if layers need it.
 
 ## Initial bundle
 
-About 496 kB of the 500 kB warning budget is used. Components that import `CommonModule` (many Optimus ones, including its dialog) or `DatePipe` pull `@angular/common` code into the initial bundle even from lazy routes, about 11 to 18 kB; check before adding one. `app/ui/dialog` uses the native element for this reason. **T04, T05 and T08 (and anyone else) must check `pnpm build`.** Anything imported by `app.config.ts`, `app.ts` or a provider file lands in the initial bundle; keep UI libraries, CDK and MapLibre behind lazy routes.
+About 342 kB of the 500 kB warning budget is used. **T04, T05 and T08 (and anyone else) must check `pnpm build`.** Anything imported by `app.config.ts`, `app.ts` or a provider file lands in the initial bundle; keep UI libraries, CDK and MapLibre behind lazy routes. Components that import `CommonModule` (many Optimus ones, including its dialog) or `DatePipe` pull `@angular/common` code into the initial bundle even from lazy routes, about 11 to 18 kB; check before adding one. `app/ui/dialog` uses the native element for this reason.
+
+`app/theme/theme.ts` includes only the themes of the Optimus components in use. **The owner of a `ui/` wrapper must add its component's theme there** (`@openng/optimus-ui-themes/aura/<component>`, plus any component it renders inside, such as an overlay list or checkbox), or it renders unstyled. Components with option lists also need Aura's global `css` (`aura/css`).
+
+MapLibre's stylesheet is not in the initial styles: it is built as `maplibre.css` and linked by `loadMapStyles()` in `app/map`. Every map, T10's included, awaits it before creating `<mgl-map>`. The file name is not hashed, so it must not be cached as immutable.
 
 ## Runtime configuration
 

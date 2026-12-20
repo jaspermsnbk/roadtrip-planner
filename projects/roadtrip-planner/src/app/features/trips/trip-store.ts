@@ -20,11 +20,13 @@ import {
 } from '@roadtrip/core';
 import type * as Y from 'yjs';
 import * as tripDoc from './trip-doc';
-import { TripStorage, fromOtherTab, type StoredDoc } from './trip-storage';
+import { StorageError, TripStorage, fromOtherTab, type StoredDoc } from './trip-storage';
 
 export interface TripSummary {
   readonly id: string;
   readonly name: string;
+  /** The name, numbered when another trip has the same one. Use it to tell trips apart. */
+  readonly label: string;
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly stopCount: number;
@@ -39,10 +41,36 @@ const tripDb = (id: string) => `roadtrip:trip:${id}`;
 const LAST_TRIP_KEY = 'roadtrip:last-trip';
 const DEFAULT_NAME = 'Untitled trip';
 
-const now = () => new Date().toISOString();
-const summaries = (index: StoredDoc) => index.doc.getMap<Omit<TripSummary, 'id'>>('trips');
+type Summary = Omit<TripSummary, 'id' | 'label'>;
 
-function summarize({ name, createdAt, updatedAt, stops }: Trip): Omit<TripSummary, 'id'> {
+const now = () => new Date().toISOString();
+const summaries = (index: StoredDoc) => index.doc.getMap<Summary>('trips');
+/**
+ * Ids of deleted trips. Another tab saving a summary while a trip is deleted wins over the delete,
+ * so this is what keeps it gone.
+ */
+const tombstones = (index: StoredDoc) => index.doc.getMap<boolean>('deleted');
+const isListed = (index: StoredDoc, id: string) =>
+  summaries(index).has(id) && !tombstones(index).has(id);
+
+/** Numbers trips that share a name, oldest first. */
+function labelled(trips: readonly Omit<TripSummary, 'label'>[]): TripSummary[] {
+  const count = new Map<string, number>();
+  for (const { name } of trips) count.set(name, (count.get(name) ?? 0) + 1);
+  const taken = new Set(trips.filter(({ name }) => count.get(name) === 1).map((t) => t.name));
+  const labels = new Map<string, string>();
+  for (const { id, name } of [...trips].reverse()) {
+    let label = name;
+    if (count.get(name)! > 1) {
+      for (let n = 1; taken.has((label = `${name} (${n})`)); n++);
+      taken.add(label);
+    }
+    labels.set(id, label);
+  }
+  return trips.map((trip) => ({ ...trip, label: labels.get(trip.id)! }));
+}
+
+function summarize({ name, createdAt, updatedAt, stops }: Trip): Summary {
   return { name, createdAt, updatedAt, stopCount: stops.length };
 }
 
@@ -52,11 +80,15 @@ function summarize({ name, createdAt, updatedAt, stops }: Trip): Omit<TripSummar
  */
 @Service()
 export class TripStore {
-  private readonly storage = new TripStorage((name) => this.onDeletedElsewhere(name));
+  private readonly storage = new TripStorage(
+    (name) => this.onDeletedElsewhere(name),
+    (unsaved) => this.unsavedState.set(unsaved),
+  );
   private index: StoredDoc | null = null;
   private current: StoredDoc | null = null;
   private queue: Promise<unknown> = Promise.resolve();
 
+  private readonly unsavedState = signal(false);
   private readonly tripsState = signal<readonly TripSummary[]>([]);
   private readonly tripState = signal<Trip | null>(null);
   private readonly errorState = signal<string | null>(null);
@@ -67,6 +99,8 @@ export class TripStore {
   readonly trip = this.tripState.asReadonly();
   /** Set when the browser cannot store trips. */
   readonly error = this.errorState.asReadonly();
+  /** True while some change has not reached storage, so a reload would lose it. */
+  readonly unsaved = this.unsavedState.asReadonly();
   /** Settles when the saved trips have loaded. Never rejects; see `error`. */
   readonly ready: Promise<void>;
 
@@ -110,16 +144,28 @@ export class TripStore {
       await this.withTrip(id, (doc) =>
         tripDoc.editTrip(doc, now(), (d) => tripDoc.setName(d, trimmed)),
       );
+      await this.requireIndex().flush();
     });
   }
 
   /** Deletes for good. If the open trip goes, another is opened or a new one made. */
   deleteTrip(id: string): Promise<void> {
     return this.task(async () => {
-      summaries(this.requireIndex()).delete(id);
-      this.publishTrips();
+      const index = this.requireIndex();
+      const summary = summaries(index).get(id);
+      this.unlist(id);
+      try {
+        await index.flush();
+      } catch (error) {
+        // Not recorded, so the trip would be back after a reload: keep it, data and all.
+        index.doc.transact(() => {
+          tombstones(index).delete(id);
+          if (summary) summaries(index).set(id, summary);
+        });
+        throw error;
+      }
       if (this.tripState()?.id === id) {
-        await this.release();
+        await this.release(true);
         await this.openAny();
       }
       await this.storage.delete(tripDb(id));
@@ -277,6 +323,8 @@ export class TripStore {
   }
 
   private async start(): Promise<void> {
+    // Asks the browser not to evict trips when space runs low. Best effort.
+    void navigator.storage?.persist?.().catch(() => false);
     const index = await this.storage.load(INDEX_DB);
     index.doc.on('update', () => this.publishTrips());
     this.index = index;
@@ -293,27 +341,47 @@ export class TripStore {
   }
 
   private publishTrips(): void {
-    const trips = [...summaries(this.requireIndex()).entries()].map(([id, summary]) => ({
-      id,
-      ...summary,
-    }));
-    this.tripsState.set(
-      trips.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id)),
-    );
+    const index = this.requireIndex();
+    const trips = [...summaries(index).entries()]
+      .filter(([id]) => !tombstones(index).has(id))
+      .map(([id, summary]) => ({ id, ...summary }))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
+    this.tripsState.set(labelled(trips));
   }
 
-  /** Stores a new trip, lists it and opens it. */
+  private unlist(id: string): void {
+    const index = this.requireIndex();
+    index.doc.transact(() => {
+      tombstones(index).set(id, true);
+      summaries(index).delete(id);
+    });
+  }
+
+  /** Stores a new trip, lists it and opens it. If it cannot be saved, leaves no trace of it. */
   private async save(trip: Trip): Promise<void> {
-    const stored = await this.storage.load(tripDb(trip.id));
-    tripDoc.writeTrip(stored.doc, trip);
-    summaries(this.requireIndex()).set(trip.id, summarize(trip));
+    const index = this.requireIndex();
+    const name = tripDb(trip.id);
+    let stored: StoredDoc | undefined;
+    try {
+      stored = await this.storage.load(name, true);
+      tripDoc.writeTrip(stored.doc, trip);
+      await stored.flush();
+      summaries(index).set(trip.id, summarize(trip));
+      await index.flush();
+    } catch (error) {
+      summaries(index).delete(trip.id);
+      await stored?.close(true);
+      // Not awaited: clearing up must not hold up the failure.
+      void this.storage.delete(name).catch(() => undefined);
+      throw error instanceof StorageError ? error : new StorageError();
+    }
     await this.release();
     this.attach(stored);
   }
 
   private async switchTo(id: string): Promise<boolean> {
     if (this.tripState()?.id === id) return true;
-    if (!summaries(this.requireIndex()).has(id)) return false;
+    if (!isListed(this.requireIndex(), id)) return false;
     const stored = await this.storage.load(tripDb(id));
     if (!tripDoc.readTrip(stored.doc)) {
       // Nothing readable: empty, or written by a newer version. Leave it listed and stored.
@@ -345,28 +413,32 @@ export class TripStore {
 
   /** Never re-adds a trip that was deleted meanwhile. */
   private updateSummary(trip: Trip): void {
-    const map = summaries(this.requireIndex());
+    const index = this.requireIndex();
+    if (!isListed(index, trip.id)) return;
+    const map = summaries(index);
     const summary = summarize(trip);
     const old = map.get(trip.id);
     if (old && JSON.stringify(old) !== JSON.stringify(summary)) map.set(trip.id, summary);
   }
 
-  private async release(): Promise<void> {
+  private async release(discard = false): Promise<void> {
     const stored = this.current;
     this.current = null;
     this.tripState.set(null);
-    await stored?.close();
+    await stored?.close(discard);
   }
 
   /** Applies `use` to a saved trip, open or not. */
   private async withTrip(id: string, use: (doc: Y.Doc, trip: Trip) => void): Promise<void> {
-    if (!summaries(this.requireIndex()).has(id)) throw new Error('That trip no longer exists');
+    if (!isListed(this.requireIndex(), id)) throw new Error('That trip no longer exists');
     const open = this.tripState()?.id === id ? this.current : null;
     const stored = open ?? (await this.storage.load(tripDb(id)));
     try {
       const trip = tripDoc.readTrip(stored.doc);
       if (!trip) throw new Error('That trip could not be read');
       use(stored.doc, trip);
+      await stored.flush();
+      // For the open trip, its update listener has done this.
       if (!open) this.updateSummary(tripDoc.readTrip(stored.doc)!);
     } finally {
       if (!open) await stored.close();
@@ -378,8 +450,9 @@ export class TripStore {
       const open = this.current;
       if (open?.name !== name) return;
       const id = this.tripState()!.id;
-      summaries(this.requireIndex()).delete(id);
-      await this.release();
+      // The other tab has recorded the deletion; only this tab's open copy is left.
+      this.unlist(id);
+      await this.release(true);
       await this.openAny();
     });
   }

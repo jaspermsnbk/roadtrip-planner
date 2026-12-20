@@ -3,7 +3,6 @@
 
 @import 'tailwindcss';
 @import '@openng/optimus-ui-tailwindcss';
-@import 'maplibre-gl/dist/maplibre-gl.css' layer(components);
 
 @layer base {
   html,

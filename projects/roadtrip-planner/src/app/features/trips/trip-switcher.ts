@@ -1,6 +1,7 @@
-import { Component, inject } from '@angular/core';
+import { Component, inject, signal } from '@angular/core';
 import { Button } from '../../ui/button';
 import { Panel } from '../../ui/panel';
+import { UNSAVED_MESSAGE, describeProblem } from './messages';
 import { TripStore } from './trip-store';
 
 /** Planner slot: picks the trip being edited. Renaming and backups are on the trips page. */
@@ -12,6 +13,12 @@ import { TripStore } from './trip-store';
       @if (store.error(); as error) {
         <p role="alert">{{ error }}</p>
       } @else {
+        @if (store.unsaved()) {
+          <p role="alert" class="mb-2 text-sm text-red-700">{{ unsavedMessage }}</p>
+        }
+        @if (problem()) {
+          <p role="alert" class="mb-2 text-sm text-red-700">{{ problem() }}</p>
+        }
         <div class="flex items-end gap-2">
           <label class="flex min-w-0 flex-1 flex-col gap-1 text-sm font-medium">
             Current trip
@@ -23,7 +30,7 @@ import { TripStore } from './trip-store';
             >
               @for (summary of store.trips(); track summary.id) {
                 <option [value]="summary.id" [selected]="summary.id === store.trip()?.id">
-                  {{ summary.name }}
+                  {{ summary.label }}
                 </option>
               }
             </select>
@@ -32,7 +39,7 @@ import { TripStore } from './trip-store';
             label="New trip"
             variant="secondary"
             [disabled]="!store.trip()"
-            (pressed)="store.createTrip()"
+            (pressed)="create()"
           />
         </div>
       }
@@ -42,8 +49,27 @@ import { TripStore } from './trip-store';
 export class TripSwitcher {
   protected readonly store = inject(TripStore);
 
+  protected readonly unsavedMessage = UNSAVED_MESSAGE;
+  protected readonly problem = signal('');
+
+  protected async create(): Promise<void> {
+    this.problem.set('');
+    try {
+      await this.store.createTrip();
+    } catch (error) {
+      this.problem.set(describeProblem(error));
+    }
+  }
+
   protected async open(picker: HTMLSelectElement): Promise<void> {
-    // A trip that cannot be read stays listed; show the one still open.
-    if (!(await this.store.openTrip(picker.value))) picker.value = this.store.trip()?.id ?? '';
+    this.problem.set('');
+    try {
+      if (await this.store.openTrip(picker.value)) return;
+      this.problem.set('That trip could not be read.');
+    } catch (error) {
+      this.problem.set(describeProblem(error));
+    }
+    // Show the trip that is still open.
+    picker.value = this.store.trip()?.id ?? '';
   }
 }

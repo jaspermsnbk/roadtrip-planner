@@ -78,9 +78,12 @@ test('exports a trip file, imports it back and rejects a bad one', async ({ page
   const input = page.getByLabel('Import a trip file');
   await input.setInputFiles(file(content));
   await expect(page.getByRole('status')).toHaveText('Imported Coast drive.');
-  await expect(names(page)).toHaveText(['Coast drive', 'Coast drive']);
+  // Trips with the same name are told apart.
+  for (const label of ['Coast drive (1)', 'Coast drive (2)']) {
+    await expect(page.getByRole('button', { name: `Open ${label}` })).toHaveCount(1);
+  }
 
-  await input.setInputFiles(file(content.replace('"schemaVersion": 1', '"schemaVersion": 9')));
+  await input.setInputFiles(file(content.replace('"schemaVersion":1', '"schemaVersion":9')));
   await expect(page.getByRole('alert')).toContainText('newer version');
   await input.setInputFiles(file('not json'));
   await expect(page.getByRole('alert')).toContainText('not valid JSON');
@@ -88,4 +91,61 @@ test('exports a trip file, imports it back and rejects a bad one', async ({ page
 
   await page.reload();
   await expect(names(page)).toHaveCount(2);
+});
+
+test('says so when the browser stops saving changes', async ({ page }) => {
+  // Every write is aborted once the flag is set.
+  await page.addInitScript(() => {
+    const add = IDBObjectStore.prototype.add;
+    IDBObjectStore.prototype.add = function (...args) {
+      const request = add.apply(this, args);
+      if (localStorage.getItem('fail')) this.transaction.abort();
+      return request;
+    };
+  });
+  await page.goto('/trips');
+  await expect(names(page)).toHaveText(['Untitled trip']);
+  await page.evaluate(() => localStorage.setItem('fail', '1'));
+
+  await page.getByLabel('Import a trip file').setInputFiles(
+    file(
+      JSON.stringify({
+        format: 'roadtrip-planner/trip',
+        version: 1,
+        trip: {
+          schemaVersion: 1,
+          id: 'x',
+          name: 'Never stored',
+          stops: [],
+          createdAt: '2026-01-01T00:00:00Z',
+          updatedAt: '2026-01-01T00:00:00Z',
+          settings: {
+            roundTrip: false,
+            maxDriveMinutesPerDay: 360,
+            dayStartTime: '09:00',
+            departureDate: null,
+            currency: 'USD',
+            travelers: 1,
+            mpg: 25,
+            fuelPricePerGallon: null,
+            maxDetourMinutes: 20,
+          },
+        },
+      }),
+    ),
+  );
+  await expect(page.getByRole('alert').filter({ hasText: 'could not be saved' })).toBeVisible();
+  await expect(page.getByRole('status')).toHaveText('');
+  await expect(names(page)).toHaveText(['Untitled trip']);
+
+  await rename(page, 'Untitled trip', 'Lost');
+  const banner = page.getByRole('alert').filter({ hasText: 'not being saved' });
+  await expect(banner).toBeVisible();
+  await expectNoAxeViolations(page);
+  await page.getByRole('link', { name: 'Planner' }).click();
+  await expect(banner).toBeVisible();
+
+  await page.evaluate(() => localStorage.removeItem('fail'));
+  await page.goto('/trips');
+  await expect(names(page)).toHaveText(['Untitled trip']);
 });
