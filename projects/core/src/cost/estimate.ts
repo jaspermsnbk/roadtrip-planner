@@ -209,9 +209,7 @@ export function estimateCosts(input: CostInput): CostEstimate {
   const whole = withTotal({
     distanceMeters: length,
     fuel:
-      legs && !noFuel
-        ? legCosts.reduce<number | null>((sum, leg) => plus(sum, leg.fuel), 0)
-        : null,
+      legs && !noFuel ? legCosts.reduce<number | null>((sum, leg) => plus(sum, leg.fuel), 0) : null,
     tolls: legs ? legCosts.reduce<number | null>((sum, leg) => plus(sum, leg.tolls), 0) : null,
     entered,
   });

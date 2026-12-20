@@ -195,6 +195,8 @@ describe('vehicles', () => {
     box.click();
     await fixture.whenStable();
     expect(store.trip()!.stops[1].refuel).toBe(true);
-    await vi.waitFor(() => expect(host.querySelector('details p')!.textContent).toContain('estimated'));
+    await vi.waitFor(() =>
+      expect(host.querySelector('details p')!.textContent).toContain('estimated'),
+    );
   });
 });

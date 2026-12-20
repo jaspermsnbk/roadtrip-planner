@@ -91,7 +91,9 @@ test('plans an electric trip: charging stops, chargers by type and no fuel cost'
       targets: unknown[];
     };
     return route.fulfill({
-      json: { sources_to_targets: sources.map(() => targets.map(() => ({ time: 60, distance: 1 }))) },
+      json: {
+        sources_to_targets: sources.map(() => targets.map(() => ({ time: 60, distance: 1 }))),
+      },
     });
   });
   await page.goto('/');
@@ -117,9 +119,10 @@ test('plans an electric trip: charging stops, chargers by type and no fuel cost'
   // The stubbed drive is 100 miles; this car goes 80.
   await expect(panel).toContainText('1 charging stop suggested.');
   await expect(panel).toContainText('min to charge to 80% (estimated)');
-  await expect(
-    panel.getByRole('link', { name: /A Better Route Planner/ }),
-  ).toHaveAttribute('href', /^https:\/\/abetterrouteplanner\.com\/\?destinations=/);
+  await expect(panel.getByRole('link', { name: /A Better Route Planner/ })).toHaveAttribute(
+    'href',
+    /^https:\/\/abetterrouteplanner\.com\/\?destinations=/,
+  );
   await expect(page.getByRole('region', { name: 'Costs' })).toContainText('Total without charging');
 
   const along = page.getByRole('region', { name: 'Along the way' });
