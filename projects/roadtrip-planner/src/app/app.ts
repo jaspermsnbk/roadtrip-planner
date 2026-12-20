@@ -45,14 +45,20 @@ export class App {
   private readonly main = viewChild.required<ElementRef<HTMLElement>>('main');
 
   constructor() {
-    // Move focus to the new page on navigation, but not on first load.
+    let lastPath: string | undefined;
     inject(Router)
       .events.pipe(
-        // Id 1 is the initial navigation. Counting events would miss a click that cancels it.
-        filter((event) => event instanceof NavigationEnd && event.id > 1),
+        filter((event) => event instanceof NavigationEnd),
         takeUntilDestroyed(),
       )
-      .subscribe(() => this.main().nativeElement.focus());
+      .subscribe(({ id, urlAfterRedirects }) => {
+        const path = urlAfterRedirects.split(/[?#]/)[0];
+        // Move focus to a new page, but not on first load (id 1) or query/fragment changes.
+        if (id > 1 && path !== lastPath) {
+          this.main().nativeElement.focus();
+        }
+        lastPath = path;
+      });
   }
 
   /** `href="#main"` alone would resolve against `<base>` and navigate away. */

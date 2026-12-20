@@ -1,4 +1,4 @@
-import { Component, DestroyRef, DOCUMENT, inject, signal } from '@angular/core';
+import { Component, DestroyRef, inject, signal } from '@angular/core';
 import {
   ControlComponent,
   MapComponent,
@@ -6,6 +6,7 @@ import {
 } from '@maplibre/ngx-maplibre-gl';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import { RUNTIME_CONFIG } from '../../config/runtime-config';
+import { MAP_ATTRIBUTION } from '../../map/attribution';
 import { MapContext } from '../../map/map-context';
 import { DiscoveryMapLayers } from '../discovery/discovery-map-layers';
 import { OvernightMapLayers } from '../daily-legs/overnight-map-layers';
@@ -47,16 +48,8 @@ import { RouteMapLayers } from '../route-builder/route-map-layers';
 export class TripMap {
   private readonly context = inject(MapContext);
 
-  protected readonly styleUrl = new URL(
-    inject(RUNTIME_CONFIG).mapStyleUrl,
-    inject(DOCUMENT).baseURI,
-  ).href;
-  /** Always shown, whatever the style provides. */
-  protected readonly attribution = {
-    compact: false,
-    customAttribution:
-      '<a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>',
-  };
+  protected readonly styleUrl = inject(RUNTIME_CONFIG).mapStyleUrl;
+  protected readonly attribution = MAP_ATTRIBUTION;
   protected readonly state = signal<'loading' | 'ready' | 'error'>('loading');
 
   constructor() {

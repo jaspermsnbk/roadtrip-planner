@@ -49,9 +49,27 @@ Use `<app-panel heading="...">` for the side-panel section.
 
 **A provider adapter.** Implement the core interface and change only the factory in `app/providers/<service>.provider.ts`; it may `inject(RUNTIME_CONFIG)`. Until then every call rejects with `not-configured`. An adapter the server must share (T11) belongs in core, with its HTTP function passed in.
 
+**A UI wrapper.** One file per wrapper, `app/ui/<name>.ts`, with its spec beside it; no barrel file. So that parallel tickets do not both create one, only the named owner adds these; later tickets import them.
+
+| Wrapper | Owner |
+|---|---|
+| `button`, `panel` | T01 (done) |
+| `input-text`, `dialog` | T02 |
+| `autocomplete`, `toggle`, `input-number`, `select` | T04 |
+| `textarea` | T06 |
+| `checkbox` | T08 |
+
+A wrapper not listed is named after the ticket's need (`ui/date-picker.ts`); tell the orchestrator so parallel tickets do not duplicate it.
+
+**A second map (T10).** `TripMap` and its layers belong to the planner and read planner state. The share page gets its own `features/share/share-map.ts` with its own `<mgl-map>` (style from `RUNTIME_CONFIG`, `MAP_ATTRIBUTION` from `app/map`) and its own `share-map-layers.ts`, fed by inputs from the decoded trip. Provide `MapContext` there if layers need it.
+
+## Initial bundle
+
+About 458 kB of the 500 kB warning budget is used. **T04, T05 and T08 (and anyone else) must check `pnpm build`.** Anything imported by `app.config.ts`, `app.ts` or a provider file lands in the initial bundle; keep UI libraries, CDK and MapLibre behind lazy routes.
+
 ## Runtime configuration
 
-`public/config.json` is read at startup; edit the deployed copy, no rebuild. Keys and defaults are in `app/config/runtime-config.ts`. Invalid values fall back to the default. A service worker (T12) must not serve it stale.
+`public/config.json` is read at startup; edit the deployed copy, no rebuild. Keys and defaults are in `app/config/runtime-config.ts`. Invalid values, or a file that does not load within 5 seconds, fall back to the defaults. Relative URLs resolve against the app's base URL. Service URLs are base URLs with no trailing slash (one is stripped on load), so adapters append `/path`. A service worker (T12) must not serve it stale.
 
 The default `mapStyleUrl` is a blank local style: **no basemap is chosen yet**. Point it at any MapLibre style JSON. `pmtiles://` sources also need the `pmtiles` protocol registered, which is not done. The service URL defaults are placeholders until T03 and T08 confirm them and their usage terms.
 

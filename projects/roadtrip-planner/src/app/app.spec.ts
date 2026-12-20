@@ -1,3 +1,4 @@
+import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { App } from './app';
@@ -21,6 +22,24 @@ describe('App', () => {
     for (const route of routes.filter((r) => r.loadComponent)) {
       expect(await route.loadComponent!()).toBeTruthy();
     }
+  });
+
+  it('moves focus on path changes only', async () => {
+    @Component({ template: '' })
+    class Blank {}
+    const router = TestBed.inject(Router);
+    router.resetConfig(['', 'trips'].map((path) => ({ path, component: Blank })));
+    const fixture = TestBed.createComponent(App);
+    await fixture.whenStable();
+    const focus = vi.spyOn((fixture.nativeElement as HTMLElement).querySelector('main')!, 'focus');
+
+    await router.navigateByUrl('/');
+    expect(focus).not.toHaveBeenCalled();
+    await router.navigateByUrl('/trips');
+    expect(focus).toHaveBeenCalledTimes(1);
+    await router.navigateByUrl('/trips?sort=name');
+    await router.navigateByUrl('/trips?sort=name#top');
+    expect(focus).toHaveBeenCalledTimes(1);
   });
 
   it('redirects unknown paths to the planner', async () => {

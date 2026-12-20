@@ -1,6 +1,9 @@
 import { InjectionToken } from '@angular/core';
 
-/** Read from `config.json` at startup, so deployments change it without rebuilding. */
+/**
+ * Read from `config.json` at startup, so deployments change it without rebuilding.
+ * After loading, URLs are absolute and service URLs have no trailing slash: append `/path`.
+ */
 export interface RuntimeConfig {
   /** MapLibre style JSON. The bundled default is blank: no tiles. */
   readonly mapStyleUrl: string;
@@ -57,18 +60,38 @@ function isUrl(value: string): boolean {
   }
 }
 
+export const CONFIG_TIMEOUT_MS = 5000;
+
 export async function loadRuntimeConfig(
   baseUrl: string,
   fetchFn: typeof fetch = fetch,
+  timeoutMs = CONFIG_TIMEOUT_MS,
 ): Promise<RuntimeConfig> {
   try {
-    const response = await fetchFn(new URL('config.json', baseUrl), { cache: 'no-store' });
+    const response = await fetchFn(new URL('config.json', baseUrl), {
+      cache: 'no-store',
+      // A hung request must not leave a blank page.
+      signal: AbortSignal.timeout(timeoutMs),
+    });
     if (!response.ok) {
       throw new Error(`HTTP ${response.status}`);
     }
-    return parseRuntimeConfig(await response.json());
+    return resolveUrls(parseRuntimeConfig(await response.json()), baseUrl);
   } catch (error) {
     console.warn('config.json not loaded; using defaults', error);
-    return DEFAULT_RUNTIME_CONFIG;
+    return resolveUrls(DEFAULT_RUNTIME_CONFIG, baseUrl);
   }
+}
+
+/** Makes relative URLs absolute. Empty (disabled) stays empty. */
+function resolveUrls(config: RuntimeConfig, baseUrl: string): RuntimeConfig {
+  const absolute = (url: string) => (url ? new URL(url, baseUrl).href : '');
+  const service = (url: string) => absolute(url).replace(/\/+$/, '');
+  return {
+    mapStyleUrl: absolute(config.mapStyleUrl),
+    routingUrl: service(config.routingUrl),
+    geocodingUrl: service(config.geocodingUrl),
+    poiUrl: service(config.poiUrl),
+    shareServerUrl: service(config.shareServerUrl),
+  };
 }
