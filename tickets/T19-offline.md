@@ -10,3 +10,6 @@ From T12 review (minor): after the service worker takes control, fetch config.js
 - `rooms.ts`: 5 editors pushing at once get some 503s (clients retry). Do read, inspect, trial and apply in one guard turn.
 - Refuse updates that wait on unknown values in the inspector, before the trial (about 2.5 s each now).
 - The 20-slot merge queue is shared; add a per-client cap.
+
+## Leftover item from T15 review
+- Choosing or saving a gas vehicle writes its mpg into the trip settings, so on a co-edited trip it changes everyone's fuel estimate (T14 with T16).

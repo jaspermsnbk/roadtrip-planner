@@ -30,7 +30,7 @@ One branch and git worktree per ticket. A worker implements it; a separate revie
 | T13 | License and self-hosting | F20 | T11 | done |
 | T20 | First-run tutorial | usability | T06, T12 | done |
 | T14 | Vehicle profile and range (v2) | F7 | v1 | done |
-| T15 | EV charging (v2) | F8 | T14 | in progress |
+| T15 | EV charging (v2) | F8 | T14 | done |
 | T16 | Co-editing (v2) | F11 | T11 | done |
 | T17 | GPX/KML import (v2) | F12 | v1 | done |
 | T18 | Typical traffic (v2, tier unconfirmed) | F14 | T05, T11 | todo |
