@@ -1,0 +1,68 @@
+# ${PUBLIC_URL} is filled in by the nginx image at start; nginx's own $variables are left alone.
+server {
+  listen 80;
+  root /usr/share/nginx/html;
+
+  gzip on;
+  gzip_types text/css text/javascript application/javascript application/json
+    application/manifest+json application/x-protobuf application/vnd.mapbox-vector-tile;
+
+  # Docker's DNS. Looked up per request, so that a restarted service is found again.
+  resolver 127.0.0.11 valid=10s ipv6=off;
+
+  location ^~ /server/ {
+    set $upstream server:8787;
+    rewrite ^/server(/.*)$ $1 break;
+    proxy_pass http://$upstream;
+    # The server compares a page's Origin with Host, and rate limits by the last forwarded address.
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+  }
+
+  location ^~ /tiles/ {
+    set $upstream pmtiles:8080;
+    rewrite ^/tiles(/.*)$ $1 break;
+    proxy_pass http://$upstream;
+  }
+
+  # Names with a content hash never change, so they may be kept for good.
+  location ~ "^/(media/.+|(main|polyfills|styles|chunk)-[A-Za-z0-9_-]{8}\.(js|css))$" {
+    add_header Cache-Control "public, max-age=31536000, immutable";
+    try_files $uri =404;
+  }
+
+  # Everything else keeps its name from one release to the next: check it every time. That covers
+  # index.html, config.json, maplibre.css, the map worker and a service worker's files.
+  location = /deploy/map-style.json {
+    add_header Cache-Control "no-cache";
+    sub_filter_types application/json;
+    sub_filter_once off;
+    sub_filter "__PUBLIC_URL__" "${PUBLIC_URL}";
+  }
+
+  # nginx's type list has no entry for these, and a module worker is refused without one.
+  location ~ \.mjs$ {
+    types {}
+    default_type text/javascript;
+    add_header Cache-Control "no-cache";
+    try_files $uri =404;
+  }
+
+  location ~ \.webmanifest$ {
+    types {}
+    default_type application/manifest+json;
+    add_header Cache-Control "no-cache";
+    try_files $uri =404;
+  }
+
+  # A missing file is an error, not the app's page.
+  location ~ \.(js|css|json|ico|png|svg|webp|woff2)$ {
+    add_header Cache-Control "no-cache";
+    try_files $uri =404;
+  }
+
+  location / {
+    add_header Cache-Control "no-cache";
+    try_files $uri /index.html;
+  }
+}

@@ -137,14 +137,22 @@ test('opens without a network, map included', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test('takes a changed config.json at once', async ({ page }) => {
+test('takes a changed config.json at once, and keeps a copy', async ({ page }) => {
   await install(page);
 
-  replaced.set('config.json', JSON.stringify({ mapStyleUrl: 'other-style.json' }));
-  replaced.set('other-style.json', BLANK_STYLE);
-  const style = page.waitForRequest(`${address}/other-style.json`);
+  // As the self-hosted stack does: its own config.json, pointing at its own map style.
+  replaced.set('config.json', JSON.stringify({ mapStyleUrl: 'deploy/map-style.json' }));
+  replaced.set('deploy/map-style.json', BLANK_STYLE);
+  const style = page.waitForRequest(`${address}/deploy/map-style.json`);
   await page.reload();
   await style;
+  await mapReady(page);
+
+  down = true;
+  const again = page.waitForRequest(`${address}/deploy/map-style.json`);
+  await page.reload();
+  await again;
+  await mapReady(page);
 });
 
 test('leaves other origins, the server and tiles alone', async ({ page, context }) => {

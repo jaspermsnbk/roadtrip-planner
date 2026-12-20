@@ -24,21 +24,14 @@
   "dataGroups": [
     {
       "name": "deployment-settings",
-      "urls": ["/config.json", "/map-style.json"],
+      "urls": ["/config.json", "/map-style.json", "/deploy/map-style.json"],
       "cacheConfig": {
         "strategy": "freshness",
-        "maxSize": 2,
+        "maxSize": 3,
         "maxAge": "30d",
         "timeout": "3s"
       }
     }
   ],
-  "navigationUrls": [
-    "/**",
-    "!/**/*.*",
-    "!/**/*__*",
-    "!/**/*__*/**",
-    "!/server/**",
-    "!/tiles/**"
-  ]
+  "navigationUrls": ["/**", "!/**/*.*", "!/**/*__*", "!/**/*__*/**", "!/server/**", "!/tiles/**"]
 }

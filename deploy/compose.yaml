@@ -1,0 +1,69 @@
+# Self-hosting: the web app, the optional server, Valhalla, Photon and a PMTiles basemap.
+# See "Self-hosting" in ../README.md: the basemap file has to be made before the first start.
+name: roadtrip
+
+services:
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/web.Dockerfile
+    ports:
+      - '${WEB_BIND:-127.0.0.1:8080}:80'
+    environment:
+      # The address people type, without a trailing slash.
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
+    volumes:
+      - ./config.json:/usr/share/nginx/html/config.json:ro
+      - ./map-style.json:/usr/share/nginx/html/deploy/map-style.json:ro
+    depends_on:
+      - server
+      - pmtiles
+    restart: unless-stopped
+
+  server:
+    build:
+      context: ..
+      dockerfile: deploy/server.Dockerfile
+    environment:
+      ROUTING_URL: http://valhalla:8002
+      GEOCODING_URL: http://photon:2322
+      # Not self-hosted here: a shared public server, for light use only.
+      POI_URL: ${POI_URL:-https://overpass-api.de/api/interpreter}
+      USER_AGENT: ${USER_AGENT:-roadtrip-planner-server}
+      # The web container is the reverse proxy.
+      TRUST_PROXY: '1'
+    volumes:
+      - server-data:/data
+    restart: unless-stopped
+
+  valhalla:
+    image: ghcr.io/valhalla/valhalla-scripted:3.9.3
+    environment:
+      # Read on the first start only, when the volume holds no tiles.
+      tile_urls: ${VALHALLA_TILE_URLS:-https://download.geofabrik.de/europe/andorra-latest.osm.pbf}
+    volumes:
+      - valhalla-data:/custom_files
+    restart: unless-stopped
+
+  photon:
+    build:
+      context: ..
+      dockerfile: deploy/photon.Dockerfile
+    environment:
+      PHOTON_DB_URL: ${PHOTON_DB_URL:-https://download1.graphhopper.com/public/europe/andorra/photon-db-andorra-1.0-latest.tar.bz2}
+      JAVA_OPTS: ${PHOTON_JAVA_OPTS:-}
+    volumes:
+      - photon-data:/photon/data
+    restart: unless-stopped
+
+  pmtiles:
+    image: protomaps/go-pmtiles:v1.31.2
+    command: ['serve', '/data', '--public-url=${PUBLIC_URL:-http://localhost:8080}/tiles']
+    volumes:
+      - ./data:/data:ro
+    restart: unless-stopped
+
+volumes:
+  server-data:
+  valhalla-data:
+  photon-data:

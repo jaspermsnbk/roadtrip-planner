@@ -16,7 +16,73 @@ pnpm test:server # optional server type-check and tests
 pnpm e2e         # Playwright + axe; set E2E_PORT to change the port
 ```
 
-The default map style, `map-style.json`, loads raster tiles from `tile.openstreetmap.org`: for development only. Point `mapStyleUrl` in `config.json` at another style before deploying.
+Tests use fakes and recorded answers, never live services.
+
+## Self-hosting
+
+The app is a static single-page app. The simplest deployment is any web server over the output of `pnpm build` (`dist/roadtrip-planner/browser`), with `config.json` and the map style edited to point at services you may use. [`deploy/compose.yaml`](deploy/compose.yaml) runs everything on one machine instead.
+
+**How far this was tested:** `pnpm build` and `pnpm build:server`, `docker compose config`, and the nginx configuration (with nginx 1.28 on the host, not the 1.30 image) in front of the built app, the server (with a stand-in for routing and search) and `pmtiles serve` with a small Andorra extract, where the map drew; and Photon 1.3.0 with its start script and the Andorra database, on Java 21 on the host. **No image was built and no container was started**, so the Dockerfiles, the compose stack and Valhalla have not been run.
+
+| Service    | What it is                                                                            |
+| ---------- | ------------------------------------------------------------------------------------- |
+| `web`      | nginx with the built app; passes `/server/` and `/tiles/` on to the others            |
+| `server`   | the [optional server](projects/server/README.md): share links, API and proxy          |
+| `valhalla` | routing ([Valhalla's image](https://github.com/valhalla/valhalla/tree/master/docker)) |
+| `photon`   | place search (komoot's release jar; its database is downloaded on first start)        |
+| `pmtiles`  | basemap tiles ([go-pmtiles](https://docs.protomaps.com/pmtiles/cli#serve))            |
+
+Places along the route are **not** self-hosted: the server forwards those searches to the public Overpass server (set `POI_URL` to your own).
+
+### Start it
+
+The defaults cover Andorra, which is small enough to try things out. The map opens over the United States, so zoom to your region, or search for a place in it.
+
+1. Make the basemap. Pick a current daily build at [maps.protomaps.com/builds](https://maps.protomaps.com/builds/) (old ones are removed) and cut out your region; `--bbox` is west, south, east, north.
+
+   ```bash
+   mkdir -p deploy/data
+   docker run --rm -v "$PWD/deploy/data:/data" protomaps/go-pmtiles:v1.31.2 \
+     extract https://build.protomaps.com/YYYYMMDD.pmtiles /data/basemap.pmtiles \
+     --bbox=1.40,42.42,1.80,42.66
+   ```
+
+2. Optionally, `cp deploy/.env.example deploy/.env` and edit it.
+3. `docker compose -f deploy/compose.yaml up -d --build`
+4. Open <http://localhost:8080>. Routing and search answer only once Valhalla has built its tiles and Photon has unpacked its database; watch `docker compose -f deploy/compose.yaml logs -f`.
+
+### Another region
+
+- `VALHALLA_TILE_URLS`: one or more `.osm.pbf` extracts, for example from [Geofabrik](https://download.geofabrik.de/).
+- `PHOTON_DB_URL`: a `photon-db-*-1.0-latest.tar.bz2` file for your country or continent from [GraphHopper's downloads](https://download1.graphhopper.com/public/).
+- The basemap: run the `extract` command again with another `--bbox`.
+
+Valhalla and Photon fetch their data only when their volume is empty. To change region or refresh the data, run `docker compose -f deploy/compose.yaml down`, then `docker volume rm roadtrip_valhalla-data roadtrip_photon-data`, and start again. Leave `roadtrip_server-data` alone: it holds the stored trips.
+
+Large regions need a lot of disk, memory and build time. For the whole planet, Photon's [README](https://github.com/komoot/photon#requirements) gives about 95 GB of disk and recommends 64 GB of memory, and the Protomaps basemap is over 100 GB.
+
+### Opening it to others
+
+- The stack listens on `127.0.0.1` only. Read [Exposing it](projects/server/README.md#exposing-it) before changing `WEB_BIND`: there are no accounts, and stored trips never expire.
+- Put a reverse proxy with HTTPS in front, and set `PUBLIC_URL` to the address people use (no trailing slash; the app must be at the root of its host). Browsers install a web app only over HTTPS or on localhost.
+- Behind such a second proxy the server sees all visitors as one client for its rate limits. Raise the `RATE_LIMIT_*` settings in `compose.yaml`, or have nginx take the client address from your proxy ([`real_ip`](https://nginx.org/en/docs/http/ngx_http_realip_module.html)).
+- To change the app's service addresses, edit `deploy/config.json` or `deploy/map-style.json` and restart `web`.
+
+### Cache headers
+
+If you use another web server, copy what [`deploy/nginx.conf.template`](deploy/nginx.conf.template) does:
+
+- Only files with a content hash in their name (`main-*.js`, `chunk-*.js`, `styles-*.css`, `media/`) may be cached for good (`immutable`).
+- Everything else must be revalidated (`Cache-Control: no-cache`): `index.html`, `config.json`, the map style, `maplibre.css`, the `maplibre-gl-*.mjs` worker files, the web manifest and the service worker files (`sw.js`, `ngsw-worker.js`, `ngsw.json`). The service worker fetches `config.json` and the map style from the network first, so edits to them reach installed apps.
+- Serve `.mjs` as `text/javascript`, answer unknown paths with `index.html`, and answer missing files with 404.
+
+## Basemap
+
+The bundled `map-style.json` draws raster tiles from `tile.openstreetmap.org`. **It is for development only**: the [tile usage policy](https://operations.osmfoundation.org/policies/tiles/) does not allow heavy use, and a deployment should not depend on it. Set `mapStyleUrl` in `config.json` to another MapLibre style.
+
+The compose stack does this with [`deploy/map-style.json`](deploy/map-style.json), a plain style for the [Protomaps basemap](https://docs.protomaps.com/basemaps/layers). The tiles come from your own `pmtiles serve`, but the label fonts are still loaded from `protomaps.github.io`; copy them from [basemaps-assets](https://github.com/protomaps/basemaps-assets) and change `glyphs` to host them too.
+
+The app cannot read a `.pmtiles` file directly: a style with a `pmtiles://` source needs the PMTiles protocol, which the app does not register yet. That is why the tiles go through `pmtiles serve`, which offers them as ordinary tile addresses.
 
 ## Optional server
 
@@ -73,3 +139,7 @@ A leg is priced where it starts. The default fuel economy of 25 mpg is an unsour
 ## Places along the route
 
 Set `poiUrl` in `config.json` to an [Overpass](https://wiki.openstreetmap.org/wiki/Overpass_API) interpreter. The default, `https://overpass-api.de/api/interpreter`, is a shared public server with [usage limits](https://dev.overpass-api.de/overpass-doc/en/preface/commons.html), often busy, and meant for light use: for anything more, run your own or put a caching proxy in front. A search covers at most 500 km of route, as a few requests sent one at a time. Each request returns at most 200 places per category (national parks are counted apart); the app says which lists were cut short, and when part of the route could not be searched.
+
+## License
+
+[MIT](LICENSE). Map data is © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) under the ODbL, and the services and images above have licenses and usage terms of their own.

@@ -27,7 +27,7 @@ One branch and git worktree per ticket. A worker implements it; a separate revie
 | T10 | Share link and read-only view | F10 | T04 | done |
 | T11 | Optional server | F10, F6 | T07, T10 | done |
 | T12 | Installable responsive PWA | F18 | T05-T10 | in progress |
-| T13 | License and self-hosting | F20 | T11 | in progress |
+| T13 | License and self-hosting | F20 | T11 | done |
 | T20 | First-run tutorial | usability | T06, T12 | todo |
 | T14 | Vehicle profile and range (v2) | F7 | v1 | todo |
 | T15 | EV charging (v2) | F8 | T14 | todo |
