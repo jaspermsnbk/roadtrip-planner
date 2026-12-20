@@ -65,21 +65,24 @@ import { LodgingLinks } from './lodging-links';
         @if (state.error(); as error) {
           <p role="alert" class="text-sm text-red-700">{{ error }}</p>
         }
+        <!-- Always present, so that what appears in it is read out. -->
+        <div aria-live="polite" class="notices flex flex-col gap-3 text-sm empty:-mt-3">
+          @if (state.status() === 'done') {
+            @if (state.routeChanged()) {
+              <p>The route has changed. Search again to cover it.</p>
+            }
+            @if (state.incomplete()) {
+              <p>Part of the route could not be searched. Search again to try the whole of it.</p>
+            }
+            @if (truncatedNotice(); as notice) {
+              <p>{{ notice }}</p>
+            }
+            @if (state.unsearched().length) {
+              <p>Search again to include the categories you added.</p>
+            }
+          }
+        </div>
         @if (state.status() === 'done') {
-          @if (state.routeChanged()) {
-            <p class="text-sm">The route has changed. Search again to cover it.</p>
-          }
-          @if (state.incomplete()) {
-            <p class="text-sm">
-              Part of the route could not be searched. Search again to try the whole of it.
-            </p>
-          }
-          @if (truncatedNotice(); as notice) {
-            <p class="text-sm">{{ notice }}</p>
-          }
-          @if (state.unsearched().length) {
-            <p class="text-sm">Search again to include the categories you added.</p>
-          }
           @if (state.timingError()) {
             <div role="alert" class="flex flex-col items-start gap-2 text-sm text-red-700">
               <p>Detour times are not available. Check the routing service.</p>
