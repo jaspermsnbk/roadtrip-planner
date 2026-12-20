@@ -22,8 +22,44 @@ Scope is in `SPEC.md`, stack and design rules in `AGENTS.md`. This file says whe
 - `createTrip`, `createStop`, `createId` build values. Time is passed in.
 - Providers accept an `AbortSignal` and reject only with `ProviderError`.
 - Each area has a module (`schedule`, `cost`, `handoff`, `export`, `share`, `trip-file`, `import`, `vehicle`) already exported from the root: fill its `index.ts`.
-- Validating untrusted trip data is not written yet. T02 adds it in `trip-file`; T10 and T17 reuse it.
+- Treat any trip from outside (file, link, import) as untrusted: pass it through `parseTrip` from `trip-file`. See "Trip files and validation".
 - Changing a `Trip` field affects saved and shared data: bump `TRIP_SCHEMA_VERSION` once data exists in the wild.
+
+## Trip store
+
+`TripStore` (`app/features/trips/trip-store.ts`, `providedIn` root) is the only way features read or change saved trips. Import it from lazy code only: it brings in Yjs.
+
+| Member | Notes |
+|---|---|
+| `trip()` | The open trip, an immutable `Trip`; null while loading or if storage failed. Loading picks the last opened trip and makes one if there is none. |
+| `trips()` | `TripSummary` list, newest trip first. |
+| `error()`, `ready` | Storage failure message; `ready` settles once loading ends. |
+| `createTrip`, `openTrip`, `renameTrip`, `deleteTrip`, `exportTrip`, `importTrip` | Async, run one at a time. Import always adds a new trip. |
+| `addStop(init, index?)`, `updateStop(id, patch)`, `moveStop(id, toIndex)`, `removeStop(id)` | Synchronous edits to the open trip. `toIndex` is where the stop ends up. |
+| `addLink` / `updateLink` / `removeLink`, `addCost` / `updateCost` / `removeCost` | By stop id. `updateStop` does not touch links or costs. |
+| `updateSettings(patch)`, `rename(name)` | |
+
+- Edits save themselves; there is no save call. An edit that breaks the rules below throws `TripDataError` and changes nothing: catch it in forms. Wrap map longitudes to -180..180 (`lngLat.wrap()`), and give whole `visitMinutes`.
+- Editing calls throw if no trip is open. Editing a stop that no longer exists does nothing (adding to one throws).
+- An edit applies to whichever trip is open when it is made. After an `await`, check `trip()?.id` if that matters.
+
+### Yjs document
+
+One document per trip (IndexedDB `roadtrip:trip:<id>`) and one index of summaries (`roadtrip:index`). Open tabs pass updates to each other over a `BroadcastChannel`. `trip-doc.ts` holds every read and write.
+
+| Root map | Contents |
+|---|---|
+| `meta` | `schemaVersion`, `id`, `name`, `createdAt`, `updatedAt` |
+| `settings` | One key per `TripSettings` field |
+| `stops` | Stop id to a map of the stop's fields, plus `order`, `links` and `costs`. The last two are maps from item id to a map of fields plus `order`. |
+
+- Order is the `order` string (fractional index, `order-key.ts`), ties broken by id; it is not part of `Trip`. Moving a stop rewrites only that key, so a move and an edit made at the same time both survive, and nothing is duplicated. Never use a `Y.Array` for stops.
+- Concurrent changes to different fields merge. Concurrent changes to one field, including a note's text or two moves of one stop, keep one of them. Deleting a stop or item wins over editing it.
+- Co-editing (T16) attaches its provider to `store.doc`, which is replaced when another trip is opened (track `trip()?.id`). Updates from a provider appear in `trip()`. Data from peers is not validated on arrival, except that non-http(s) links are hidden.
+
+### Trip files and validation
+
+`trip-file` in core: `parseTrip`, `parseStop`, `parseSettings`, `parseLink`, `parseCost`, `parseTripName` take `unknown`, return a fresh value with only the known fields, and throw `TripDataError`. Limits are in `TRIP_LIMITS`; links must be absolute http or https. `serializeTripFile(trip, now)` and `parseTripFile(text)` handle the backup format `{ format: 'roadtrip-planner/trip', version: 1, exportedAt, trip }`, at most `MAX_TRIP_FILE_BYTES` (10 MB). There is no cap on stops; whoever reads other input (T10, T17) must bound its size.
 
 ## Adding things
 
@@ -54,7 +90,7 @@ Use `<app-panel heading="...">` for the side-panel section.
 | Wrapper | Owner |
 |---|---|
 | `button`, `panel` | T01 (done) |
-| `input-text`, `dialog` | T02 |
+| `input-text`, `dialog` | T02 (done) |
 | `autocomplete`, `toggle`, `input-number`, `select` | T04 |
 | `textarea` | T06 |
 | `checkbox` | T08 |
@@ -65,7 +101,7 @@ A wrapper not listed is named after the ticket's need (`ui/date-picker.ts`); tel
 
 ## Initial bundle
 
-About 458 kB of the 500 kB warning budget is used. **T04, T05 and T08 (and anyone else) must check `pnpm build`.** Anything imported by `app.config.ts`, `app.ts` or a provider file lands in the initial bundle; keep UI libraries, CDK and MapLibre behind lazy routes.
+About 491 kB of the 500 kB warning budget is used. Components that import `CommonModule` (many Optimus ones, including its dialog) or `DatePipe` pull `@angular/common` code into the initial bundle even from lazy routes, about 11 to 18 kB; check before adding one. `app/ui/dialog` uses the native element for this reason. **T04, T05 and T08 (and anyone else) must check `pnpm build`.** Anything imported by `app.config.ts`, `app.ts` or a provider file lands in the initial bundle; keep UI libraries, CDK and MapLibre behind lazy routes.
 
 ## Runtime configuration
 

@@ -1,0 +1,403 @@
+import { DestroyRef, Service, inject, signal } from '@angular/core';
+import {
+  TripDataError,
+  createId,
+  createStop,
+  createTrip,
+  parseCost,
+  parseLink,
+  parseSettings,
+  parseStop,
+  parseTripFile,
+  parseTripName,
+  serializeTripFile,
+  type LngLat,
+  type ReferenceLink,
+  type Stop,
+  type StopCost,
+  type Trip,
+  type TripSettings,
+} from '@roadtrip/core';
+import type * as Y from 'yjs';
+import * as tripDoc from './trip-doc';
+import { TripStorage, fromOtherTab, type StoredDoc } from './trip-storage';
+
+export interface TripSummary {
+  readonly id: string;
+  readonly name: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly stopCount: number;
+}
+
+export type StopInit = { name: string; location: LngLat } & Partial<Omit<Stop, 'id'>>;
+/** Links and costs have their own methods, so that concurrent edits to them are not overwritten. */
+export type StopPatch = Partial<Omit<Stop, 'id' | 'links' | 'costs'>>;
+
+const INDEX_DB = 'roadtrip:index';
+const tripDb = (id: string) => `roadtrip:trip:${id}`;
+const LAST_TRIP_KEY = 'roadtrip:last-trip';
+const DEFAULT_NAME = 'Untitled trip';
+
+const now = () => new Date().toISOString();
+const summaries = (index: StoredDoc) => index.doc.getMap<Omit<TripSummary, 'id'>>('trips');
+
+function summarize({ name, createdAt, updatedAt, stops }: Trip): Omit<TripSummary, 'id'> {
+  return { name, createdAt, updatedAt, stopCount: stops.length };
+}
+
+/**
+ * The trips saved in this browser and the one being edited. Edits apply at once and save
+ * themselves; those that break the trip rules throw `TripDataError` and change nothing.
+ */
+@Service()
+export class TripStore {
+  private readonly storage = new TripStorage((name) => this.onDeletedElsewhere(name));
+  private index: StoredDoc | null = null;
+  private current: StoredDoc | null = null;
+  private queue: Promise<unknown> = Promise.resolve();
+
+  private readonly tripsState = signal<readonly TripSummary[]>([]);
+  private readonly tripState = signal<Trip | null>(null);
+  private readonly errorState = signal<string | null>(null);
+
+  /** Newest trip first, so that editing one does not move it. */
+  readonly trips = this.tripsState.asReadonly();
+  /** The open trip; null only while loading, or if storage failed. */
+  readonly trip = this.tripState.asReadonly();
+  /** Set when the browser cannot store trips. */
+  readonly error = this.errorState.asReadonly();
+  /** Settles when the saved trips have loaded. Never rejects; see `error`. */
+  readonly ready: Promise<void>;
+
+  constructor() {
+    this.ready = this.enqueue(() => this.start()).catch(() => {
+      this.errorState.set(
+        'Your trips could not be opened. Check that this browser allows sites to store data.',
+      );
+    });
+    inject(DestroyRef).onDestroy(() => {
+      this.storage.dispose();
+      void this.current?.close();
+      void this.index?.close();
+    });
+  }
+
+  /** The open trip's Yjs document, for sync providers. Replaced when another trip is opened. */
+  get doc(): Y.Doc | null {
+    return this.current?.doc ?? null;
+  }
+
+  // Trips
+
+  /** Creates a trip, opens it and resolves with its id. */
+  createTrip(name = DEFAULT_NAME): Promise<string> {
+    return this.task(async () => {
+      const trip = createTrip({ now: now(), name: parseTripName(name.trim()) });
+      await this.save(trip);
+      return trip.id;
+    });
+  }
+
+  /** Resolves false if there is no such trip. */
+  openTrip(id: string): Promise<boolean> {
+    return this.task(() => this.switchTo(id));
+  }
+
+  renameTrip(id: string, name: string): Promise<void> {
+    return this.task(async () => {
+      const trimmed = parseTripName(name.trim());
+      await this.withTrip(id, (doc) =>
+        tripDoc.editTrip(doc, now(), (d) => tripDoc.setName(d, trimmed)),
+      );
+    });
+  }
+
+  /** Deletes for good. If the open trip goes, another is opened or a new one made. */
+  deleteTrip(id: string): Promise<void> {
+    return this.task(async () => {
+      summaries(this.requireIndex()).delete(id);
+      this.publishTrips();
+      if (this.tripState()?.id === id) {
+        await this.release();
+        await this.openAny();
+      }
+      await this.storage.delete(tripDb(id));
+    });
+  }
+
+  /** The contents of a backup file for one trip. */
+  exportTrip(id: string): Promise<string> {
+    return this.task(async () => {
+      let content = '';
+      await this.withTrip(id, (_, trip) => (content = serializeTripFile(trip, now())));
+      return content;
+    });
+  }
+
+  /**
+   * Adds the trip in a backup file as a new trip, opens it and resolves with its id. It never
+   * replaces a saved trip. An invalid file throws `TripDataError` and changes nothing.
+   */
+  importTrip(content: string): Promise<string> {
+    return this.task(async () => {
+      const trip = { ...parseTripFile(content), id: createId() };
+      await this.save(trip);
+      return trip.id;
+    });
+  }
+
+  // Edits to the open trip
+
+  rename(name: string): void {
+    const trimmed = parseTripName(name.trim());
+    this.edit((doc) => tripDoc.setName(doc, trimmed));
+  }
+
+  updateSettings(patch: Partial<TripSettings>): void {
+    const settings = parseSettings({ ...this.requireTrip().settings, ...patch });
+    const changed = Object.fromEntries(
+      Object.keys(patch).map((key) => [key, settings[key as keyof TripSettings]]),
+    );
+    this.edit((doc) => tripDoc.setSettings(doc, changed));
+  }
+
+  /** Appends, or inserts before the stop now at `index`. Returns the new stop's id. */
+  addStop(init: StopInit, index?: number): string {
+    const stop = parseStop(createStop({ ...init, id: createId() }));
+    this.edit((doc) => tripDoc.insertStop(doc, stop, index));
+    return stop.id;
+  }
+
+  updateStop(stopId: string, patch: StopPatch): void {
+    const stop = this.findStop(stopId);
+    if (!stop) return;
+    const parsed = parseStop({ ...stop, ...patch, id: stopId });
+    const changed = Object.fromEntries(
+      Object.keys(patch)
+        .filter((key) => key !== 'id' && key !== 'links' && key !== 'costs')
+        .map((key) => [key, parsed[key as keyof StopPatch]]),
+    );
+    this.edit((doc) => tripDoc.setStopFields(doc, stopId, changed));
+  }
+
+  /** Moves a stop so that it ends up at position `toIndex`. */
+  moveStop(stopId: string, toIndex: number): void {
+    this.edit((doc) => tripDoc.moveStop(doc, stopId, toIndex));
+  }
+
+  removeStop(stopId: string): void {
+    this.edit((doc) => tripDoc.removeStop(doc, stopId));
+  }
+
+  addLink(stopId: string, link: Omit<ReferenceLink, 'id'>): string {
+    return this.addItem(stopId, 'links', parseLink({ ...link, id: createId() }));
+  }
+
+  /** Pass `title: undefined` to clear the title. */
+  updateLink(stopId: string, linkId: string, patch: Partial<Omit<ReferenceLink, 'id'>>): void {
+    this.updateItem(stopId, 'links', linkId, patch, parseLink);
+  }
+
+  removeLink(stopId: string, linkId: string): void {
+    this.edit((doc) => tripDoc.removeItem(doc, stopId, 'links', linkId));
+  }
+
+  addCost(stopId: string, cost: Omit<StopCost, 'id'>): string {
+    return this.addItem(stopId, 'costs', parseCost({ ...cost, id: createId() }));
+  }
+
+  /** Pass `label: undefined` to clear the label. */
+  updateCost(stopId: string, costId: string, patch: Partial<Omit<StopCost, 'id'>>): void {
+    this.updateItem(stopId, 'costs', costId, patch, parseCost);
+  }
+
+  removeCost(stopId: string, costId: string): void {
+    this.edit((doc) => tripDoc.removeItem(doc, stopId, 'costs', costId));
+  }
+
+  // Internals
+
+  private addItem(stopId: string, kind: tripDoc.ItemKind, item: { id: string }): string {
+    if (!this.findStop(stopId)) throw new TripDataError('stop does not exist');
+    this.edit((doc) => tripDoc.insertItem(doc, stopId, kind, item));
+    return item.id;
+  }
+
+  private updateItem<K extends tripDoc.ItemKind>(
+    stopId: string,
+    kind: K,
+    itemId: string,
+    patch: object,
+    parse: (value: unknown) => tripDoc.Item<K>,
+  ): void {
+    const item = this.findStop(stopId)?.[kind].find(({ id }) => id === itemId);
+    if (!item) return;
+    const parsed = new Map(Object.entries(parse({ ...item, ...patch, id: itemId })));
+    const changed = Object.fromEntries(
+      Object.keys(patch)
+        .filter((key) => key !== 'id')
+        .map((key) => [key, parsed.get(key)]),
+    );
+    this.edit((doc) => tripDoc.setItemFields(doc, stopId, kind, itemId, changed));
+  }
+
+  private requireTrip(): Trip {
+    const trip = this.tripState();
+    if (!trip) throw new Error('No trip is open');
+    return trip;
+  }
+
+  private findStop(stopId: string): Stop | undefined {
+    return this.requireTrip().stops.find((stop) => stop.id === stopId);
+  }
+
+  private requireIndex(): StoredDoc {
+    if (!this.index) throw new Error('Trip storage is not available');
+    return this.index;
+  }
+
+  private edit(change: (doc: Y.Doc) => boolean): void {
+    this.requireTrip();
+    tripDoc.editTrip(this.current!.doc, now(), change);
+  }
+
+  private enqueue<T>(run: () => Promise<T>): Promise<T> {
+    const result = this.queue.then(run);
+    this.queue = result.catch(() => undefined);
+    return result;
+  }
+
+  /** Runs after loading and any earlier task, one at a time. */
+  private task<T>(run: () => Promise<T>): Promise<T> {
+    return this.enqueue(async () => {
+      this.requireIndex();
+      return run();
+    });
+  }
+
+  private async start(): Promise<void> {
+    const index = await this.storage.load(INDEX_DB);
+    index.doc.on('update', () => this.publishTrips());
+    this.index = index;
+    this.publishTrips();
+    const last = readLastTrip();
+    if (!last || !(await this.switchTo(last))) await this.openAny();
+  }
+
+  private async openAny(): Promise<void> {
+    for (const { id } of this.tripsState()) {
+      if (await this.switchTo(id)) return;
+    }
+    await this.save(createTrip({ now: now(), name: DEFAULT_NAME }));
+  }
+
+  private publishTrips(): void {
+    const trips = [...summaries(this.requireIndex()).entries()].map(([id, summary]) => ({
+      id,
+      ...summary,
+    }));
+    this.tripsState.set(
+      trips.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id)),
+    );
+  }
+
+  /** Stores a new trip, lists it and opens it. */
+  private async save(trip: Trip): Promise<void> {
+    const stored = await this.storage.load(tripDb(trip.id));
+    tripDoc.writeTrip(stored.doc, trip);
+    summaries(this.requireIndex()).set(trip.id, summarize(trip));
+    await this.release();
+    this.attach(stored);
+  }
+
+  private async switchTo(id: string): Promise<boolean> {
+    if (this.tripState()?.id === id) return true;
+    if (!summaries(this.requireIndex()).has(id)) return false;
+    const stored = await this.storage.load(tripDb(id));
+    if (!tripDoc.readTrip(stored.doc)) {
+      // Nothing readable: empty, or written by a newer version. Leave it listed and stored.
+      await stored.close();
+      return false;
+    }
+    await this.release();
+    this.attach(stored);
+    return true;
+  }
+
+  private attach(stored: StoredDoc): void {
+    this.current = stored;
+    const publish = (trip: Trip) => {
+      this.tripState.set(trip);
+      writeLastTrip(trip.id);
+    };
+    stored.doc.on('update', (_: Uint8Array, origin: unknown) => {
+      const trip = tripDoc.readTrip(stored.doc);
+      if (!trip) return;
+      publish(trip);
+      // The tab that made the edit updates the list.
+      if (!fromOtherTab(origin)) this.updateSummary(trip);
+    });
+    const trip = tripDoc.readTrip(stored.doc)!;
+    publish(trip);
+    this.updateSummary(trip);
+  }
+
+  /** Never re-adds a trip that was deleted meanwhile. */
+  private updateSummary(trip: Trip): void {
+    const map = summaries(this.requireIndex());
+    const summary = summarize(trip);
+    const old = map.get(trip.id);
+    if (old && JSON.stringify(old) !== JSON.stringify(summary)) map.set(trip.id, summary);
+  }
+
+  private async release(): Promise<void> {
+    const stored = this.current;
+    this.current = null;
+    this.tripState.set(null);
+    await stored?.close();
+  }
+
+  /** Applies `use` to a saved trip, open or not. */
+  private async withTrip(id: string, use: (doc: Y.Doc, trip: Trip) => void): Promise<void> {
+    if (!summaries(this.requireIndex()).has(id)) throw new Error('That trip no longer exists');
+    const open = this.tripState()?.id === id ? this.current : null;
+    const stored = open ?? (await this.storage.load(tripDb(id)));
+    try {
+      const trip = tripDoc.readTrip(stored.doc);
+      if (!trip) throw new Error('That trip could not be read');
+      use(stored.doc, trip);
+      if (!open) this.updateSummary(tripDoc.readTrip(stored.doc)!);
+    } finally {
+      if (!open) await stored.close();
+    }
+  }
+
+  private onDeletedElsewhere(name: string): void {
+    void this.enqueue(async () => {
+      const open = this.current;
+      if (open?.name !== name) return;
+      const id = this.tripState()!.id;
+      summaries(this.requireIndex()).delete(id);
+      await this.release();
+      await this.openAny();
+    });
+  }
+}
+
+/** `localStorage` can be missing or blocked; forgetting the last trip is harmless. */
+function readLastTrip(): string | null {
+  try {
+    return localStorage.getItem(LAST_TRIP_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function writeLastTrip(id: string): void {
+  try {
+    localStorage.setItem(LAST_TRIP_KEY, id);
+  } catch {
+    // Not essential.
+  }
+}
