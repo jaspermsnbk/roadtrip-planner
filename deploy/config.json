@@ -1,0 +1,7 @@
+{
+  "mapStyleUrl": "deploy/map-style.json",
+  "routingUrl": "server/proxy/routing",
+  "geocodingUrl": "server/proxy/geocoding",
+  "poiUrl": "server/proxy/poi",
+  "shareServerUrl": "server"
+}

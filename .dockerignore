@@ -1,0 +1,9 @@
+.git
+.angular
+**/node_modules
+dist
+data
+deploy/data
+deploy/.env
+test-results
+playwright-report

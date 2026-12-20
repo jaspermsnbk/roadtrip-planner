@@ -1,0 +1,163 @@
+{
+  "version": 8,
+  "name": "Self-hosted Protomaps basemap",
+  "glyphs": "https://protomaps.github.io/basemaps-assets/fonts/{fontstack}/{range}.pbf",
+  "sources": {
+    "protomaps": {
+      "type": "vector",
+      "url": "__PUBLIC_URL__/tiles/basemap.json"
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#a9cbe8"
+      }
+    },
+    {
+      "id": "earth",
+      "type": "fill",
+      "source": "protomaps",
+      "source-layer": "earth",
+      "filter": ["==", ["geometry-type"], "Polygon"],
+      "paint": {
+        "fill-color": "#f2efe9"
+      }
+    },
+    {
+      "id": "parks",
+      "type": "fill",
+      "source": "protomaps",
+      "source-layer": "landuse",
+      "filter": [
+        "in",
+        ["get", "kind"],
+        ["literal", ["park", "national_park", "nature_reserve", "forest", "wood"]]
+      ],
+      "paint": {
+        "fill-color": "#cfe3bd"
+      }
+    },
+    {
+      "id": "water",
+      "type": "fill",
+      "source": "protomaps",
+      "source-layer": "water",
+      "filter": ["==", ["geometry-type"], "Polygon"],
+      "paint": {
+        "fill-color": "#a9cbe8"
+      }
+    },
+    {
+      "id": "boundaries",
+      "type": "line",
+      "source": "protomaps",
+      "source-layer": "boundaries",
+      "paint": {
+        "line-color": "#8d7f9c",
+        "line-width": 1,
+        "line-dasharray": [3, 2]
+      }
+    },
+    {
+      "id": "paths",
+      "type": "line",
+      "source": "protomaps",
+      "source-layer": "roads",
+      "minzoom": 13,
+      "filter": ["in", ["get", "kind"], ["literal", ["path"]]],
+      "layout": {
+        "line-cap": "round",
+        "line-join": "round"
+      },
+      "paint": {
+        "line-color": "#a08f7a",
+        "line-width": ["interpolate", ["linear"], ["zoom"], 5, 0.375, 14, 1.5]
+      }
+    },
+    {
+      "id": "minor-roads",
+      "type": "line",
+      "source": "protomaps",
+      "source-layer": "roads",
+      "minzoom": 11,
+      "filter": ["in", ["get", "kind"], ["literal", ["minor_road"]]],
+      "layout": {
+        "line-cap": "round",
+        "line-join": "round"
+      },
+      "paint": {
+        "line-color": "#b9b4ab",
+        "line-width": ["interpolate", ["linear"], ["zoom"], 5, 1, 14, 4]
+      }
+    },
+    {
+      "id": "major-roads",
+      "type": "line",
+      "source": "protomaps",
+      "source-layer": "roads",
+      "minzoom": 7,
+      "filter": ["in", ["get", "kind"], ["literal", ["major_road"]]],
+      "layout": {
+        "line-cap": "round",
+        "line-join": "round"
+      },
+      "paint": {
+        "line-color": "#c9a45c",
+        "line-width": ["interpolate", ["linear"], ["zoom"], 5, 1.25, 14, 5]
+      }
+    },
+    {
+      "id": "highways",
+      "type": "line",
+      "source": "protomaps",
+      "source-layer": "roads",
+      "minzoom": 3,
+      "filter": ["in", ["get", "kind"], ["literal", ["highway"]]],
+      "layout": {
+        "line-cap": "round",
+        "line-join": "round"
+      },
+      "paint": {
+        "line-color": "#d9772f",
+        "line-width": ["interpolate", ["linear"], ["zoom"], 5, 1.5, 14, 6]
+      }
+    },
+    {
+      "id": "road-names",
+      "type": "symbol",
+      "source": "protomaps",
+      "source-layer": "roads",
+      "minzoom": 12,
+      "layout": {
+        "text-field": ["get", "name"],
+        "text-font": ["Noto Sans Regular"],
+        "symbol-placement": "line",
+        "text-size": 11
+      },
+      "paint": {
+        "text-color": "#4a453d",
+        "text-halo-color": "#ffffff",
+        "text-halo-width": 1.5
+      }
+    },
+    {
+      "id": "places",
+      "type": "symbol",
+      "source": "protomaps",
+      "source-layer": "places",
+      "layout": {
+        "text-field": ["get", "name"],
+        "text-font": ["Noto Sans Regular"],
+        "text-size": ["interpolate", ["linear"], ["zoom"], 3, 11, 12, 16]
+      },
+      "paint": {
+        "text-color": "#2f2b26",
+        "text-halo-color": "#ffffff",
+        "text-halo-width": 1.5
+      }
+    }
+  ]
+}
