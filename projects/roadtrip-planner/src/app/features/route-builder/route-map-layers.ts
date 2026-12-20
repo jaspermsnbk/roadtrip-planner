@@ -9,7 +9,10 @@ import { StopAdder } from './stop-adder';
 /** Waits this long for a second click, so that double-click zoom adds no stop. */
 export const CLICK_DELAY_MS = 300;
 
-/** Planner slot: the route line and a numbered marker per stop. Clicking the map adds a stop. */
+/**
+ * Planner slot: the route line and a numbered marker per stop. Clicking the map adds a stop,
+ * unless another layer's click handler claims the click with `event.preventDefault()`.
+ */
 @Component({
   selector: 'app-route-map-layers',
   imports: [GeoJSONSourceComponent, LayerComponent, MarkerComponent],
@@ -66,12 +69,12 @@ export class RouteMapLayers {
     })),
   );
 
-  /** Changes only when the trip or a stop's position does. */
+  /** Changes only when the trip, its set of stops or a stop's position does. */
   private readonly view = computed(
     () => {
       const trip = this.store.trip();
       return trip
-        ? { tripId: trip.id, points: trip.stops.map((stop) => stop.location) }
+        ? { tripId: trip.id, stops: trip.stops.map(({ id, location }) => ({ id, location })) }
         : undefined;
     },
     { equal: (a, b) => JSON.stringify(a) === JSON.stringify(b) },
@@ -87,11 +90,15 @@ export class RouteMapLayers {
       const map = this.context.map();
       if (!map) return;
       let timer: ReturnType<typeof setTimeout> | undefined;
-      const click = ({ lngLat, originalEvent }: MapMouseEvent) => {
+      const click = (event: MapMouseEvent) => {
+        const { lngLat, originalEvent } = event;
         clearTimeout(timer);
         const onMarker = (originalEvent.target as Element).closest?.('.maplibregl-marker');
         if (onMarker || originalEvent.detail > 1) return;
-        timer = setTimeout(() => void this.adder.addAt(lngLat), CLICK_DELAY_MS);
+        timer = setTimeout(() => {
+          // Checked late: a layer's listener may be registered, and so run, after this one.
+          if (!event.defaultPrevented) void this.adder.addAt(lngLat);
+        }, CLICK_DELAY_MS);
       };
       const cancel = () => clearTimeout(timer);
       map.on('click', click);
@@ -104,19 +111,32 @@ export class RouteMapLayers {
     });
   }
 
-  /** Frames a newly opened trip, and follows stops added or selected out of sight. */
+  /**
+   * Frames a newly opened trip. After that the user's view is theirs: it moves only to show a stop
+   * added out of sight (or one selected there).
+   */
   private keepStopsInView(): void {
     let shownTrip: string | undefined;
+    const seen = new Set<string>();
     effect(() => {
       const map = this.context.map();
       const view = this.view();
       if (!map || !view) return;
       const opened = view.tripId !== shownTrip;
+      if (opened) seen.clear();
       shownTrip = view.tripId;
-      const { points } = view;
-      if (!points.length) return;
+      const added = view.stops.filter(({ id }) => !seen.has(id));
+      for (const { id } of added) seen.add(id);
       const bounds = map.getBounds();
-      if (!opened && points.every(({ lng, lat }) => bounds.contains([lng, lat]))) return;
+      const points = added
+        .map(({ location }) => location)
+        .filter(({ lng, lat }) => opened || !bounds.contains([lng, lat]));
+      if (!points.length) return;
+      // A single new stop is panned to, which keeps the zoom.
+      if (!opened && points.length === 1) {
+        map.panTo([points[0].lng, points[0].lat]);
+        return;
+      }
       const lngs = points.map(({ lng }) => lng);
       const lats = points.map(({ lat }) => lat);
       const box: LngLatBoundsLike = [
@@ -125,7 +145,7 @@ export class RouteMapLayers {
       ];
       // More on the right, so that no marker ends up under the map controls.
       const padding = { top: 40, bottom: 40, left: 40, right: 72 };
-      map.fitBounds(box, { padding, maxZoom: 10 });
+      map.fitBounds(box, { padding, maxZoom: opened ? 10 : map.getZoom() });
     });
     effect(() => {
       const map = this.context.map();

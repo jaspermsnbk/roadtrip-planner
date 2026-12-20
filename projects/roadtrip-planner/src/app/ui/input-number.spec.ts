@@ -24,6 +24,11 @@ describe('InputNumber', () => {
     expect(element.querySelector('label')!.htmlFor).toBe(input.id);
     expect(input.value).toBe('25');
 
+    const touched = () => fixture.componentInstance.field().touched();
+    expect(touched()).toBe(false);
+    input.dispatchEvent(new Event('blur'));
+    expect(touched()).toBe(true);
+
     input.value = '31.5';
     input.dispatchEvent(new Event('input'));
     expect(mpg()).toBe(31.5);

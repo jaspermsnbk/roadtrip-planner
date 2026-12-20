@@ -1,4 +1,4 @@
-import { booleanAttribute, Component, input, model } from '@angular/core';
+import { booleanAttribute, Component, input, model, output } from '@angular/core';
 
 /** An on/off switch with a visible label. Works with `[(checked)]` and Signal Forms' `[formField]`. */
 @Component({
@@ -13,6 +13,7 @@ import { booleanAttribute, Component, input, model } from '@angular/core';
         [checked]="checked()"
         [disabled]="disabled()"
         (change)="onChange($event)"
+        (blur)="touch.emit()"
       />
       {{ label() }}
     </label>
@@ -22,6 +23,8 @@ export class Toggle {
   readonly checked = model(false);
   readonly label = input.required<string>();
   readonly disabled = input(false, { transform: booleanAttribute });
+  /** Tells a Signal Forms field it has been touched. */
+  readonly touch = output<void>();
 
   protected onChange(event: Event): void {
     this.checked.set((event.target as HTMLInputElement).checked);

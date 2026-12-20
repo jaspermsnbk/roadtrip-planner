@@ -5,6 +5,7 @@ import {
   ElementRef,
   input,
   model,
+  output,
   viewChild,
 } from '@angular/core';
 import { InputText as OptimusInputText } from '@openng/optimus-ui/inputtext';
@@ -36,6 +37,7 @@ let nextId = 0;
       [invalid]="!!error()"
       [disabled]="disabled()"
       (input)="onInput()"
+      (blur)="touch.emit()"
     />
     @if (error()) {
       <p [id]="inputId + '-error'" role="alert" class="text-sm text-red-700">{{ error() }}</p>
@@ -50,6 +52,8 @@ export class InputNumber {
   readonly step = input<number | 'any'>('any');
   readonly error = input<string | null>(null);
   readonly disabled = input(false, { transform: booleanAttribute });
+  /** Tells a Signal Forms field it has been touched. */
+  readonly touch = output<void>();
   protected readonly inputId = `input-number-${nextId++}`;
   private readonly field = viewChild.required<ElementRef<HTMLInputElement>>('field');
 

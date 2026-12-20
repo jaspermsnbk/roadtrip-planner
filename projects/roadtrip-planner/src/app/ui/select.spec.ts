@@ -25,6 +25,11 @@ describe('Select', () => {
     expect(element.querySelector('label')!.htmlFor).toBe(select.id);
     expect(select.value).toBe('lodging');
 
+    const touched = () => fixture.componentInstance.field().touched();
+    expect(touched()).toBe(false);
+    select.dispatchEvent(new Event('blur'));
+    expect(touched()).toBe(true);
+
     select.value = 'food';
     select.dispatchEvent(new Event('change'));
     expect(fixture.componentInstance.model()).toBe('food');

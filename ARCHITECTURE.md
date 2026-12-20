@@ -91,6 +91,10 @@ Use `<app-panel heading="...">` for the side-panel section.
 
 **Map content.** `*MapLayers` components render inside `<mgl-map>`, so `mgl-marker`, `mgl-layer` and `mgl-geojson-source` work in their templates. For imperative work (clicks, `fitBounds`), inject `MapContext` and react to its `map()` signal, which is null until loaded. Offer a keyboard alternative for anything done on the map.
 
+**Map clicks add a stop** (`RouteMapLayers`). A layer that handles its own clicks must claim them by calling `event.preventDefault()` in its handler, or a stop is added under the feature too: `map.on('click', layerId, (event) => { event.preventDefault(); ... })`, or `(layerClick)="$event.preventDefault()"` on `<mgl-layer>`. DOM markers and popups need nothing.
+
+**The view** is the user's: it is framed when a trip opens, then moves only to show a newly added or selected stop that is out of sight.
+
 **A route.** `/`, `/trips`, `/share` and `/print` exist; replace the page component. For a new one, add a `loadComponent` entry above `**` in `app.routes.ts` and give it a `title` and an `h1`.
 
 **A provider adapter.** Implement the core interface and change only the factory in `app/providers/<service>.provider.ts`; it may `inject(RUNTIME_CONFIG)`. Until then every call rejects with `not-configured`. An adapter the server must share (T11) belongs in core, with its HTTP function passed in.
@@ -105,7 +109,7 @@ Use `<app-panel heading="...">` for the side-panel section.
 | `textarea` | T06 |
 | `checkbox` | T08 |
 
-The T04 wrappers are on native elements, like `dialog`, to keep `CommonModule` out of the bundle: `Autocomplete<T>` (`[(query)]`, `options`, `optionLabel`, `status`, `(selected)`), `Toggle` (`[(checked)]`), `InputNumber` (`[(value)]`, `number | null`) and `Select` (`[(value)]`, `options` of `{ value, label }`). The last three also work with `[formField]`. None needs a theme beyond `inputtext`.
+The T04 wrappers are on native elements, like `dialog`, to keep `CommonModule` out of the bundle: `Autocomplete<T>` (`[(query)]`, `options`, `optionLabel`, `status`, `(selected)`), `Toggle` (`[(checked)]`), `InputNumber` (`[(value)]`, `number | null`) and `Select` (`[(value)]`, `options` of `{ value, label }`). The last three also work with `[formField]`, and emit `touch` on blur. None needs a theme beyond `inputtext`.
 
 A wrapper not listed is named after the ticket's need (`ui/date-picker.ts`); tell the orchestrator so parallel tickets do not duplicate it.
 
@@ -152,4 +156,4 @@ The build output is `dist/roadtrip-planner/browser`. The host must serve `index.
 | `pnpm test:core` | Type-check and test core |
 | `pnpm e2e` | Playwright and axe in installed Google Chrome, at 1280px and 360px. `E2E_PORT` sets the port (default 4300); give each parallel worktree its own. |
 
-In e2e specs import `test` from `./fixtures`: it blocks all non-localhost requests.
+In e2e specs import `test` from `./fixtures`: it blocks all non-localhost requests. To build a route, call `stubServices(page)` from `e2e/stubs.ts` before `goto`: it answers geocoding (the places in `PLACES`) and routing, and returns the route requests made.

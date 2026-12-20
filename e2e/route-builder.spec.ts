@@ -1,58 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect, expectNoAxeViolations, test } from './fixtures';
-
-const PLACES: Record<string, [number, number]> = {
-  Denver: [-104.99, 39.739],
-  Moab: [-109.55, 38.573],
-  'Las Vegas': [-115.139, 36.17],
-};
-
-const feature = (name: string, coordinates: [number, number]) => ({
-  geometry: { coordinates },
-  properties: { name },
-});
-
-/** Encodes a Valhalla polyline (six decimals). */
-function encode(points: readonly { lat: number; lon: number }[]): string {
-  let last = [0, 0];
-  let out = '';
-  for (const { lat, lon } of points) {
-    const next = [Math.round(lat * 1e6), Math.round(lon * 1e6)];
-    next.forEach((value, i) => {
-      const delta = value - last[i];
-      let chunk = delta < 0 ? ~(delta << 1) : delta << 1;
-      for (; chunk >= 0x20; chunk >>= 5) out += String.fromCharCode((0x20 | (chunk & 0x1f)) + 63);
-      out += String.fromCharCode(chunk + 63);
-    });
-    last = next;
-  }
-  return out;
-}
-
-/** Stands in for Photon and Valhalla. Returns the locations of each route request. */
-async function stubServices(page: Page) {
-  const routes: { lat: number; lon: number }[][] = [];
-  await page.route('https://photon.komoot.io/**', (route) => {
-    const url = new URL(route.request().url());
-    const text = url.searchParams.get('q')?.toLowerCase();
-    const features = text
-      ? Object.entries(PLACES)
-          .filter(([name]) => name.toLowerCase().includes(text))
-          .map(([name, at]) => feature(name, at))
-      : [feature('Clicked place', [Number(url.searchParams.get('lon')), 40])];
-    return route.fulfill({ json: { features } });
-  });
-  await page.route('http://localhost:8002/route', (route) => {
-    const { locations } = route.request().postDataJSON() as { locations: (typeof routes)[number] };
-    routes.push(locations);
-    const legs = locations.slice(1).map((to, i) => ({
-      summary: { length: 160.9344, time: 3600, has_toll: false },
-      shape: encode([locations[i], to]),
-    }));
-    return route.fulfill({ json: { trip: { legs } } });
-  });
-  return routes;
-}
+import { PLACES, stubServices } from './stubs';
 
 async function addByName(page: Page, name: string) {
   const search = page.getByRole('combobox', { name: 'Add a stop by name' });
@@ -153,6 +101,50 @@ test('adds stops on the map, by click or from the keyboard', async ({ page }) =>
   await page.keyboard.press('Enter');
   await expect(stops(page)).toHaveCount(2);
   await expectNoAxeViolations(page);
+});
+
+test('leaves a click that a map layer claims to that layer', async ({ page }) => {
+  await stubServices(page);
+  await page.goto('/');
+  await ready(page);
+
+  // A layer as T05 or T08 would add one, listening after the route builder. The dev server's
+  // `ng` global reaches the map.
+  await page.evaluate(() => {
+    type Map = import('maplibre-gl').Map;
+    const { ng } = window as unknown as {
+      ng: { getComponent(element: Element): { context: { map(): Map } } };
+    };
+    const map = ng.getComponent(document.querySelector('app-trip-map')!).context.map();
+    const data = { type: 'Point' as const, coordinates: map.getCenter().toArray() };
+    map.addSource('claim', { type: 'geojson', data });
+    map.addLayer({ id: 'claim', type: 'circle', source: 'claim', paint: { 'circle-radius': 20 } });
+    map.on('click', 'claim', (event) => {
+      event.preventDefault();
+      document.body.dataset['claimed'] = 'true';
+    });
+  });
+  // The layer is clickable once drawn.
+  await page.waitForFunction(() => {
+    const { ng } = window as unknown as {
+      ng: {
+        getComponent(element: Element): { context: { map(): import('maplibre-gl').Map } };
+      };
+    };
+    const map = ng.getComponent(document.querySelector('app-trip-map')!).context.map();
+    return map.queryRenderedFeatures({ layers: ['claim'] }).length > 0;
+  });
+  const canvas = page.locator('.maplibregl-canvas');
+  const { width, height } = (await canvas.boundingBox())!;
+  const center = { x: width / 2, y: height / 2 };
+  await canvas.click({ position: center });
+  await expect(page.locator('body')).toHaveAttribute('data-claimed', 'true');
+  // Past the click delay, so that the next click cannot be what cancelled a stop.
+  await page.waitForTimeout(600);
+  await expect(stops(page)).toHaveCount(0);
+
+  await canvas.click({ position: { x: center.x - 80, y: center.y } });
+  await expect(stops(page)).toHaveCount(1);
 });
 
 test('says when routing fails, and can try again', async ({ page }) => {

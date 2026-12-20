@@ -3,15 +3,18 @@ import type { Map as MapLibreMap } from 'maplibre-gl';
 import { MapContext } from '../../map/map-context';
 import { RouteMapLayers } from './route-map-layers';
 import { RouteState } from './route-state';
-import { MOAB, setUp } from './test-setup.spec-helper';
+import { DENVER, MOAB, VEGAS, setUp } from './test-setup.spec-helper';
 
 function fakeMap() {
   const handlers = new Map<string, (event: unknown) => void>();
+  const visible = { value: (_: [number, number]) => false };
   return {
+    visible,
     handlers,
     on: (type: string, handler: (event: unknown) => void) => handlers.set(type, handler),
     off: (type: string) => handlers.delete(type),
-    getBounds: () => ({ contains: () => false }),
+    getBounds: () => ({ contains: (point: [number, number]) => visible.value(point) }),
+    getZoom: () => 6,
     fitBounds: vi.fn(),
     panTo: vi.fn(),
     isMoving: () => false,
@@ -26,6 +29,7 @@ const click = (
 ) => ({
   lngLat: { lng, lat },
   originalEvent: { detail, target },
+  defaultPrevented: false,
 });
 
 async function start() {
@@ -42,14 +46,14 @@ async function start() {
 }
 
 describe('RouteMapLayers', () => {
-  it('adds a named stop where the map is clicked, and frames it', async () => {
+  it('adds a named stop where the map is clicked, and follows it', async () => {
     const { send, stops, map, fixture } = await start();
     // One world east of Moab.
     send('click', click(-109.55 + 360, 38.573));
     await vi.waitFor(() => expect(stops()[0]?.name).toBe('Moab'));
     expect(stops()[0].location.lng).toBeCloseTo(-109.55);
     await fixture.whenStable();
-    expect(map.fitBounds).toHaveBeenCalled();
+    expect(map.panTo).toHaveBeenCalled();
   });
 
   it('keeps coordinates as the name when the lookup fails', async () => {
@@ -67,6 +71,58 @@ describe('RouteMapLayers', () => {
     TestBed.inject(RouteState).selectStop(id);
     await fixture.whenStable();
     expect(map.panTo).toHaveBeenCalledWith([MOAB.location.lng, MOAB.location.lat]);
+  });
+
+  it('moves only for a new stop out of sight once the trip is open', async () => {
+    const { store, map, fixture } = await start();
+    const moves = () => map.fitBounds.mock.calls.length + map.panTo.mock.calls.length;
+    // Denver is in view, Las Vegas is not.
+    map.visible.value = ([lng]) => lng > -110;
+    const vegas = store.addStop(VEGAS);
+    await fixture.whenStable();
+    map.fitBounds.mockClear();
+    map.panTo.mockClear();
+
+    const denver = store.addStop(DENVER);
+    await fixture.whenStable();
+    store.moveStop(denver, 0);
+    await fixture.whenStable();
+    store.removeStop(denver);
+    await fixture.whenStable();
+    store.updateStop(vegas, { location: MOAB.location });
+    await fixture.whenStable();
+    expect(moves()).toBe(0);
+
+    map.visible.value = () => false;
+    store.addStop(MOAB);
+    await fixture.whenStable();
+    expect(map.panTo).toHaveBeenCalledExactlyOnceWith([MOAB.location.lng, MOAB.location.lat]);
+    expect(map.fitBounds).not.toHaveBeenCalled();
+  });
+
+  it('frames a trip again when it is reopened', async () => {
+    const { store, map, fixture } = await start();
+    const first = store.trip()!.id;
+    store.addStop(DENVER);
+    store.addStop(MOAB);
+    await fixture.whenStable();
+    await store.createTrip();
+    await fixture.whenStable();
+    map.visible.value = () => true;
+    map.fitBounds.mockClear();
+    await store.openTrip(first);
+    await fixture.whenStable();
+    expect(map.fitBounds).toHaveBeenCalledOnce();
+  });
+
+  it('adds no stop for a click that a later listener claims', async () => {
+    const { send, stops } = await start();
+    const event = click(1, 1);
+    send('click', event);
+    // As `preventDefault` in a layer listener registered after this one.
+    event.defaultPrevented = true;
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    expect(stops()).toHaveLength(0);
   });
 
   it('ignores double-clicks and clicks on a marker', async () => {

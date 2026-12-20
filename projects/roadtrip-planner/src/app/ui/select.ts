@@ -1,4 +1,4 @@
-import { booleanAttribute, Component, input, model } from '@angular/core';
+import { booleanAttribute, Component, input, model, output } from '@angular/core';
 
 export interface SelectOption {
   readonly value: string;
@@ -21,6 +21,7 @@ let nextId = 0;
       [id]="inputId"
       [disabled]="disabled()"
       (change)="onChange($event)"
+      (blur)="touch.emit()"
     >
       @for (option of options(); track option.value) {
         <option [value]="option.value" [selected]="option.value === value()">
@@ -35,6 +36,8 @@ export class Select {
   readonly label = input.required<string>();
   readonly options = input.required<readonly SelectOption[]>();
   readonly disabled = input(false, { transform: booleanAttribute });
+  /** Tells a Signal Forms field it has been touched. */
+  readonly touch = output<void>();
   protected readonly inputId = `select-${nextId++}`;
 
   protected onChange(event: Event): void {
