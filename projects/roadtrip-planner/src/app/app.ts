@@ -2,11 +2,12 @@ import { Component, ElementRef, inject, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { filter } from 'rxjs';
+import { Help } from './features/tutorial/help';
 import { UpdatePrompt } from './pwa/update-prompt';
 
 @Component({
   selector: 'app-root',
-  imports: [RouterLink, RouterLinkActive, RouterOutlet, UpdatePrompt],
+  imports: [Help, RouterLink, RouterLinkActive, RouterOutlet, UpdatePrompt],
   host: { class: 'flex h-dvh flex-col' },
   template: `
     <a
@@ -16,10 +17,12 @@ import { UpdatePrompt } from './pwa/update-prompt';
     >
       Skip to content
     </a>
-    <header class="border-surface flex items-center justify-between gap-4 border-b px-4 py-2">
+    <header
+      class="border-surface flex items-center justify-between gap-2 border-b px-3 py-2 sm:gap-4 sm:px-4"
+    >
       <span class="text-primary font-semibold">Road Trip Planner</span>
-      <nav aria-label="Main">
-        <ul class="flex gap-4">
+      <nav class="ml-auto" aria-label="Main">
+        <ul class="flex gap-3 sm:gap-4">
           <li>
             <a
               routerLink="/"
@@ -36,6 +39,7 @@ import { UpdatePrompt } from './pwa/update-prompt';
           </li>
         </ul>
       </nav>
+      <app-help />
     </header>
     <app-update-prompt class="print:hidden" />
     <main #main id="main" tabindex="-1" class="min-h-0 flex-1 overflow-y-auto">
