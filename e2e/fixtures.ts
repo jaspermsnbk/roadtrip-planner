@@ -69,18 +69,14 @@ export const test = base.extend<{ isolation: void; tutorialSeen: boolean }>({
 export { expect };
 
 export async function expectNoAxeViolations(page: Page): Promise<void> {
-  // A button's colors fade in over 200ms when it is first styled: once enabled, axe would
-  // measure the colors in between.
-  await page.evaluate(() =>
-    Promise.all(
-      document
-        .getAnimations()
-        .filter((animation) => animation instanceof CSSTransition)
-        .map((transition) => transition.finished.catch(() => undefined)),
-    ),
-  );
+  // A button's colors fade in over 200ms: turning transitions off puts them at their final values.
+  // Waiting for them instead can hang.
+  const still = await page.addStyleTag({
+    content: '*, *::before, *::after { transition: none !important; }',
+  });
   const { violations } = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'])
     .analyze();
+  await still.evaluate((style) => (style as Element).remove());
   expect(violations).toEqual([]);
 }
