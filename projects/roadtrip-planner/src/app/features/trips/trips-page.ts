@@ -123,8 +123,6 @@ import { TripStore, type TripSummary } from './trip-store';
 
     <app-rename-trip-dialog
       #renameDialog
-      [tripId]="target()?.id ?? null"
-      [name]="target()?.name ?? ''"
       [(visible)]="renaming"
       (renamed)="renamed($event)"
       (failed)="renameFailed($event)"
@@ -185,7 +183,7 @@ export default class TripsPage {
 
   protected startRename(trip: TripSummary): void {
     this.target.set(trip);
-    this.renameDialog().open();
+    this.renameDialog().open(trip.id, trip.name);
   }
 
   protected renamed(name: string): void {

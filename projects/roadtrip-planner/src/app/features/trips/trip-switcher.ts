@@ -41,15 +41,13 @@ import { TripStore } from './trip-store';
             variant="secondary"
             [ariaLabel]="'Rename ' + (store.trip()?.name ?? 'trip')"
             [disabled]="!store.trip()"
-            (pressed)="renameDialog.open()"
+            (pressed)="startRename(renameDialog)"
           />
           <app-button label="New trip" variant="secondary" (pressed)="create()" />
         </div>
         <p role="status" class="mt-2 text-sm">{{ message() }}</p>
         <app-rename-trip-dialog
           #renameDialog
-          [tripId]="store.trip()?.id ?? null"
-          [name]="store.trip()?.name ?? ''"
           [(visible)]="renaming"
           (renamed)="message.set('Renamed to ' + $event + '.')"
           (failed)="renameFailed($event)"
@@ -65,6 +63,14 @@ export class TripSwitcher {
   protected readonly problem = signal('');
   protected readonly message = signal('');
   protected readonly renaming = signal(false);
+
+  protected startRename(dialog: RenameTripDialog): void {
+    const trip = this.store.trip();
+    if (!trip) return;
+    this.message.set('');
+    this.problem.set('');
+    dialog.open(trip.id, trip.name);
+  }
 
   protected renameFailed(error: unknown): void {
     this.problem.set(describeProblem(error));

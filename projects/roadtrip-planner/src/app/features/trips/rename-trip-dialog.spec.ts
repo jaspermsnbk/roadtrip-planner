@@ -3,6 +3,7 @@ import { TRIP_LIMITS } from '@roadtrip/core';
 import { IDBFactory } from 'fake-indexeddb';
 import 'fake-indexeddb/auto';
 import { provideTheme } from '../../theme/theme';
+import { RenameTripDialog } from './rename-trip-dialog';
 import { TripStore } from './trip-store';
 import { TripSwitcher } from './trip-switcher';
 
@@ -89,5 +90,25 @@ describe('Renaming from the planner', () => {
       expect(element.querySelector('[role="alert"]')?.textContent).toContain('Something went wrong'),
     );
     expect(store.trip()?.name).toBe('Untitled trip');
+  });
+
+  it('opens with the name of the trip it is opened for, every time', async () => {
+    const { store, element, input, fixture } = await setup();
+    const first = store.trips()[0].id;
+    await store.renameTrip(first, 'Alpha');
+    const second = await store.createTrip('Beta');
+    await fixture.whenStable();
+    const dialog = fixture.debugElement.query((e) => e.name === 'app-rename-trip-dialog')
+      .componentInstance as RenameTripDialog;
+    const close = async () => {
+      element.querySelector('dialog')!.close();
+      await fixture.whenStable();
+    };
+
+    dialog.open(second, 'Beta');
+    await vi.waitFor(() => expect(input().value).toBe('Beta'));
+    await close();
+    dialog.open(first, 'Alpha');
+    await vi.waitFor(() => expect(input().value).toBe('Alpha'));
   });
 });

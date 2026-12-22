@@ -9,6 +9,7 @@ async function rename(page: Page, from: string, to: string) {
   await page.getByRole('button', { name: `Rename ${from}` }).click();
   const dialog = page.getByRole('dialog', { name: 'Rename trip' });
   await expect(dialog.getByLabel('Trip name')).toBeFocused();
+  await expect(dialog.getByLabel('Trip name')).toHaveValue(from);
   await dialog.getByLabel('Trip name').fill(to);
   await dialog.getByLabel('Trip name').press('Enter');
   await expect(dialog).toBeHidden();
@@ -240,8 +241,24 @@ test('renames the open trip from the planning page', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Rename Utah parks' })).toBeFocused();
   await expectNoAxeViolations(page);
 
-  await page.goto('/trips');
-  await expect(names(page)).toHaveText(['Utah parks']);
   const overflow = await page.evaluate(() => document.body.scrollWidth - window.innerWidth);
   expect(overflow).toBeLessThanOrEqual(0);
+
+  await page.goto('/trips');
+  await expect(names(page)).toHaveText(['Utah parks']);
+});
+
+test('the trips page rename dialog opens with that trip\'s own name', async ({ page }) => {
+  await page.goto('/trips');
+  await rename(page, 'Untitled trip', 'Alpha');
+  await page.getByRole('button', { name: 'New trip' }).click();
+  await page.goto('/trips');
+  await expect(names(page)).toHaveCount(2);
+  for (const name of ['Untitled trip', 'Alpha']) {
+    await page.getByRole('button', { name: `Rename ${name}` }).click();
+    const dialog = page.getByRole('dialog', { name: 'Rename trip' });
+    await expect(dialog.getByLabel('Trip name')).toHaveValue(name);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+  }
 });

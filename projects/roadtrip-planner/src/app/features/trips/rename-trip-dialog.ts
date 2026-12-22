@@ -1,4 +1,4 @@
-import { Component, inject, input, model, output, signal } from '@angular/core';
+import { Component, inject, model, output, signal } from '@angular/core';
 import { TRIP_LIMITS } from '@roadtrip/core';
 import { Button } from '../../ui/button';
 import { Dialog } from '../../ui/dialog';
@@ -30,9 +30,6 @@ export class RenameTripDialog {
   private readonly store = inject(TripStore);
 
   readonly visible = model(false);
-  /** The trip to rename and the name it has now. Read when the dialog opens. */
-  readonly tripId = input.required<string | null>();
-  readonly name = input.required<string>();
   /** The saved, trimmed name. */
   readonly renamed = output<string>();
   /** The rename could not be saved. */
@@ -40,10 +37,12 @@ export class RenameTripDialog {
 
   protected readonly maxName = TRIP_LIMITS.name;
   protected readonly draft = signal('');
+  private readonly tripId = signal<string | null>(null);
 
-  /** Opens the dialog with the current name filled in. */
-  open(): void {
-    this.draft.set(this.name());
+  /** Opens the dialog for a trip, with its current name filled in. */
+  open(tripId: string, name: string): void {
+    this.tripId.set(tripId);
+    this.draft.set(name);
     this.visible.set(true);
   }
 
