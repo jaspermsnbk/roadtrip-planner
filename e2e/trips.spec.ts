@@ -252,6 +252,8 @@ test('the trips page rename dialog opens with that trip\'s own name', async ({ p
   await page.goto('/trips');
   await rename(page, 'Untitled trip', 'Alpha');
   await page.getByRole('button', { name: 'New trip' }).click();
+  // Creating a trip opens the planner; wait for it to be saved before leaving.
+  await expect(page.getByLabel('Current trip').locator('option')).toHaveCount(2);
   await page.goto('/trips');
   await expect(names(page)).toHaveCount(2);
   for (const name of ['Untitled trip', 'Alpha']) {
