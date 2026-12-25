@@ -1,6 +1,6 @@
 # Road Trip Planner
 
-Free, open-source, local-first road trip planner. See `SPEC.md` for scope and `ARCHITECTURE.md` for the code layout.
+Free, open-source, local-first road trip planner. See [`spec/`](spec/README.md): `spec/product.md` for scope and `spec/architecture.md` for the code layout.
 
 ## Development
 

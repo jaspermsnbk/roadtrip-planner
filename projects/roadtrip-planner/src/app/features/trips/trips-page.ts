@@ -11,23 +11,22 @@ import { Router } from '@angular/router';
 import {
   MAX_IMPORT_FILE_BYTES,
   MAX_TRIP_FILE_BYTES,
-  TRIP_LIMITS,
   TripDataError,
   decodeRouteFile,
   parseRouteFile,
 } from '@roadtrip/core';
 import { Button } from '../../ui/button';
 import { Dialog } from '../../ui/dialog';
-import { InputText } from '../../ui/input-text';
 import { CoEditing, type StillShared } from '../coediting/co-editing';
 import { ShareServerError } from '../share/share-server';
 import { UNSAVED_MESSAGE, describeProblem } from './messages';
+import { RenameTripDialog } from './rename-trip-dialog';
 import { TripStore, type TripSummary } from './trip-store';
 
 /** Route owned by T02; T17 added GPX and KML import. */
 @Component({
   selector: 'app-trips-page',
-  imports: [Button, Dialog, InputText],
+  imports: [Button, Dialog, RenameTripDialog],
   host: { class: 'mx-auto block max-w-2xl p-4' },
   template: `
     <h1 #heading tabindex="-1" class="mb-2 text-xl font-semibold">Trips</h1>
@@ -122,20 +121,12 @@ import { TripStore, type TripSummary } from './trip-store';
       }
     }
 
-    <app-dialog header="Rename trip" [(visible)]="renaming">
-      <form class="flex flex-col gap-3" (submit)="rename($event)">
-        <app-input-text
-          label="Trip name"
-          [(value)]="name"
-          [maxLength]="maxName"
-          [error]="name().trim() ? null : 'Enter a name.'"
-        />
-        <div class="flex justify-end gap-2">
-          <app-button label="Cancel" variant="secondary" (pressed)="renaming.set(false)" />
-          <app-button label="Save" type="submit" [disabled]="!name().trim()" />
-        </div>
-      </form>
-    </app-dialog>
+    <app-rename-trip-dialog
+      #renameDialog
+      [(visible)]="renaming"
+      (renamed)="renamed($event)"
+      (failed)="renameFailed($event)"
+    />
 
     <app-dialog header="Delete trip?" [(visible)]="deleting">
       <p class="mb-3 break-words">
@@ -162,15 +153,14 @@ export default class TripsPage {
   private readonly router = inject(Router);
   private readonly document = inject(DOCUMENT);
   private readonly heading = viewChild.required<ElementRef<HTMLElement>>('heading');
+  private readonly renameDialog = viewChild.required<RenameTripDialog>('renameDialog');
 
   protected readonly unsavedMessage = UNSAVED_MESSAGE;
-  protected readonly maxName = TRIP_LIMITS.name;
   protected readonly message = signal('');
   protected readonly problem = signal('');
   protected readonly target = signal<TripSummary | null>(null);
   protected readonly renaming = signal(false);
   protected readonly deleting = signal(false);
-  protected readonly name = signal('');
 
   protected readonly role = computed(() => {
     const target = this.target();
@@ -193,20 +183,17 @@ export default class TripsPage {
 
   protected startRename(trip: TripSummary): void {
     this.target.set(trip);
-    this.name.set(trip.name);
-    this.renaming.set(true);
+    this.renameDialog().open(trip.id, trip.name);
   }
 
-  protected rename(event: Event): Promise<void> {
-    event.preventDefault();
-    const trip = this.target();
-    const name = this.name().trim();
-    if (!trip || !name) return Promise.resolve();
-    this.renaming.set(false);
-    return this.attempt(async () => {
-      await this.store.renameTrip(trip.id, name);
-      this.message.set(`Renamed to ${name}.`);
-    });
+  protected renamed(name: string): void {
+    this.message.set(`Renamed to ${name}.`);
+    this.problem.set('');
+  }
+
+  protected renameFailed(error: unknown): void {
+    this.message.set('');
+    this.problem.set(describeProblem(error));
   }
 
   protected startDelete(trip: TripSummary): void {

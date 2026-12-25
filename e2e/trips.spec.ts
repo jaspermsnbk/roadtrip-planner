@@ -9,6 +9,7 @@ async function rename(page: Page, from: string, to: string) {
   await page.getByRole('button', { name: `Rename ${from}` }).click();
   const dialog = page.getByRole('dialog', { name: 'Rename trip' });
   await expect(dialog.getByLabel('Trip name')).toBeFocused();
+  await expect(dialog.getByLabel('Trip name')).toHaveValue(from);
   await dialog.getByLabel('Trip name').fill(to);
   await dialog.getByLabel('Trip name').press('Enter');
   await expect(dialog).toBeHidden();
@@ -205,4 +206,61 @@ test('says so when the browser stops saving changes', async ({ page }) => {
   await expect(names(page)).toHaveText(['Untitled trip']);
   // The browser was asked to hold the page while the rename was unsaved.
   expect(dialogs).toEqual(['beforeunload']);
+});
+
+test('renames the open trip from the planning page', async ({ page }) => {
+  await page.goto('/');
+  const current = page.getByLabel('Current trip');
+  await expect(current.locator('option:checked')).toHaveText('Untitled trip');
+
+  const open = page.getByRole('button', { name: 'Rename Untitled trip' });
+  await open.click();
+  const dialog = page.getByRole('dialog', { name: 'Rename trip' });
+  await expect(dialog.getByLabel('Trip name')).toBeFocused();
+  await expect(dialog.getByLabel('Trip name')).toHaveValue('Untitled trip');
+  await expectNoAxeViolations(page);
+
+  // Escape cancels and focus goes back to the button.
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(open).toBeFocused();
+  await expect(current.locator('option:checked')).toHaveText('Untitled trip');
+
+  await open.click();
+  await dialog.getByLabel('Trip name').fill('   ');
+  await expect(dialog.getByRole('alert')).toHaveText('Enter a name.');
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
+  await dialog.getByLabel('Trip name').fill('  Utah parks  ');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toBeHidden();
+
+  await expect(page.getByRole('status').filter({ hasText: 'Renamed' })).toHaveText(
+    'Renamed to Utah parks.',
+  );
+  await expect(current.locator('option:checked')).toHaveText('Utah parks');
+  await expect(page.getByRole('button', { name: 'Rename Utah parks' })).toBeFocused();
+  await expectNoAxeViolations(page);
+
+  const overflow = await page.evaluate(() => document.body.scrollWidth - window.innerWidth);
+  expect(overflow).toBeLessThanOrEqual(0);
+
+  await page.goto('/trips');
+  await expect(names(page)).toHaveText(['Utah parks']);
+});
+
+test("the trips page rename dialog opens with that trip's own name", async ({ page }) => {
+  await page.goto('/trips');
+  await rename(page, 'Untitled trip', 'Alpha');
+  await page.getByRole('button', { name: 'New trip' }).click();
+  // Creating a trip opens the planner; wait for it to be saved before leaving.
+  await expect(page.getByLabel('Current trip').locator('option')).toHaveCount(2);
+  await page.goto('/trips');
+  await expect(names(page)).toHaveCount(2);
+  for (const name of ['Untitled trip', 'Alpha']) {
+    await page.getByRole('button', { name: `Rename ${name}` }).click();
+    const dialog = page.getByRole('dialog', { name: 'Rename trip' });
+    await expect(dialog.getByLabel('Trip name')).toHaveValue(name);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+  }
 });

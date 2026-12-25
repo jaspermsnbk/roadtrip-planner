@@ -10,6 +10,7 @@
     "test": "ng test",
     "test:core": "tsc -p projects/core/tsconfig.json && vitest run --config projects/core/vitest.config.mts",
     "e2e": "tsc -p e2e/tsconfig.json && playwright test",
+    "test:scripts": "node --test scripts/*.test.mjs",
     "test:server": "tsc -p projects/server/tsconfig.json && vitest run --config projects/server/vitest.config.mts",
     "build:server": "node projects/server/build.mjs",
     "start:server": "node dist/server/main.mjs"

@@ -1,9 +1,11 @@
 # Implementation tickets
 
-Source of truth for scope: `SPEC.md`. Stack and design rules: `AGENTS.md`. Coding rules: `CLAUDE.md`.
+Source of truth for scope: `spec/product.md`. Stack and design rules: `AGENTS.md`. Coding rules: `CLAUDE.md`.
 
 ## Process
 One branch and git worktree per ticket. A worker implements it; a separate reviewer approves it; only then is it merged into `main`. Rework goes back to the same worker. Only the orchestrator edits this file.
+
+Tickets are mirrored to GitHub issues: after adding a ticket or changing a status, run `node scripts/sync-tickets.mjs --apply` from `main` (see [issue tracking](../process/issue-tracking.md)).
 
 ## Definition of done (every ticket)
 - Every acceptance criterion is met and covered by a test where testable.
@@ -35,5 +37,15 @@ One branch and git worktree per ticket. A worker implements it; a separate revie
 | T17 | GPX/KML import (v2) | F12 | v1 | done |
 | T18 | Typical traffic (v2, tier unconfirmed) | F14 | T05, T11 | todo |
 | T19 | Offline access (v2) | F16 | T12 | todo |
+| T21 | Rename a trip from the planning page | F19 | T02 | done |
+| T22 | Self-hosting follow-ups | F20 | T13 | todo |
+| T23 | PWA and offline follow-ups | F18 | T12 | todo |
+| T24 | Co-editing follow-ups | F11 | T16 | todo |
+| T25 | Choosing a vehicle changes the shared fuel estimate | F7, F11 | T14, T16 | todo |
+| T26 | Container images and CI | F20 | T13 | todo |
+| T27 | Helm chart templates | F20 | T13 | todo |
+| T28 | Argo CD application and first deploy | F20 | T26, T27 | todo |
+| T29 | Self-hosted map region | F20 | T28 | todo |
+| T30 | Backups and operations | F20 | T28 | todo |
 
 Not ticketed: F13 (cut), F15 (cut), F17 (parked).
