@@ -1,0 +1,84 @@
+{
+  "version": 8,
+  "name": "OSM US vector (development)",
+  "sources": {
+    "openmaptiles": {
+      "type": "vector",
+      "url": "https://tiles.openstreetmap.us/vector/openmaptiles.json"
+    },
+    "trails": {
+      "type": "vector",
+      "url": "https://tiles.openstreetmap.us/vector/trails.json"
+    },
+    "contours": {
+      "type": "vector",
+      "url": "https://tiles.openstreetmap.us/vector/contours-feet.json"
+    },
+    "sourdough": {
+      "type": "vector",
+      "url": "https://tiles.openstreetmap.us/vector/sourdough.json"
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#f2efe9"
+      }
+    },
+    {
+      "id": "park",
+      "type": "fill",
+      "source": "openmaptiles",
+      "source-layer": "park",
+      "paint": {
+        "fill-color": "#cfe3bd"
+      }
+    },
+    {
+      "id": "water",
+      "type": "fill",
+      "source": "openmaptiles",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#a9cbe8"
+      }
+    },
+    {
+      "id": "roads",
+      "type": "line",
+      "source": "openmaptiles",
+      "source-layer": "transportation",
+      "paint": {
+        "line-color": "#8a8a8a",
+        "line-width": 1.2
+      }
+    },
+    {
+      "id": "contours",
+      "type": "line",
+      "source": "contours",
+      "source-layer": "REPLACE_ME",
+      "minzoom": 11,
+      "paint": {
+        "line-color": "#b08d6a",
+        "line-width": 0.5
+      }
+    },
+    {
+      "id": "trails",
+      "type": "line",
+      "source": "trails",
+      "source-layer": "REPLACE_ME",
+      "minzoom": 10,
+      "paint": {
+        "line-color": "#7a4b20",
+        "line-dasharray": [
+          2,
+          2
+        ]
+      }
+    }
+  ]
+}

@@ -52,3 +52,4 @@ Thumbs.db
 # Self-hosting: local settings and map data
 /deploy/.env
 /deploy/data
+.claude
