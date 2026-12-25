@@ -1,0 +1,3 @@
+{{- if .Values.pmtiles.enabled }}
+{{ include "roadtrip.service" (list . "pmtiles" .Values.pmtiles.service.port "ClusterIP") }}
+{{- end }}

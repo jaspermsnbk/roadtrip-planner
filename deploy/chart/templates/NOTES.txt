@@ -1,0 +1,10 @@
+{{ .Chart.Name }} is at {{ include "roadtrip.publicUrl" . }}
+{{- if not .Values.ingress.enabled }}
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "roadtrip.componentName" (list . "web") }} 8080:{{ .Values.web.service.port }}
+{{- end }}
+
+Valhalla and Photon fetch their data on the first start. Routing and search answer once that is done.
+{{- if .Values.server.enabled }}
+
+The server has no accounts and stored trips never expire: limit who can reach it.
+{{- end }}

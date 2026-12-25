@@ -1,0 +1,1 @@
+{{ include "roadtrip.service" (list . "web" .Values.web.service.port .Values.web.service.type) }}

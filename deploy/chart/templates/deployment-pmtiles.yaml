@@ -1,0 +1,109 @@
+{{- if .Values.pmtiles.enabled }}
+{{- $source := .Values.pmtiles.source }}
+{{- $remote := eq $source.mode "remote" }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "roadtrip.componentName" (list . "pmtiles") }}
+  labels:
+    {{- include "roadtrip.labels" (list . "pmtiles") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: {{ ternary "RollingUpdate" "Recreate" $remote }}
+  selector:
+    matchLabels:
+      {{- include "roadtrip.selectorLabels" (list . "pmtiles") | nindent 6 }}
+  template:
+    metadata:
+      {{- with .Values.pmtiles.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "roadtrip.selectorLabels" (list . "pmtiles") | nindent 8 }}
+    spec:
+      {{- include "roadtrip.podSettings" (list . .Values.pmtiles) | nindent 6 }}
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      {{- if eq $source.mode "extract" }}
+      initContainers:
+        - name: extract
+          image: {{ $source.extractor.image }}
+          securityContext:
+            allowPrivilegeEscalation: false
+          env:
+            - name: BUILD_URL
+              value: {{ $source.buildUrl | quote }}
+            - name: BBOX
+              value: {{ $source.bbox | quote }}
+            - name: VERSION
+              value: {{ $source.extractor.version | quote }}
+            - name: SHA256_AMD64
+              value: {{ $source.extractor.sha256.amd64 | quote }}
+            - name: SHA256_ARM64
+              value: {{ $source.extractor.sha256.arm64 | quote }}
+          command: [/bin/sh, -c]
+          args:
+            - |
+              set -eu
+              [ -f /data/basemap.pmtiles ] && exit 0
+              case "$(uname -m)" in
+                x86_64) arch=x86_64 sum=$SHA256_AMD64 ;;
+                aarch64) arch=arm64 sum=$SHA256_ARM64 ;;
+                *) echo "unsupported architecture" >&2; exit 1 ;;
+              esac
+              file=go-pmtiles_${VERSION}_Linux_$arch.tar.gz
+              wget -q -O /tmp/$file https://github.com/protomaps/go-pmtiles/releases/download/v$VERSION/$file
+              echo "$sum  /tmp/$file" | sha256sum -c -
+              tar -xzf /tmp/$file -C /tmp pmtiles
+              # Written aside and moved, so that an interrupted start is not taken for a basemap.
+              rm -f /data/basemap.tmp
+              /tmp/pmtiles extract "$BUILD_URL" /data/basemap.tmp --bbox="$BBOX"
+              mv /data/basemap.tmp /data/basemap.pmtiles
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      {{- end }}
+      containers:
+        - name: pmtiles
+          image: "{{ .Values.pmtiles.image.repository }}:{{ .Values.pmtiles.image.tag }}"
+          imagePullPolicy: {{ .Values.pmtiles.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+          args:
+            - serve
+            {{- if $remote }}
+            - .
+            - --bucket={{ $source.remoteBucket }}
+            {{- else }}
+            - /data
+            {{- end }}
+            - --port={{ .Values.pmtiles.service.port }}
+            - --public-url={{ include "roadtrip.publicUrl" . }}/tiles
+          ports:
+            - name: http
+              containerPort: {{ .Values.pmtiles.service.port }}
+          readinessProbe:
+            tcpSocket:
+              port: http
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 20
+          resources:
+            {{- toYaml .Values.pmtiles.resources | nindent 12 }}
+          {{- if not $remote }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+              readOnly: true
+          {{- end }}
+      {{- if not $remote }}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .Values.pmtiles.persistence.existingClaim | default (include "roadtrip.componentName" (list . "pmtiles")) }}
+      {{- end }}
+{{- end }}

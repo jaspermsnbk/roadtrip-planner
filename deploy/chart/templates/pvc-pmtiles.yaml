@@ -1,0 +1,3 @@
+{{- if and .Values.pmtiles.enabled (eq .Values.pmtiles.source.mode "extract") (not .Values.pmtiles.persistence.existingClaim) }}
+{{ include "roadtrip.pvc" (list . "pmtiles" .Values.pmtiles.persistence) }}
+{{- end }}

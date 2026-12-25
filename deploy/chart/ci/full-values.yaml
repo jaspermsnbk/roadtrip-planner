@@ -1,0 +1,20 @@
+# Every component and option.
+pmtiles:
+  enabled: true
+  source:
+    buildUrl: https://build.protomaps.com/20261201.pmtiles
+web:
+  realIp:
+    trustedCidrs: [10.244.0.0/16]
+valhalla:
+  extraEnv:
+    - name: server_threads
+      value: "2"
+ingress:
+  enabled: true
+  className: traefik
+  tls:
+    - secretName: roadtrip-tls
+      hosts: [roadtrip.example.com]
+networkPolicy:
+  enabled: true

@@ -1,18 +1,19 @@
-# Draft values for roadtrip-planner.
-# Every backend component (server, valhalla, photon, pmtiles) can be disabled
-# to run a smaller subset or point at external services.
+# Defaults: web, server, Valhalla and Photon for Andorra. The basemap server is off and the app draws
+# its bundled OpenStreetMap raster style (development and light personal use only). See README.md.
+# Every backend component (server, valhalla, photon, pmtiles) can be disabled to run a smaller subset
+# or point at external services.
 
 nameOverride: ""
 fullnameOverride: ""
 
 global:
   imagePullSecrets: []
+  # Used by every volume that does not set its own. Empty: the cluster's default class.
   storageClass: ""
 
-# Public URL users open in their browser (no trailing slash).
-# Used in map-style.json and pmtiles --public-url.
-# If empty and ingress.enabled is true, derived from ingress.hosts[0].
-publicUrl: "http://localhost:8080"
+# Public URL users open in their browser (no trailing slash). Used by the PMTiles map style.
+# If empty: derived from the first ingress host, or http://localhost:8080 without an ingress.
+publicUrl: ""
 
 # ---------------------------------------------------------------------------
 # Web app (Angular static SPA + nginx)
@@ -21,27 +22,36 @@ web:
   replicaCount: 1
   image:
     repository: ghcr.io/jaspermsnbk/roadtrip-planner-web
-    tag: "" # Defaults to Chart.appVersion
+    # "main" moves with every build. Pin a sha-<commit> tag for a real deployment.
+    tag: main
     pullPolicy: IfNotPresent
 
   service:
     type: ClusterIP
     port: 80
 
-  # Runtime config.json mounted into /usr/share/nginx/html/config.json.
-  # Relative paths go through nginx to the in-cluster services below.
+  # config.json, read by the app at start. An empty value is chosen for you: the in-cluster proxy when
+  # the server and that upstream are on, otherwise the key is left out and the app's own default applies.
   config:
-    mapStyleUrl: "deploy/map-style.json"
-    routingUrl: "server/proxy/routing"
-    geocodingUrl: "server/proxy/geocoding"
-    poiUrl: "server/proxy/poi"
-    shareServerUrl: "server"
+    mapStyleUrl: ""
+    routingUrl: ""
+    geocodingUrl: ""
+    poiUrl: ""
+    shareServerUrl: ""
 
-  # Override the entire map-style.json if desired; otherwise uses the bundled
-  # Protomaps style pointing at <publicUrl>/tiles/basemap.json.
+  # The style served at deploy/map-style.json when pmtiles is enabled.
   mapStyle:
     glyphsUrl: "https://protomaps.github.io/basemaps-assets/fonts/{fontstack}/{range}.pbf"
+    # A whole style document that replaces the bundled one.
     customJson: ""
+
+  # Largest request body passed to the server. Keep it a third above server.config.maxRoomBytes.
+  clientMaxBodySize: 2m
+
+  # Behind another reverse proxy (an ingress), take the client address from its X-Forwarded-For, so
+  # that rate limits are per visitor. List the addresses that proxy connects from.
+  realIp:
+    trustedCidrs: []
 
   resources:
     requests:
@@ -56,27 +66,26 @@ web:
   affinity: {}
 
 # ---------------------------------------------------------------------------
-# Optional Hono server (share links, public API, caching provider proxy)
-# NOTE: Runs single-replica (SQLite + in-memory cache/rate limits) with
-# Recreate deployment strategy.
+# Optional server (share links, co-editing, API, caching provider proxy).
+# Always one replica with the Recreate strategy: SQLite, and the cache and rate limits are in memory.
 # ---------------------------------------------------------------------------
 server:
   enabled: true
   image:
     repository: ghcr.io/jaspermsnbk/roadtrip-planner-server
-    tag: "" # Defaults to Chart.appVersion
+    tag: main
     pullPolicy: IfNotPresent
 
   service:
     port: 8787
 
-  # External upstream overrides. Leave empty to use in-cluster valhalla/photon
-  # when enabled.
+  # External upstreams. Empty: the in-cluster valhalla or photon when enabled.
   routingUrl: ""
   geocodingUrl: ""
-  # Overpass is not self-hosted by default; public server is for light use only.
+  # Overpass is not self-hosted; the public server is for light use only.
   poiUrl: "https://overpass-api.de/api/interpreter"
 
+  # See projects/server/README.md for each setting.
   config:
     trustProxy: true
     corsOrigins: ""
@@ -84,19 +93,25 @@ server:
     rateLimitRead: 120
     rateLimitWrite: 20
     rateLimitUpstream: 120
+    rateLimitSync: 600
     maxBodyBytes: 1000000
+    maxRoomBytes: 1000000
     maxStorageBytes: 500000000
     maxApiStops: 500
     maxApiRouteKm: 20000
     maxRoutingSeconds: 60
 
   persistence:
+    # Off: trips are lost when the pod is replaced.
     enabled: true
     existingClaim: ""
     storageClass: ""
     accessModes:
       - ReadWriteOnce
     size: 1Gi
+    # The volume holds stored trips: helm uninstall leaves it in place.
+    annotations:
+      helm.sh/resource-policy: keep
 
   resources:
     requests:
@@ -105,13 +120,13 @@ server:
     limits:
       memory: 512Mi
 
+  podAnnotations: {}
   nodeSelector: {}
   tolerations: []
   affinity: {}
 
 # ---------------------------------------------------------------------------
-# Valhalla routing engine (optional)
-# Builds tiles on first start when its PVC is empty.
+# Valhalla routing engine (optional). Builds tiles on the first start, when its volume is empty.
 # ---------------------------------------------------------------------------
 valhalla:
   enabled: true
@@ -123,11 +138,11 @@ valhalla:
   service:
     port: 8002
 
-  # Space-separated .osm.pbf URLs (read on first start only).
+  # Space-separated .osm.pbf URLs (read on the first start only).
   tileUrls: "https://download.geofabrik.de/europe/andorra-latest.osm.pbf"
   extraEnv: []
 
-  # Generous startup probe so initial tile build is not killed.
+  # Generous, so that the first tile build is not killed.
   startupProbe:
     periodSeconds: 15
     failureThreshold: 240 # 60 minutes
@@ -138,7 +153,8 @@ valhalla:
     storageClass: ""
     accessModes:
       - ReadWriteOnce
-    size: 2Gi # Increase dramatically for countries/continents
+    size: 2Gi # Much more for countries and continents
+    annotations: {}
 
   resources:
     requests:
@@ -147,19 +163,19 @@ valhalla:
     limits:
       memory: 2Gi
 
+  podAnnotations: {}
   nodeSelector: {}
   tolerations: []
   affinity: {}
 
 # ---------------------------------------------------------------------------
-# Photon geocoder (optional)
-# Downloads and unpacks its database on first start when its PVC is empty.
+# Photon geocoder (optional). Downloads its database on the first start, when its volume is empty.
 # ---------------------------------------------------------------------------
 photon:
   enabled: true
   image:
     repository: ghcr.io/jaspermsnbk/roadtrip-planner-photon
-    tag: "" # Defaults to Chart.appVersion
+    tag: main
     pullPolicy: IfNotPresent
 
   service:
@@ -178,7 +194,8 @@ photon:
     storageClass: ""
     accessModes:
       - ReadWriteOnce
-    size: 2Gi # ~95Gi for planet
+    size: 2Gi # About 95Gi for the planet
+    annotations: {}
 
   resources:
     requests:
@@ -187,6 +204,7 @@ photon:
     limits:
       memory: 1Gi
 
+  podAnnotations: {}
   nodeSelector: {}
   tolerations: []
   affinity: {}
@@ -195,7 +213,7 @@ photon:
 # Protomaps PMTiles basemap server (optional)
 # ---------------------------------------------------------------------------
 pmtiles:
-  enabled: true
+  enabled: false
   image:
     repository: protomaps/go-pmtiles
     tag: "v1.31.2"
@@ -205,16 +223,24 @@ pmtiles:
     port: 8080
 
   # How basemap.pmtiles is provided:
-  # - "extract": initContainer runs `pmtiles extract` into PVC if file is missing
-  # - "existingClaim": mount an already-populated PVC at /data
-  # - "remote": serve directly from an S3/GCS/HTTP bucket URL (no PVC)
+  # - "extract": an init container cuts it out of buildUrl into a volume, if the file is missing
+  # - "existingClaim": persistence.existingClaim already holds /basemap.pmtiles
+  # - "remote": serve basemap.pmtiles straight from a bucket URL (no volume)
   source:
     mode: extract
-    # Used when mode == "extract" (pick a current daily build from maps.protomaps.com/builds)
+    # A current daily build from https://maps.protomaps.com/builds (old ones are removed).
     buildUrl: ""
-    bbox: "1.40,42.42,1.80,42.66" # Andorra
-    # Used when mode == "remote" (e.g. s3://my-bucket/tiles)
+    bbox: "1.40,42.42,1.80,42.66" # Andorra: west,south,east,north
+    # mode "remote", for example s3://my-bucket?region=us-west-2
     remoteBucket: ""
+    # The extract init container downloads the go-pmtiles release into this image, which has a shell
+    # (the go-pmtiles image has none). Keep version and checksums in step with image.tag.
+    extractor:
+      image: alpine:3.22
+      version: "1.31.2"
+      sha256:
+        amd64: 3ed7dbf4ec2e6dfe5e25b6f70d1ffc932729f93c86db353bf514dd71010a312f
+        arm64: f8bd47e7ea866863489cad588fbaf2f31f42e5821f7a03f009b3769f05801cb1
 
   persistence:
     existingClaim: ""
@@ -222,6 +248,7 @@ pmtiles:
     accessModes:
       - ReadWriteOnce
     size: 1Gi
+    annotations: {}
 
   resources:
     requests:
@@ -230,12 +257,13 @@ pmtiles:
     limits:
       memory: 128Mi
 
+  podAnnotations: {}
   nodeSelector: {}
   tolerations: []
   affinity: {}
 
 # ---------------------------------------------------------------------------
-# Ingress (optional)
+# Ingress (optional). Everything goes to the web service, whose nginx passes /server/ and /tiles/ on.
 # ---------------------------------------------------------------------------
 ingress:
   enabled: false
@@ -252,8 +280,8 @@ ingress:
   #      - roadtrip.example.com
 
 # ---------------------------------------------------------------------------
-# NetworkPolicy (optional)
-# Restricts valhalla, photon, and pmtiles to in-cluster callers only.
+# NetworkPolicy (optional). Lets only web and server reach the backends. It does nothing unless the
+# cluster's network plugin enforces policies (flannel does not).
 # ---------------------------------------------------------------------------
 networkPolicy:
   enabled: false

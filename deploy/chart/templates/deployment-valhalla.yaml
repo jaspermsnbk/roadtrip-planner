@@ -1,0 +1,71 @@
+{{- if .Values.valhalla.enabled }}
+{{- $probe := .Values.valhalla.startupProbe }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "roadtrip.componentName" (list . "valhalla") }}
+  labels:
+    {{- include "roadtrip.labels" (list . "valhalla") | nindent 4 }}
+spec:
+  replicas: 1
+  # Two pods must never write one volume.
+  strategy:
+    type: Recreate
+  # Longer than the startup probe allows, or a long first start is reported as failed after 10 minutes.
+  progressDeadlineSeconds: {{ add (mul $probe.periodSeconds $probe.failureThreshold) 600 }}
+  selector:
+    matchLabels:
+      {{- include "roadtrip.selectorLabels" (list . "valhalla") | nindent 6 }}
+  template:
+    metadata:
+      {{- with .Values.valhalla.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "roadtrip.selectorLabels" (list . "valhalla") | nindent 8 }}
+    spec:
+      {{- include "roadtrip.podSettings" (list . .Values.valhalla) | nindent 6 }}
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: valhalla
+          image: "{{ .Values.valhalla.image.repository }}:{{ .Values.valhalla.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.valhalla.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+          env:
+            - name: tile_urls
+              value: {{ .Values.valhalla.tileUrls | quote }}
+            {{- with .Values.valhalla.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.valhalla.service.port }}
+          startupProbe:
+            httpGet:
+              path: /status
+              port: http
+            {{- toYaml $probe | nindent 12 }}
+          readinessProbe:
+            httpGet:
+              path: /status
+              port: http
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /status
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.valhalla.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /custom_files
+      volumes:
+        {{- include "roadtrip.dataVolume" (list . "valhalla" .Values.valhalla.persistence) | nindent 8 }}
+{{- end }}

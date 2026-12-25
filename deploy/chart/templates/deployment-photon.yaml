@@ -1,0 +1,70 @@
+{{- if .Values.photon.enabled }}
+{{- $probe := .Values.photon.startupProbe }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "roadtrip.componentName" (list . "photon") }}
+  labels:
+    {{- include "roadtrip.labels" (list . "photon") | nindent 4 }}
+spec:
+  replicas: 1
+  # Two pods must never write one volume.
+  strategy:
+    type: Recreate
+  # Longer than the startup probe allows, or a long first start is reported as failed after 10 minutes.
+  progressDeadlineSeconds: {{ add (mul $probe.periodSeconds $probe.failureThreshold) 600 }}
+  selector:
+    matchLabels:
+      {{- include "roadtrip.selectorLabels" (list . "photon") | nindent 6 }}
+  template:
+    metadata:
+      {{- with .Values.photon.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "roadtrip.selectorLabels" (list . "photon") | nindent 8 }}
+    spec:
+      {{- include "roadtrip.podSettings" (list . .Values.photon) | nindent 6 }}
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: photon
+          image: "{{ .Values.photon.image.repository }}:{{ .Values.photon.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.photon.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+          env:
+            - name: PHOTON_DB_URL
+              value: {{ .Values.photon.dbUrl | quote }}
+            - name: JAVA_OPTS
+              value: {{ .Values.photon.javaOpts | quote }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.photon.service.port }}
+          startupProbe:
+            httpGet:
+              path: /status
+              port: http
+            {{- toYaml $probe | nindent 12 }}
+          readinessProbe:
+            httpGet:
+              path: /status
+              port: http
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /status
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.photon.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /photon/data
+      volumes:
+        {{- include "roadtrip.dataVolume" (list . "photon" .Values.photon.persistence) | nindent 8 }}
+{{- end }}

@@ -1,0 +1,102 @@
+{{- $server := .Values.server.enabled }}
+{{- $pmtiles := .Values.pmtiles.enabled }}
+{{- $set := .Values.web.config }}
+{{- $config := dict "mapStyleUrl" ($set.mapStyleUrl | default (ternary "deploy/map-style.json" "map-style.json" $pmtiles)) }}
+{{- with $set.routingUrl | default (ternary "server/proxy/routing" "" (and $server (ne (include "roadtrip.routingUpstream" .) ""))) }}
+{{- $_ := set $config "routingUrl" . }}
+{{- end }}
+{{- with $set.geocodingUrl | default (ternary "server/proxy/geocoding" "" (and $server (ne (include "roadtrip.geocodingUpstream" .) ""))) }}
+{{- $_ := set $config "geocodingUrl" . }}
+{{- end }}
+{{- with $set.poiUrl | default (ternary "server/proxy/poi" "" (and $server (ne .Values.server.poiUrl ""))) }}
+{{- $_ := set $config "poiUrl" . }}
+{{- end }}
+{{- with $set.shareServerUrl | default (ternary "server" "" $server) }}
+{{- $_ := set $config "shareServerUrl" . }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "roadtrip.componentName" (list . "web") }}
+  labels:
+    {{- include "roadtrip.labels" (list . "web") | nindent 4 }}
+data:
+  config.json: |
+    {{- toPrettyJson $config | nindent 4 }}
+  {{- if $pmtiles }}
+  map-style.json: |
+    {{- if .Values.web.mapStyle.customJson }}
+    {{- .Values.web.mapStyle.customJson | nindent 4 }}
+    {{- else }}
+    {{- .Files.Get "files/map-style.json"
+          | replace "__PUBLIC_URL__" (include "roadtrip.publicUrl" .)
+          | replace "https://protomaps.github.io/basemaps-assets/fonts/{fontstack}/{range}.pbf" .Values.web.mapStyle.glyphsUrl
+          | nindent 4 }}
+    {{- end }}
+  {{- end }}
+  # The counterpart of deploy/nginx.conf.template, without Docker's DNS: service names are looked up
+  # once, at start, and a ClusterIP does not change.
+  default.conf: |
+    server {
+      listen 80;
+      root /usr/share/nginx/html;
+
+      gzip on;
+      gzip_types text/css text/javascript application/javascript application/json
+        application/manifest+json application/x-protobuf application/vnd.mapbox-vector-tile;
+      {{- with .Values.web.realIp.trustedCidrs }}
+      {{- range . }}
+      set_real_ip_from {{ . }};
+      {{- end }}
+      real_ip_header X-Forwarded-For;
+      real_ip_recursive on;
+      {{- end }}
+      {{- if $server }}
+
+      location ^~ /server/ {
+        proxy_pass http://{{ include "roadtrip.componentName" (list . "server") }}:{{ .Values.server.service.port }}/;
+        client_max_body_size {{ .Values.web.clientMaxBodySize }};
+        # The server compares a page's Origin with Host, and rate limits by the last forwarded address.
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+      }
+      {{- end }}
+      {{- if $pmtiles }}
+
+      location ^~ /tiles/ {
+        proxy_pass http://{{ include "roadtrip.componentName" (list . "pmtiles") }}:{{ .Values.pmtiles.service.port }}/;
+      }
+      {{- end }}
+
+      # Names with a content hash never change, so they may be kept for good.
+      location ~ "^/(media/.+|(main|polyfills|styles|chunk)-[A-Za-z0-9_-]{8}\.(js|css))$" {
+        add_header Cache-Control "public, max-age=31536000, immutable";
+        try_files $uri =404;
+      }
+
+      # nginx's type list has no entry for these, and a module worker is refused without one.
+      location ~ \.mjs$ {
+        types {}
+        default_type text/javascript;
+        add_header Cache-Control "no-cache";
+        try_files $uri =404;
+      }
+
+      location ~ \.webmanifest$ {
+        types {}
+        default_type application/manifest+json;
+        add_header Cache-Control "no-cache";
+        try_files $uri =404;
+      }
+
+      # A missing file is an error, not the app's page.
+      location ~ \.(js|css|json|ico|png|svg|webp|woff2)$ {
+        add_header Cache-Control "no-cache";
+        try_files $uri =404;
+      }
+
+      location / {
+        add_header Cache-Control "no-cache";
+        try_files $uri /index.html;
+      }
+    }
