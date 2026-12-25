@@ -1,0 +1,3 @@
+{{- if .Values.server.enabled }}
+{{ include "roadtrip.service" (list . "server" .Values.server.service.port "ClusterIP") }}
+{{- end }}

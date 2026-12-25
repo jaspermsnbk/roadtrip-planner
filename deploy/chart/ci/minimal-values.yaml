@@ -1,0 +1,7 @@
+# The static app only, with its own default services.
+server:
+  enabled: false
+valhalla:
+  enabled: false
+photon:
+  enabled: false

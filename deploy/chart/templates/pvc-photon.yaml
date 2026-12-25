@@ -1,0 +1,3 @@
+{{- if and .Values.photon.enabled .Values.photon.persistence.enabled (not .Values.photon.persistence.existingClaim) }}
+{{ include "roadtrip.pvc" (list . "photon" .Values.photon.persistence) }}
+{{- end }}

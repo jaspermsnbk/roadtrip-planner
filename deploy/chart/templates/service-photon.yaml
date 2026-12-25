@@ -1,0 +1,3 @@
+{{- if .Values.photon.enabled }}
+{{ include "roadtrip.service" (list . "photon" .Values.photon.service.port "ClusterIP") }}
+{{- end }}

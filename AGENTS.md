@@ -59,7 +59,7 @@ You are an expert in TypeScript, Angular, and scalable web application developme
 
 ## Project
 
-Free, open-source (MIT), local-first road trip planner. `SPEC.md` is the source of truth for features and scope.
+Free, open-source (MIT), local-first road trip planner. `spec/product.md` is the source of truth for features and scope.
 
 ## Tech Stack
 
@@ -111,3 +111,12 @@ Do not use the public OSRM demo server or public OSM raster tiles in production.
 - Do Optimus UI and `ngx-maplibre-gl` both support the installed Angular version?
 - Do Optimus form components work with Signal Forms?
 - Is there a reliable free source for fuel and toll prices?
+
+## Ticket tracking
+
+Every ticket is tracked in the repo and on GitHub. The repo is the source of truth.
+
+- New work: add `spec/tickets/T<nn>-<slug>.md` and a row in `spec/tickets/README.md`, then run `node scripts/sync-tickets.mjs --apply`.
+- Any status change: update the row, then run the sync.
+- Run the sync only from the up-to-date `main` checkout: an older copy of the files would overwrite newer issues.
+- Do not create or edit ticket issues by hand. See `spec/process/issue-tracking.md`.

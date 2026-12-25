@@ -1,0 +1,93 @@
+{{- if .Values.server.enabled }}
+{{- $config := .Values.server.config }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "roadtrip.componentName" (list . "server") }}
+  labels:
+    {{- include "roadtrip.labels" (list . "server") | nindent 4 }}
+spec:
+  # One process per database.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "roadtrip.selectorLabels" (list . "server") | nindent 6 }}
+  template:
+    metadata:
+      {{- with .Values.server.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "roadtrip.selectorLabels" (list . "server") | nindent 8 }}
+    spec:
+      {{- include "roadtrip.podSettings" (list . .Values.server) | nindent 6 }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        # A new volume is owned by root.
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: server
+          image: "{{ .Values.server.image.repository }}:{{ .Values.server.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.server.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          env:
+            - name: HOST
+              value: "0.0.0.0"
+            - name: PORT
+              value: {{ .Values.server.service.port | quote }}
+            - name: DB_PATH
+              value: /data/roadtrip.sqlite
+            - name: ROUTING_URL
+              value: {{ include "roadtrip.routingUpstream" . | quote }}
+            - name: GEOCODING_URL
+              value: {{ include "roadtrip.geocodingUpstream" . | quote }}
+            - name: POI_URL
+              value: {{ .Values.server.poiUrl | quote }}
+            - name: TRUST_PROXY
+              value: {{ ternary "1" "0" $config.trustProxy | quote }}
+            - name: CORS_ORIGINS
+              value: {{ $config.corsOrigins | quote }}
+            - name: USER_AGENT
+              value: {{ $config.userAgent | quote }}
+            {{- range $name, $key := dict "RATE_LIMIT_READ" "rateLimitRead" "RATE_LIMIT_WRITE" "rateLimitWrite" "RATE_LIMIT_UPSTREAM" "rateLimitUpstream" "RATE_LIMIT_SYNC" "rateLimitSync" "MAX_BODY_BYTES" "maxBodyBytes" "MAX_ROOM_BYTES" "maxRoomBytes" "MAX_STORAGE_BYTES" "maxStorageBytes" "MAX_API_STOPS" "maxApiStops" "MAX_API_ROUTE_KM" "maxApiRouteKm" "MAX_ROUTING_SECONDS" "maxRoutingSeconds" }}
+            - name: {{ $name }}
+              # int64: a large number would otherwise be written as 5e+08, which the server refuses.
+              value: {{ index $config $key | int64 | quote }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.server.service.port }}
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 2
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml .Values.server.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        {{- include "roadtrip.dataVolume" (list . "server" .Values.server.persistence) | nindent 8 }}
+{{- end }}

@@ -1,0 +1,8 @@
+pmtiles:
+  enabled: true
+  source:
+    mode: remote
+    remoteBucket: s3://example-bucket
+server:
+  persistence:
+    enabled: false

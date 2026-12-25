@@ -1,0 +1,15 @@
+{{- if .Values.pmtiles.enabled }}
+{{- $source := .Values.pmtiles.source }}
+{{- if not (has $source.mode (list "extract" "existingClaim" "remote")) }}
+{{- fail "pmtiles.source.mode must be extract, existingClaim or remote" }}
+{{- end }}
+{{- if and (eq $source.mode "extract") (not $source.buildUrl) (not .Values.pmtiles.persistence.existingClaim) }}
+{{- fail "pmtiles.source.buildUrl is required: pick a current build at https://maps.protomaps.com/builds" }}
+{{- end }}
+{{- if and (eq $source.mode "existingClaim") (not .Values.pmtiles.persistence.existingClaim) }}
+{{- fail "pmtiles.persistence.existingClaim is required with source.mode existingClaim" }}
+{{- end }}
+{{- if and (eq $source.mode "remote") (not $source.remoteBucket) }}
+{{- fail "pmtiles.source.remoteBucket is required with source.mode remote" }}
+{{- end }}
+{{- end }}

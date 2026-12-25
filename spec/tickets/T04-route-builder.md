@@ -5,4 +5,4 @@
 
 From T03 review:
 - Debounce search-as-you-type. Routing adapters do not throttle or retry; a public server allows about 1 request/s, so handle rate-limit errors.
-- Create all four T04-owned `ui/` wrappers (see ARCHITECTURE.md) with specs, even unused ones; T05 and T07 need them.
+- Create all four T04-owned `ui/` wrappers (see spec/architecture.md) with specs, even unused ones; T05 and T07 need them.

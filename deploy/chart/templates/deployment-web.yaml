@@ -1,0 +1,70 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "roadtrip.componentName" (list . "web") }}
+  labels:
+    {{- include "roadtrip.labels" (list . "web") | nindent 4 }}
+spec:
+  replicas: {{ .Values.web.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "roadtrip.selectorLabels" (list . "web") | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        # The files are mounted one by one and read at start, so a change needs new pods.
+        checksum/config: {{ include (print .Template.BasePath "/configmap-web.yaml") . | sha256sum }}
+        {{- with .Values.web.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "roadtrip.selectorLabels" (list . "web") | nindent 8 }}
+    spec:
+      {{- include "roadtrip.podSettings" (list . .Values.web) | nindent 6 }}
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: web
+          image: "{{ .Values.web.image.repository }}:{{ .Values.web.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.web.image.pullPolicy }}
+          securityContext:
+            # nginx starts as root and drops to its own user for the workers.
+            allowPrivilegeEscalation: false
+          env:
+            # The ConfigMap replaces what the image's template would render: do not render it.
+            - name: NGINX_ENVSUBST_TEMPLATE_DIR
+              value: /nonexistent
+          ports:
+            - name: http
+              containerPort: 80
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 20
+          resources:
+            {{- toYaml .Values.web.resources | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/nginx/conf.d/default.conf
+              subPath: default.conf
+              readOnly: true
+            - name: config
+              mountPath: /usr/share/nginx/html/config.json
+              subPath: config.json
+              readOnly: true
+            {{- if .Values.pmtiles.enabled }}
+            - name: config
+              mountPath: /usr/share/nginx/html/deploy/map-style.json
+              subPath: map-style.json
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "roadtrip.componentName" (list . "web") }}

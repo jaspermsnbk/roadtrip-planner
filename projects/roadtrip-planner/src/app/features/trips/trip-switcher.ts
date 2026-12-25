@@ -1,13 +1,14 @@
 import { Component, inject, signal } from '@angular/core';
 import { Button } from '../../ui/button';
 import { Panel } from '../../ui/panel';
+import { RenameTripDialog } from './rename-trip-dialog';
 import { UNSAVED_MESSAGE, describeProblem } from './messages';
 import { TripStore } from './trip-store';
 
-/** Planner slot: picks the trip being edited. Renaming and backups are on the trips page. */
+/** Planner slot: picks the trip being edited. Renames the open trip; backups and deleting are on the trips page. */
 @Component({
   selector: 'app-trip-switcher',
-  imports: [Button, Panel],
+  imports: [Button, Panel, RenameTripDialog],
   template: `
     <app-panel heading="Trip">
       @if (store.error(); as error) {
@@ -35,8 +36,22 @@ import { TripStore } from './trip-store';
               }
             </select>
           </label>
+          <app-button
+            label="Rename"
+            variant="secondary"
+            [ariaLabel]="'Rename ' + (store.trip()?.name ?? 'trip')"
+            [disabled]="!store.trip()"
+            (pressed)="startRename(renameDialog)"
+          />
           <app-button label="New trip" variant="secondary" (pressed)="create()" />
         </div>
+        <p role="status" class="mt-2 text-sm">{{ message() }}</p>
+        <app-rename-trip-dialog
+          #renameDialog
+          [(visible)]="renaming"
+          (renamed)="message.set('Renamed to ' + $event + '.')"
+          (failed)="renameFailed($event)"
+        />
       }
     </app-panel>
   `,
@@ -46,9 +61,24 @@ export class TripSwitcher {
 
   protected readonly unsavedMessage = UNSAVED_MESSAGE;
   protected readonly problem = signal('');
+  protected readonly message = signal('');
+  protected readonly renaming = signal(false);
+
+  protected startRename(dialog: RenameTripDialog): void {
+    const trip = this.store.trip();
+    if (!trip) return;
+    this.message.set('');
+    this.problem.set('');
+    dialog.open(trip.id, trip.name);
+  }
+
+  protected renameFailed(error: unknown): void {
+    this.problem.set(describeProblem(error));
+  }
 
   protected async create(): Promise<void> {
     this.problem.set('');
+    this.message.set('');
     try {
       await this.store.createTrip();
     } catch (error) {
@@ -58,6 +88,7 @@ export class TripSwitcher {
 
   protected async open(picker: HTMLSelectElement): Promise<void> {
     this.problem.set('');
+    this.message.set('');
     try {
       if (await this.store.openTrip(picker.value)) return;
       this.problem.set('That trip could not be read.');

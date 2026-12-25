@@ -27,7 +27,9 @@ describe('TripSwitcher', () => {
     const element = fixture.nativeElement as HTMLElement;
     const alert = () => element.querySelector('[role="alert"]')?.textContent;
 
-    element.querySelector('button')!.click();
+    [...element.querySelectorAll('button')]
+      .find((b) => b.textContent?.includes('New trip'))!
+      .click();
     await vi.waitFor(() => expect(alert()).toContain('could not be saved'));
 
     const select = element.querySelector('select')!;

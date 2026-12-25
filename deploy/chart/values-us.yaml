@@ -1,4 +1,5 @@
 # Overlay for a US-wide routing build. Use with: helm install ... -f chart/values-us.yaml
-# Valhalla only: Photon and the PMTiles basemap are still configured for Andorra.
+# Valhalla only: Photon is still configured for Andorra. The extract is about 12 GB and will not build
+# within the default 2Gi of memory and disk: also raise valhalla.resources and valhalla.persistence.
 valhalla:
   tileUrls: "https://download.geofabrik.de/north-america/us-latest.osm.pbf"
