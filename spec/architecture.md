@@ -1,6 +1,6 @@
 # Architecture
 
-Scope is in `SPEC.md`, stack and design rules in `AGENTS.md`. This file says where things go.
+Scope is in `spec/product.md`, stack and design rules in `AGENTS.md`. This file says where things go.
 
 ## Layout
 

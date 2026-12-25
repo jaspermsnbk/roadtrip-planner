@@ -29,7 +29,7 @@ From T08 review (WCAG 4.1.3): put the discovery "could not be searched", "Incomp
 
 
 
-From T05 review (minor): a night moved past a long visit can leave a short extra day; explain why "later" is disabled on long-visit nights. ARCHITECTURE.md / README should note that the default map style uses OSM raster tiles (development only).
+From T05 review (minor): a night moved past a long visit can leave a short extra day; explain why "later" is disabled on long-visit nights. spec/architecture.md / README should note that the default map style uses OSM raster tiles (development only).
 
 From T11 review (minor, server): add an overall routing deadline and cancel on client abort; document memory needs, same-origin-over-HTTP behind a proxy, and that very low router location limits can refuse large trips.
 From T06: the reload race that can drop an edit made just before reload probably also affects other TripStore writes (trip-storage.ts).

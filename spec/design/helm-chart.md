@@ -1,6 +1,6 @@
 # Helm Chart Brainstorm & Design
 
-This document captures the initial design for a deployable Helm chart in `deploy/chart/` that brings the `deploy/compose.yaml` self-hosting stack to Kubernetes.
+This document (kept in `spec/design/`, apart from the chart) captures the initial design for a deployable Helm chart in `deploy/chart/` that brings the `deploy/compose.yaml` self-hosting stack to Kubernetes.
 
 ## Goals
 
@@ -33,7 +33,6 @@ deploy/chart/
 ├── Chart.yaml
 ├── values.yaml
 ├── values.schema.json          # (later) JSON Schema validation for helm install/upgrade
-├── DESIGN.md                   # This brainstorm doc
 ├── README.md                   # (later) Install, region sizing, upgrades, backups
 └── templates/
     ├── _helpers.tpl
