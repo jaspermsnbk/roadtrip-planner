@@ -248,7 +248,7 @@ test('renames the open trip from the planning page', async ({ page }) => {
   await expect(names(page)).toHaveText(['Utah parks']);
 });
 
-test('the trips page rename dialog opens with that trip\'s own name', async ({ page }) => {
+test("the trips page rename dialog opens with that trip's own name", async ({ page }) => {
   await page.goto('/trips');
   await rename(page, 'Untitled trip', 'Alpha');
   await page.getByRole('button', { name: 'New trip' }).click();

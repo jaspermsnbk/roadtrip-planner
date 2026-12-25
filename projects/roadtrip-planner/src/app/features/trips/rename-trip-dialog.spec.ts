@@ -38,7 +38,9 @@ describe('Renaming from the planner', () => {
       await fixture.whenStable();
     };
     const submit = async () => {
-      element.querySelector('dialog form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+      element
+        .querySelector('dialog form')!
+        .dispatchEvent(new Event('submit', { cancelable: true }));
       await vi.waitFor(() => expect(element.querySelector('dialog')!.open).toBe(false));
       await fixture.whenStable();
     };
@@ -87,7 +89,9 @@ describe('Renaming from the planner', () => {
     await type('Utah');
     await submit();
     await vi.waitFor(() =>
-      expect(element.querySelector('[role="alert"]')?.textContent).toContain('Something went wrong'),
+      expect(element.querySelector('[role="alert"]')?.textContent).toContain(
+        'Something went wrong',
+      ),
     );
     expect(store.trip()?.name).toBe('Untitled trip');
   });
