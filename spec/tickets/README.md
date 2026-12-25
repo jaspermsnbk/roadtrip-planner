@@ -1,6 +1,6 @@
 # Implementation tickets
 
-Source of truth for scope: `SPEC.md`. Stack and design rules: `AGENTS.md`. Coding rules: `CLAUDE.md`.
+Source of truth for scope: `spec/product.md`. Stack and design rules: `AGENTS.md`. Coding rules: `CLAUDE.md`.
 
 ## Process
 One branch and git worktree per ticket. A worker implements it; a separate reviewer approves it; only then is it merged into `main`. Rework goes back to the same worker. Only the orchestrator edits this file.

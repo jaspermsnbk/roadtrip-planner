@@ -59,7 +59,7 @@ You are an expert in TypeScript, Angular, and scalable web application developme
 
 ## Project
 
-Free, open-source (MIT), local-first road trip planner. `SPEC.md` is the source of truth for features and scope.
+Free, open-source (MIT), local-first road trip planner. `spec/product.md` is the source of truth for features and scope.
 
 ## Tech Stack
 

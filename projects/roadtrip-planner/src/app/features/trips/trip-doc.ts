@@ -1,6 +1,6 @@
 /**
  * The layout of one trip in a Yjs document, and every read and write of it. Pure apart from the
- * document passed in. See "Trip store" in ARCHITECTURE.md before changing the layout.
+ * document passed in. See "Trip store" in spec/architecture.md before changing the layout.
  */
 import {
   DEFAULT_TRIP_SETTINGS,
