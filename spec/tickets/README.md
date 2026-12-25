@@ -42,8 +42,8 @@ Tickets are mirrored to GitHub issues: after adding a ticket or changing a statu
 | T23 | PWA and offline follow-ups | F18 | T12 | todo |
 | T24 | Co-editing follow-ups | F11 | T16 | todo |
 | T25 | Choosing a vehicle changes the shared fuel estimate | F7, F11 | T14, T16 | todo |
-| T26 | Container images and CI | F20 | T13 | todo |
-| T27 | Helm chart templates | F20 | T13 | todo |
+| T26 | Container images and CI | F20 | T13 | in progress |
+| T27 | Helm chart templates | F20 | T13 | in progress |
 | T28 | Argo CD application and first deploy | F20 | T26, T27 | todo |
 | T29 | Self-hosted map region | F20 | T28 | todo |
 | T30 | Backups and operations | F20 | T28 | todo |
