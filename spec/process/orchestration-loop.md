@@ -45,10 +45,10 @@ New worktree:
 
     pnpm install --frozen-lockfile
     pnpm build && pnpm build:server
-    pnpm test && pnpm test:core && pnpm test:server
+    pnpm test && pnpm test:core && pnpm test:server && pnpm test:scripts
     E2E_PORT=4300 pnpm e2e --workers=2 --timeout=60000
 
-Merge with `git merge --no-ff ticket/<branch>`. Push only if everything passes. After a push, update the status table.
+Merge with `git merge --no-ff ticket/<branch>`. Push only if everything passes. After a push, update the status table and run the ticket sync (see [issue tracking](issue-tracking.md)).
 
 Last approved T20 branch results: build 398.68 kB of a 500 kB budget, 168 app tests, 227 core, e2e 75 passed and 5 skipped (PWA tests on the phone project).
 
