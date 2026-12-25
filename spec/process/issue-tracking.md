@@ -37,7 +37,7 @@ Without it the sync handles issues only and says the Project was skipped; `--che
 
 ## Failure handling
 
-- **A run stops part way:** run it again. Issues are found by their marker, so nothing is duplicated.
+- **A run stops part way:** wait a minute, then run it again. Issues are found by their marker. GitHub's issue list can lag a few seconds behind, so a run made straight after another may plan to create the newest issues again; do not `--apply` that.
 - **"no ticket file for issue #n":** an issue that did not come from a ticket, or a second copy. The sync leaves it alone. Turn it into a ticket, or close it by hand.
 - **An edit made on GitHub:** the next `--apply` overwrites title, body and open/closed state. Put the change in the ticket file. Comments and labels are left alone.
 - **A status table error:** every row needs a ticket file, every file a row, and the status must be `todo`, `in progress` or `done`. Nothing is sent to GitHub until that holds.
