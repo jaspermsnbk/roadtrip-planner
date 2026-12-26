@@ -190,6 +190,23 @@ MapLibre's stylesheet is not in the initial styles: it is built as `maplibre.css
 
 The default `mapStyleUrl` is a local style drawing public OSM raster tiles, **for development only** (see "Basemap" in `README.md`; the tile usage policy also rules out prefetching or offline caching). Point it at any MapLibre style JSON. `pmtiles://` sources also need the `pmtiles` protocol registered, which is not done. Routing and geocoding endpoints and their usage terms are in `README.md`. The Overpass default is the public server, for light use only (`README.md`).
 
+## Signed-in user
+
+`Session` (`app/features/account/session.ts`, root) is who is signed in behind forward auth. It asks only a server in `shareServerUrl` that is on the app's origin. `AccountBar` shows it.
+
+| Member               | Notes                                                                                                                                                                                                                                                 |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `server`             | The server's base address, or `''` when no server can know the user.                                                                                                                                                                                  |
+| `status()`           | `unknown` (no answer: no server, or offline at start), `anonymous`, `signed-in` or `expired`.                                                                                                                                                         |
+| `user()`             | `{ id, name, email }` or null. Key anything per user on `id` (opaque and stable). Kept while the server cannot be reached; null once it says otherwise. Not stored: a reload without a network has no user.                                           |
+| `fetch(path, init?)` | Use for every request as the user. Same-origin cookies; rejects with `SignInRequiredError`, setting `expired`, on a redirect or a proxy's `401`/`403`; rejects like `fetch` offline. The server's own errors (with `error.code`) are returned to you. |
+| `refresh()`          | Asks again. Also happens when the app comes back into view or online.                                                                                                                                                                                 |
+| `signIn()`           | Full page load past the service worker (`?ngsw-bypass`, removed in `main.ts`).                                                                                                                                                                        |
+
+`user()` can change from one person to another without passing through null (sign in as someone else in another tab). Compare `id` before sending anything that belongs to a user; the cookie, not the app, decides who a request is from.
+
+`public/sw.js` makes a refused `config.json` or map style count as a network failure, so the copy kept is used.
+
 ## Hosting
 
 The build output is `dist/roadtrip-planner/browser`. The host must serve `index.html` for unknown paths. Self-hosting (`deploy/`) and the cache headers a host needs are in `README.md`.

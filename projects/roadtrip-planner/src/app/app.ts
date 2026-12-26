@@ -2,12 +2,13 @@ import { Component, ElementRef, inject, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { filter } from 'rxjs';
+import { AccountBar } from './features/account/account-bar';
 import { Help } from './features/tutorial/help';
 import { UpdatePrompt } from './pwa/update-prompt';
 
 @Component({
   selector: 'app-root',
-  imports: [Help, RouterLink, RouterLinkActive, RouterOutlet, UpdatePrompt],
+  imports: [AccountBar, Help, RouterLink, RouterLinkActive, RouterOutlet, UpdatePrompt],
   host: { class: 'flex h-dvh flex-col' },
   template: `
     <a
@@ -41,6 +42,7 @@ import { UpdatePrompt } from './pwa/update-prompt';
       </nav>
       <app-help />
     </header>
+    <app-account-bar class="print:hidden" />
     <app-update-prompt class="print:hidden" />
     <main #main id="main" tabindex="-1" class="min-h-0 flex-1 overflow-y-auto">
       <router-outlet />
