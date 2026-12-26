@@ -1,0 +1,26 @@
+# Overlay for a small arm64 cluster with US data and routing tiles built elsewhere (../maps).
+# Sizes and limits are estimates, not yet measured. For all of North America use
+# .../north-america/photon-db-north-america-1.0-latest.tar.bz2, 150Gi for Valhalla, 120Gi for Photon.
+valhalla:
+  prebuilt: true
+  persistence:
+    size: 100Gi
+  resources:
+    requests:
+      memory: 1Gi
+    limits:
+      memory: 4Gi
+
+photon:
+  dbUrl: "https://download1.graphhopper.com/public/north-america/usa/photon-db-usa-1.0-latest.tar.bz2"
+  javaOpts: "-Xmx3g"
+  # The first download and unpack is large.
+  startupProbe:
+    failureThreshold: 960 # 4 hours
+  persistence:
+    size: 80Gi
+  resources:
+    requests:
+      memory: 4Gi
+    limits:
+      memory: 6Gi

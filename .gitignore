@@ -53,3 +53,4 @@ Thumbs.db
 /deploy/.env
 /deploy/data
 .claude
+deploy/maps/maps.env

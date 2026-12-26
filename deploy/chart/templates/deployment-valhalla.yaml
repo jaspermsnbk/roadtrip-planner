@@ -29,6 +29,18 @@ spec:
       securityContext:
         seccompProfile:
           type: RuntimeDefault
+      {{- if .Values.valhalla.prebuilt }}
+      initContainers:
+        - name: wait-for-tiles
+          image: "{{ .Values.valhalla.image.repository }}:{{ .Values.valhalla.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.valhalla.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+          command: ["sh", "-c", "until [ -f /custom_files/valhalla_tiles.tar ]; do sleep 10; done"]
+          volumeMounts:
+            - name: data
+              mountPath: /custom_files
+      {{- end }}
       containers:
         - name: valhalla
           image: "{{ .Values.valhalla.image.repository }}:{{ .Values.valhalla.image.tag | default .Chart.AppVersion }}"
@@ -37,7 +49,11 @@ spec:
             allowPrivilegeEscalation: false
           env:
             - name: tile_urls
-              value: {{ .Values.valhalla.tileUrls | quote }}
+              value: {{ ternary "" .Values.valhalla.tileUrls .Values.valhalla.prebuilt | quote }}
+            {{- if .Values.valhalla.prebuilt }}
+            - name: use_tiles_ignore_pbf
+              value: "True"
+            {{- end }}
             {{- with .Values.valhalla.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
