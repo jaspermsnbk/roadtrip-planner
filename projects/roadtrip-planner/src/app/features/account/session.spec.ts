@@ -15,10 +15,18 @@ describe('Session', () => {
   let assign: ReturnType<typeof vi.fn>;
   let online: (() => void) | undefined;
 
-  function setUp(config: { shareServerUrl?: string; signOutUrl?: string } = {}) {
+  function setUp(
+    config: { shareServerUrl?: string; signOutUrl?: string; mapStyleUrl?: string } = {},
+    serviceWorker?: EventTarget & { controller: object | null },
+  ) {
     assign = vi.fn();
     const window = {
-      document,
+      document: {
+        baseURI: `${ORIGIN}/`,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      },
+      navigator: { serviceWorker },
       fetch: server,
       location: { href: `${ORIGIN}/trips?a=1#top`, origin: ORIGIN, assign },
       addEventListener: (_type: string, listener: () => void) => (online = listener),
@@ -167,12 +175,45 @@ describe('Session', () => {
     expect(assign).not.toHaveBeenCalled();
     expect(element.textContent).toContain('You are offline');
     onLine.mockRestore();
+    // The browser says it is back: the note goes without another press.
+    globalThis.dispatchEvent(new Event('online'));
+    await fixture.whenStable();
+    expect(element.textContent).not.toContain('You are offline');
 
     server.mockImplementation(async () => Response.json({ user: ADA }));
     online!();
     await TestBed.inject(Session).refresh();
     await fixture.whenStable();
     expect(element.textContent).toContain('Signed in as Ada');
+  });
+
+  it('has the service worker keep the settings files once it is in charge', async () => {
+    const worker = Object.assign(new EventTarget(), { controller: null as object | null });
+    const mapStyleUrl = new URL('map-style.json', ORIGIN).href;
+    setUp({ mapStyleUrl }, worker);
+    await show();
+    const asked = () => server.mock.calls.map(([url]) => url).filter((url) => url === mapStyleUrl);
+    expect(asked()).toEqual([]);
+    worker.dispatchEvent(new Event('controllerchange'));
+    expect(asked()).toEqual([mapStyleUrl]);
+    expect(server).toHaveBeenCalledWith(`${ORIGIN}/config.json`, expect.anything());
+
+    TestBed.resetTestingModule();
+    server.mockClear();
+    setUp({ mapStyleUrl }, Object.assign(new EventTarget(), { controller: {} }));
+    await show();
+    expect(asked()).toEqual([mapStyleUrl]);
+
+    // Another origin's style is not the service worker's to keep.
+    TestBed.resetTestingModule();
+    server.mockClear();
+    setUp({ mapStyleUrl: 'https://tiles.example/style.json' }, worker);
+    await show();
+    worker.dispatchEvent(new Event('controllerchange'));
+    expect(server.mock.calls.map(([url]) => url)).toEqual([
+      `${ORIGIN}/server/api/me`,
+      `${ORIGIN}/config.json`,
+    ]);
   });
 
   it('removes the sign-in marker from the address, and nothing else', () => {

@@ -205,7 +205,7 @@ The default `mapStyleUrl` is a local style drawing public OSM raster tiles, **fo
 
 `user()` can change from one person to another without passing through null (sign in as someone else in another tab). Compare `id` before sending anything that belongs to a user; the cookie, not the app, decides who a request is from.
 
-`public/sw.js` makes a refused `config.json` or map style count as a network failure, so the copy kept is used.
+`public/sw.js` makes a refused `config.json` or map style count as a network failure, so the copy kept is used. `Session` asks for both again once the service worker takes control, so that a single visit leaves a copy.
 
 ## Hosting
 
@@ -216,7 +216,7 @@ The build output is `dist/roadtrip-planner/browser`. The host must serve `index.
 Production builds are an installable PWA with `@angular/service-worker` (`ngsw-config.json`). The registered script is `public/sw.js`, which imports Angular's worker and keeps it away from other origins and from `server/` and `tiles/` beside the app, so **map tiles are never cached**. T19's offline tiles need their own handling there.
 
 - App files are cached at install, by content hash. A new build is offered through `app/pwa/update-prompt.ts`; nothing reloads by itself. A new top-level file type must be added to the asset group, and editing a hashed file on the server after the build breaks the cached app.
-- `config.json` and the map styles (`map-style.json`, `deploy/map-style.json`) are not hashed, so a deployment may replace them. They are fetched from the network first; the copy kept is used only when that fails or takes over 3 s, for up to 30 days.
+- `config.json` and the map styles (`map-style.json`, `deploy/map-style.json`) are not hashed, so a deployment may replace them. They are fetched from the network first; the copy kept is used only when that fails or takes over 3 s.
 - The development server has no service worker. `e2e/pwa.spec.ts` builds the app to test it.
 
 ## Tests

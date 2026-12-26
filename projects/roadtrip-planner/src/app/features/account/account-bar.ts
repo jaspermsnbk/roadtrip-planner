@@ -4,7 +4,7 @@ import { Session } from './session';
 /** Who is signed in, or that they no longer are. Empty without a server that reports users. */
 @Component({
   selector: 'app-account-bar',
-  host: { class: 'block' },
+  host: { class: 'block', '(window:online)': 'offline.set(false)' },
   template: `
     @if (session.user(); as user) {
       <section

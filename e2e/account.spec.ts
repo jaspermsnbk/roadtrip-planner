@@ -47,6 +47,8 @@ test('shows who is signed in, with a sign-out link', async ({ page }) => {
     'href',
     'https://auth.example/logout',
   );
+  // The page is lazy: the account bar can be up before it.
+  await expect(page.getByRole('heading', { name: 'Trips', level: 1 })).toBeVisible();
   await expectNoAxeViolations(page);
   // Nothing scrolls sideways, however long the name.
   expect(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth)).toBe(true);
@@ -66,6 +68,8 @@ test('says when the session has ended, and signs in again with a page load', asy
   );
   await page.goto('/trips?from=home');
   await expect(expired(page)).toBeVisible();
+  // The page is lazy: the account bar can be up before it.
+  await expect(page.getByRole('heading', { name: 'Trips', level: 1 })).toBeVisible();
   await expectNoAxeViolations(page);
 
   signedIn = true;

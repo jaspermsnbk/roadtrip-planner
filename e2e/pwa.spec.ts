@@ -131,22 +131,34 @@ const mapReady = (page: Page) =>
     timeout: 20_000,
   });
 
-/** Waits until the service worker controls the page and has the whole app. */
-async function install(page: Page): Promise<void> {
+/** Waits until the service worker controls the page and has the whole app, and `others`. */
+async function waitForApp(page: Page, others: string[] = []): Promise<void> {
   const { assetGroups } = JSON.parse(
     await readFile(join(directory, 'browser', 'ngsw.json'), 'utf8'),
   ) as { assetGroups: { urls: string[] }[] };
+  const wanted = [...assetGroups.flatMap(({ urls }) => urls), ...others];
+  // Polled from here: `waitForFunction` takes an async predicate's promise for a yes.
+  await expect
+    .poll(
+      () =>
+        page.evaluate(
+          async (urls) =>
+            !!navigator.serviceWorker.controller &&
+            (await Promise.all(urls.map((url) => caches.match(url, { ignoreSearch: true })))).every(
+              Boolean,
+            ),
+          wanted,
+        ),
+      // Registration waits up to 30 s for the app to be idle.
+      { timeout: 45_000 },
+    )
+    .toBe(true);
+}
+
+async function install(page: Page): Promise<void> {
   await page.goto(address);
   await mapReady(page);
-  await page.waitForFunction(
-    async (urls) =>
-      !!navigator.serviceWorker.controller &&
-      (await Promise.all(urls.map((url) => caches.match(url, { ignoreSearch: true })))).every(
-        Boolean,
-      ),
-    assetGroups.flatMap(({ urls }) => urls),
-    { timeout: 30_000 },
-  );
+  await waitForApp(page);
   // Once more under its control, which keeps the settings files.
   await page.reload();
   await mapReady(page);
@@ -255,6 +267,33 @@ test('offers a new version and takes it on reload', async ({ page }) => {
   await mapReady(page);
   await expect(reload).toBeHidden();
 });
+
+test('keeps the settings files as good as for ever', async () => {
+  const { dataGroups } = JSON.parse(
+    await readFile(join(directory, 'browser', 'ngsw.json'), 'utf8'),
+  ) as { dataGroups: { name: string; maxAge: number }[] };
+  const settings = dataGroups.find(({ name }) => name.includes('deployment-settings'));
+  // Past this age the copy would be dropped, and an ended session leave the app with the defaults.
+  expect(settings!.maxAge).toBeGreaterThanOrEqual(3650 * 24 * 60 * 60 * 1000);
+});
+
+for (const mode of ['redirects', 'refuses'] as const) {
+  test(`offers sign-in after one visit, when forward auth ${mode}`, async ({ page, context }) => {
+    forwardAuth = mode;
+    replaced.set('config.json', JSON.stringify({ shareServerUrl: 'server' }));
+    await page.goto(address);
+    await expect(page.getByText('Signed in as Ada')).toBeVisible();
+    // No reload: the worker takes over the first page, which then has it keep what it needs.
+    await waitForApp(page, ['/config.json', '/map-style.json']);
+
+    await context.clearCookies();
+    await page.reload();
+    await mapReady(page);
+    await expect(page.getByText('your session has ended')).toBeVisible();
+    await page.getByRole('button', { name: 'Sign in again' }).click();
+    await expect(page.getByText('Signed in as Ada')).toBeVisible({ timeout: 20_000 });
+  });
+}
 
 for (const mode of ['redirects', 'refuses'] as const) {
   test(`works behind forward auth that ${mode} once the session ends`, async ({
