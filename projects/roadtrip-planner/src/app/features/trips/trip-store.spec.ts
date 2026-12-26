@@ -513,4 +513,37 @@ describe('TripStore', () => {
     await expect(store.createTrip()).rejects.toThrow();
     vi.unstubAllGlobals();
   });
+
+  it('keeps two versions of a trip, with edits made meanwhile in the one on screen', async () => {
+    const store = await load();
+    const id = store.trip()!.id;
+    store.addStop({ name: 'A', location });
+    const next = { ...store.trip()!, name: 'Theirs', stops: [] };
+    const forked = store.forkTrip(next, { id: 'copy', name: 'Mine' });
+    store.addStop({ name: 'B', location });
+    await forked;
+
+    expect(store.trip()).toMatchObject({ id: 'copy', name: 'Mine' });
+    expect(stopNames(store)).toEqual(['A', 'B']);
+    expect((await store.readTrip(id))?.name).toBe('Theirs');
+    // A save that was waiting for the trip on screen still finds it.
+    expect(store.isOpen(id)).toBe(true);
+    const after = await reload();
+    expect(
+      after
+        .trips()
+        .map((t) => t.name)
+        .sort(),
+    ).toEqual(['Mine', 'Theirs']);
+  });
+
+  it('replaces nothing when the copy of a trip cannot be saved', async () => {
+    const store = await load();
+    const before = store.trip()!;
+    vi.spyOn(TripStorage.prototype, 'load').mockRejectedValueOnce(new StorageError());
+    const next = { ...before, name: 'Theirs' };
+    await expect(store.forkTrip(next, { id: 'copy', name: 'Mine' })).rejects.toThrow(StorageError);
+    expect(store.trip()).toEqual(before);
+    expect(store.trips().map((t) => t.id)).toEqual([before.id]);
+  });
 });

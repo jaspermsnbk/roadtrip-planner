@@ -151,6 +151,77 @@ export function readTrip(doc: Y.Doc): Trip | null {
   });
 }
 
+/** Makes `map` hold `fields` and nothing else. */
+function replaceFields(map: Y.Map<unknown>, fields: object): void {
+  const wanted = fields as Record<string, unknown>;
+  for (const key of [...map.keys()]) if (wanted[key] === undefined) map.delete(key);
+  setFields(map, wanted);
+}
+
+/**
+ * Makes `collection` hold `items` in this order, writing only what differs, so that edits made at
+ * the same time elsewhere to other things survive. `update` rewrites an entry that is kept.
+ */
+function replaceEntries<T extends Entry>(
+  collection: Collection,
+  items: readonly T[],
+  update: (entry: Y.Map<unknown>, item: T) => void,
+  add: (item: T) => Entry,
+): void {
+  const wanted = new Set(items.map(({ id }) => id));
+  for (const id of [...collection.keys()]) if (!wanted.has(id)) collection.delete(id);
+  for (const item of items) {
+    const entry = collection.get(item.id);
+    if (entry) update(entry, item);
+    else insert(collection, add(item));
+  }
+  const order = sorted(collection).map(([id]) => id);
+  if (order.every((id, index) => id === items[index].id)) return;
+  let key: string | null = null;
+  for (const { id } of items) {
+    key = keyBetween(key, null);
+    collection.get(id)!.set('order', key);
+  }
+}
+
+/** Makes the document hold `trip`, a parsed trip with the same id, as when another version wins. */
+export function replaceTrip(doc: Y.Doc, trip: Trip): void {
+  doc.transact(() => {
+    const { stops, settings, ...fields } = trip;
+    setFields(meta(doc), fields);
+    replaceFields(settingsMap(doc), settings);
+    replaceEntries(
+      stopsMap(doc),
+      stops,
+      (entry, { id: _, links, costs, ...stop }) => {
+        for (const key of [...entry.keys()]) {
+          if (!(key in stop) && !['order', 'links', 'costs'].includes(key)) entry.delete(key);
+        }
+        setFields(entry, stop);
+        for (const [kind, items] of [
+          ['links', links],
+          ['costs', costs],
+        ] as const) {
+          let collection = entry.get(kind) as Collection | undefined;
+          if (!(collection instanceof Y.Map)) entry.set(kind, (collection = new Y.Map()));
+          replaceEntries<Entry>(
+            collection,
+            items,
+            (old, { id: __, ...values }) => {
+              for (const key of [...old.keys()]) {
+                if (!(key in values) && key !== 'order') old.delete(key);
+              }
+              setFields(old, values);
+            },
+            (item) => item,
+          );
+        }
+      },
+      stopEntry,
+    );
+  });
+}
+
 /** Runs `change` as one transaction and stamps `updatedAt` if it reports a change. */
 export function editTrip(doc: Y.Doc, now: string, change: (doc: Y.Doc) => boolean): void {
   doc.transact(() => {

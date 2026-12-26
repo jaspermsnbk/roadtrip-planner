@@ -1,4 +1,7 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, computed, inject, signal } from '@angular/core';
+import { RouterLink } from '@angular/router';
+import { AccountNotices } from '../account/account-notices';
+import { AccountSync } from '../account/account-sync';
 import { Button } from '../../ui/button';
 import { Panel } from '../../ui/panel';
 import { RenameTripDialog } from './rename-trip-dialog';
@@ -8,7 +11,7 @@ import { TripStore } from './trip-store';
 /** Planner slot: picks the trip being edited. Renames the open trip; backups and deleting are on the trips page. */
 @Component({
   selector: 'app-trip-switcher',
-  imports: [Button, Panel, RenameTripDialog],
+  imports: [AccountNotices, Button, Panel, RenameTripDialog, RouterLink],
   template: `
     <app-panel heading="Trip">
       @if (store.error(); as error) {
@@ -46,6 +49,15 @@ import { TripStore } from './trip-store';
           <app-button label="New trip" variant="secondary" (pressed)="create()" />
         </div>
         <p role="status" class="mt-2 text-sm">{{ message() }}</p>
+        @if (saving().state !== 'none') {
+          <p class="text-muted-color text-sm">
+            {{ saving().message }}
+            @if (saving().state === 'conflict') {
+              <a routerLink="/trips" class="underline">Sort it out under Trips</a>
+            }
+          </p>
+        }
+        <app-account-notices />
         <app-rename-trip-dialog
           #renameDialog
           [(visible)]="renaming"
@@ -58,6 +70,8 @@ import { TripStore } from './trip-store';
 })
 export class TripSwitcher {
   protected readonly store = inject(TripStore);
+  private readonly account = inject(AccountSync);
+  protected readonly saving = computed(() => this.account.status(this.store.trip()?.id ?? ''));
 
   protected readonly unsavedMessage = UNSAVED_MESSAGE;
   protected readonly problem = signal('');

@@ -16,22 +16,38 @@ import {
   parseRouteFile,
 } from '@roadtrip/core';
 import { Button } from '../../ui/button';
+import { Checkbox } from '../../ui/checkbox';
 import { Dialog } from '../../ui/dialog';
+import { AccountNotices } from '../account/account-notices';
+import { AccountSync } from '../account/account-sync';
+import { AccountTripControls } from '../account/account-trip-controls';
+import { AccountTrips } from '../account/account-trips';
 import { CoEditing, type StillShared } from '../coediting/co-editing';
 import { ShareServerError } from '../share/share-server';
 import { UNSAVED_MESSAGE, describeProblem } from './messages';
 import { RenameTripDialog } from './rename-trip-dialog';
 import { TripStore, type TripSummary } from './trip-store';
 
-/** Route owned by T02; T17 added GPX and KML import. */
+/** Route owned by T02; T17 added GPX and KML import, T35 the account. */
 @Component({
   selector: 'app-trips-page',
-  imports: [Button, Dialog, RenameTripDialog],
+  imports: [
+    AccountNotices,
+    AccountTripControls,
+    AccountTrips,
+    Button,
+    Checkbox,
+    Dialog,
+    RenameTripDialog,
+  ],
   host: { class: 'mx-auto block max-w-2xl p-4' },
   template: `
     <h1 #heading tabindex="-1" class="mb-2 text-xl font-semibold">Trips</h1>
     <p class="text-muted-color mb-4 text-sm">
       Trips are saved in this browser automatically. Export a trip to keep a backup.
+      @if (account.trips()) {
+        Only the trips you save to your account are uploaded.
+      }
     </p>
 
     @if (store.error(); as error) {
@@ -63,6 +79,7 @@ import { TripStore, type TripSummary } from './trip-store';
       @if (problem()) {
         <p role="alert" class="mb-2 text-sm text-red-700">{{ problem() }}</p>
       }
+      <app-account-notices />
 
       <ul aria-label="Saved trips">
         @for (trip of store.trips(); track trip.id) {
@@ -96,9 +113,16 @@ import { TripStore, type TripSummary } from './trip-store';
                 (pressed)="startDelete(trip)"
               />
             </div>
+            <app-account-trip-controls
+              [trip]="trip"
+              (done)="accountDone($event)"
+              (failed)="accountFailed($event)"
+            />
           </li>
         }
       </ul>
+
+      <app-account-trips (done)="accountDone($event)" (failed)="accountFailed($event)" />
 
       @if (coEditing.stillShared().length) {
         <h2 class="mt-4 font-semibold">Deleted, but still shared</h2>
@@ -130,8 +154,22 @@ import { TripStore, type TripSummary } from './trip-store';
 
     <app-dialog header="Delete trip?" [(visible)]="deleting">
       <p class="mb-3 break-words">
-        “{{ target()?.label }}” will be deleted. This cannot be undone.
+        “{{ target()?.label }}” will be deleted{{ inAccount() ? ' from this browser' : '' }}. This
+        cannot be undone.
       </p>
+      @if (removable()) {
+        <app-checkbox
+          class="mb-3"
+          label="Also delete it from your account"
+          [(checked)]="removeToo"
+        />
+      }
+      @if (inAccount() && !removeToo()) {
+        <p class="mb-3">The copy in the account stays.</p>
+        @if (unsent()) {
+          <p class="mb-3 font-medium">It does not have your latest changes. They will be lost.</p>
+        }
+      }
       @if (role() === 'owner') {
         <p class="mb-3">
           You are sharing this trip. Deleting it also ends the sharing for everyone; their copies
@@ -150,6 +188,7 @@ import { TripStore, type TripSummary } from './trip-store';
 export default class TripsPage {
   protected readonly store = inject(TripStore);
   protected readonly coEditing = inject(CoEditing);
+  protected readonly account = inject(AccountSync);
   private readonly router = inject(Router);
   private readonly document = inject(DOCUMENT);
   private readonly heading = viewChild.required<ElementRef<HTMLElement>>('heading');
@@ -162,10 +201,42 @@ export default class TripsPage {
   protected readonly renaming = signal(false);
   protected readonly deleting = signal(false);
 
+  protected readonly removeToo = signal(false);
+  protected readonly unsent = signal(false);
+  protected readonly linked = computed(() => {
+    const target = this.target();
+    return !!target && this.account.status(target.id).state !== 'none';
+  });
+  protected readonly removable = computed(() => {
+    const target = this.target();
+    return !!target && this.account.canRemove(target.id);
+  });
+  protected readonly inAccount = computed(() => {
+    const target = this.target();
+    return !!target && (this.linked() || this.account.alsoInAccount(target.id));
+  });
+
   protected readonly role = computed(() => {
     const target = this.target();
     return target ? this.coEditing.roleIn(target.id) : null;
   });
+
+  constructor() {
+    // The list of what is in the account.
+    void this.account.refresh();
+  }
+
+  protected accountDone(message: string): void {
+    this.message.set(message);
+    this.problem.set('');
+    // The button that was pressed may be gone.
+    this.heading().nativeElement.focus();
+  }
+
+  protected accountFailed(error: unknown): void {
+    this.message.set('');
+    this.problem.set(describeProblem(error));
+  }
 
   protected create(): Promise<void> {
     return this.attempt(async () => {
@@ -198,16 +269,29 @@ export default class TripsPage {
 
   protected startDelete(trip: TripSummary): void {
     this.target.set(trip);
+    this.removeToo.set(false);
+    this.unsent.set(false);
     this.deleting.set(true);
+    void this.account.hasUnsent(trip.id).then(
+      (unsent) => this.target() === trip && this.unsent.set(unsent),
+      () => undefined,
+    );
   }
 
   protected delete(): Promise<void> {
     const trip = this.target();
+    const remove = this.removeToo() && this.removable();
     this.deleting.set(false);
     if (!trip) return Promise.resolve();
     return this.attempt(async () => {
-      const ended = await this.coEditing.deleteTrip(trip.id, trip.name);
+      // First, so that a refusal leaves the trip here too.
+      if (remove) await this.account.removeFromAccount(trip.id);
+      const ended = await this.account.delete(trip.id, () =>
+        this.coEditing.deleteTrip(trip.id, trip.name),
+      );
       this.message.set(`Deleted ${trip.name}.`);
+      // It may now be one of the account's trips that this browser does not have.
+      void this.account.refresh();
       if (!ended) {
         this.problem.set(
           'The share server could not be reached, so others can still edit that trip. ' +

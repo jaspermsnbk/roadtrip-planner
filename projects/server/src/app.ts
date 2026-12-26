@@ -5,7 +5,7 @@ import { cors } from 'hono/cors';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { ServerConfig } from './config';
 import { ApiError, notFound } from './errors';
-import { addAccountRoutes } from './account';
+import { USER_HEADER, addAccountRoutes } from './account';
 import { publicId, readUser } from './identity';
 import { geocodingRequest, poiRequest, routingRequest } from './proxy';
 import { MergeGuard } from './merge-guard';
@@ -70,7 +70,7 @@ export function createApp({
       cors({
         origin: config.corsOrigins.includes('*') ? '*' : [...config.corsOrigins],
         allowMethods: ['GET', 'POST', 'PUT', 'DELETE'],
-        allowHeaders: ['Content-Type', 'Authorization'],
+        allowHeaders: ['Content-Type', 'Authorization', USER_HEADER],
         exposeHeaders: ['Retry-After'],
         maxAge: 600,
       }),

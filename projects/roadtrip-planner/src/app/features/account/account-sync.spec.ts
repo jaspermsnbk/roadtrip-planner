@@ -1,0 +1,384 @@
+import { signal } from '@angular/core';
+import { TestBed } from '@angular/core/testing';
+import { createTrip, type Trip } from '@roadtrip/core';
+import { IDBFactory } from 'fake-indexeddb';
+import 'fake-indexeddb/auto';
+import { CoEditing } from '../coediting/co-editing';
+import { TripStore } from '../trips/trip-store';
+import { ACCOUNT_KEY, readAccountState } from './account-links';
+import { AccountSync } from './account-sync';
+import { Session, type Account, type SessionStatus } from './session';
+
+const location = { lng: -109.55, lat: 38.57 };
+const ada: Account = { id: 'ada', name: 'Ada', email: null };
+const ben: Account = { id: 'ben', name: 'Ben', email: null };
+
+/** The account routes of the server, as `projects/server` documents them. */
+class FakeServer {
+  readonly accounts = new Map<string, Map<string, { data: string; revision: string }>>();
+  /** Whose session cookie the browser holds. */
+  cookie = 'ada';
+  online = true;
+  /** Saves, but the answer is lost. */
+  loseAnswer = false;
+  refuse: { status: number; code: string } | null = null;
+  readonly writes: { user: string; method: string; id: string }[] = [];
+  private revisions = 0;
+
+  of(user: string) {
+    let trips = this.accounts.get(user);
+    if (!trips) this.accounts.set(user, (trips = new Map()));
+    return trips;
+  }
+
+  stored(user: string, id: string): Trip | undefined {
+    const data = this.of(user).get(id)?.data;
+    return data === undefined ? undefined : (JSON.parse(data) as Trip);
+  }
+
+  /** As another device would. */
+  put(user: string, trip: Trip): void {
+    this.of(user).set(trip.id, { data: JSON.stringify(trip), revision: `r${++this.revisions}` });
+  }
+
+  handle(path: string, init: RequestInit = {}): Response {
+    if (!this.online) throw new TypeError('offline');
+    const url = new URL(path, 'https://trips.example');
+    const method = init.method ?? 'GET';
+    const error = (status: number, code: string) =>
+      Response.json({ error: { code, message: code } }, { status });
+    if ((init.headers as Record<string, string>)['X-Roadtrip-User'] !== this.cookie) {
+      return error(409, 'user-changed');
+    }
+    const trips = this.of(this.cookie);
+    const id = url.pathname.split('/')[4];
+    if (!id) {
+      return Response.json({
+        trips: [...trips].map(([id, { data, revision }]) => {
+          const trip = JSON.parse(data) as Trip;
+          return { ...trip, id, stopCount: trip.stops.length, revision };
+        }),
+      });
+    }
+    const row = trips.get(id);
+    if (method === 'GET') {
+      if (!row) return error(404, 'not-found');
+      return Response.json({ trip: JSON.parse(row.data) as Trip, revision: row.revision });
+    }
+    this.writes.push({ user: this.cookie, method, id });
+    if (this.refuse) return error(this.refuse.status, this.refuse.code);
+    if (method === 'DELETE') {
+      if (!row) return error(404, 'not-found');
+      const expected = url.searchParams.get('revision');
+      if (expected && expected !== row.revision) return error(409, 'stale-revision');
+      trips.delete(id);
+      return new Response(null, { status: 204 });
+    }
+    const body = JSON.parse(init.body as string) as { trip: Trip; revision: string | null };
+    const data = JSON.stringify(body.trip);
+    if (!row && body.revision !== null) return error(404, 'not-found');
+    if (row?.data !== data) {
+      if (row && row.revision !== body.revision) return error(409, 'stale-revision');
+      this.put(this.cookie, body.trip);
+    }
+    if (this.loseAnswer) throw new TypeError('the connection dropped');
+    return Response.json({ revision: trips.get(id)!.revision }, { status: row ? 200 : 201 });
+  }
+}
+
+describe('AccountSync', () => {
+  let server: FakeServer;
+  let user: ReturnType<typeof signal<Account | null>>;
+  let status: ReturnType<typeof signal<SessionStatus>>;
+  let shared: Set<string>;
+  let store: TripStore;
+  let sync: AccountSync;
+
+  /** The app, started over the browser's storage. */
+  async function start() {
+    TestBed.resetTestingModule();
+    const session = {
+      server: 'https://trips.example/server',
+      user,
+      status,
+      fetch: async (path: string, init?: RequestInit) => server.handle(path, init),
+      // The app learns who the cookie now belongs to.
+      refresh: async () => user.set(server.cookie === 'ada' ? ada : ben),
+    };
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: Session, useValue: session },
+        {
+          provide: CoEditing,
+          useValue: { roleIn: (id: string) => (shared.has(id) ? 'guest' : null) },
+        },
+      ],
+    });
+    store = TestBed.inject(TripStore);
+    await store.ready;
+    sync = TestBed.inject(AccountSync);
+    await sync.refresh();
+  }
+
+  function newBrowser() {
+    globalThis.indexedDB = new IDBFactory();
+    localStorage.clear();
+  }
+
+  function signIn(account: Account | null) {
+    if (account) server.cookie = account.id;
+    user.set(account);
+    status.set(account ? 'signed-in' : 'expired');
+  }
+
+  beforeEach(() => {
+    newBrowser();
+    server = new FakeServer();
+    user = signal<Account | null>(ada);
+    status = signal<SessionStatus>('signed-in');
+    shared = new Set();
+  });
+  afterEach(() => TestBed.resetTestingModule());
+
+  const open = () => store.trip()!;
+  const stops = (trip: Trip | undefined) => trip?.stops.map((stop) => stop.name);
+  const add = (name: string) => store.addStop({ name, location });
+
+  async function linked(): Promise<string> {
+    await start();
+    add('Moab');
+    await sync.link(open().id);
+    return open().id;
+  }
+
+  it('uploads nothing until a trip is linked', async () => {
+    await start();
+    add('Moab');
+    await sync.refresh();
+    expect(server.writes).toEqual([]);
+    expect(sync.status(open().id).state).toBe('none');
+
+    await sync.link(open().id);
+    expect(stops(server.stored('ada', open().id))).toEqual(['Moab']);
+    expect(sync.status(open().id).state).toBe('saved');
+  });
+
+  it('opens an account trip on a fresh device and saves its changes', async () => {
+    const id = await linked();
+    newBrowser();
+    await start();
+    expect(sync.elsewhere().map((trip) => trip.id)).toEqual([id]);
+
+    await sync.addToDevice(id);
+    expect(open().id).toBe(id);
+    expect(stops(open())).toEqual(['Moab']);
+    expect(sync.status(id).state).toBe('saved');
+    expect(sync.elsewhere()).toEqual([]);
+
+    add('Ouray');
+    expect(sync.status(id).state).toBe('waiting');
+    await sync.refresh();
+    expect(stops(server.stored('ada', id))).toEqual(['Moab', 'Ouray']);
+  });
+
+  it('keeps edits made offline, through a reload, and sends them later', async () => {
+    const id = await linked();
+    server.online = false;
+    add('Ouray');
+    await sync.refresh();
+    expect(sync.status(id).state).toBe('offline');
+
+    await start();
+    server.online = true;
+    await sync.refresh();
+    expect(stops(server.stored('ada', id))).toEqual(['Moab', 'Ouray']);
+    expect(sync.status(id).state).toBe('saved');
+  });
+
+  it('brings in changes made elsewhere when there are none here', async () => {
+    const id = await linked();
+    const theirs = server.stored('ada', id)!;
+    server.put('ada', {
+      ...theirs,
+      name: 'Utah',
+      settings: { ...theirs.settings, travelers: 3 },
+      stops: [
+        { ...theirs.stops[0], id: 'first', name: 'Ouray' },
+        { ...theirs.stops[0], note: 'arches', links: [{ id: 'l', url: 'https://example.com/' }] },
+      ],
+    });
+    await sync.refresh();
+    expect(open()).toEqual(server.stored('ada', id));
+    expect(store.trips()).toHaveLength(1);
+    expect(sync.notices()).toEqual([]);
+
+    await start();
+    expect(open()).toEqual(server.stored('ada', id));
+  });
+
+  it('keeps both copies when both changed, and says so', async () => {
+    const id = await linked();
+    const theirs = server.stored('ada', id)!;
+    server.put('ada', { ...theirs, name: 'Elsewhere' });
+    add('Ouray');
+    await sync.refresh();
+
+    const copy = open();
+    expect(copy.id).not.toBe(id);
+    expect(copy.name).toBe('Untitled trip (this device)');
+    expect(stops(copy)).toEqual(['Moab', 'Ouray']);
+    expect(store.trips()).toHaveLength(2);
+    expect(await store.readTrip(id)).toEqual({ ...theirs, name: 'Elsewhere' });
+    expect(server.stored('ada', id)?.name).toBe('Elsewhere');
+    expect(stops(server.stored('ada', copy.id))).toEqual(['Moab', 'Ouray']);
+    expect(sync.notices()[0].text).toContain('both versions are kept');
+
+    await start();
+    expect(store.trips()).toHaveLength(2);
+    sync.dismiss(sync.notices()[0].id);
+    expect(sync.notices()).toEqual([]);
+  });
+
+  it('keeps both when linking a trip the account already has another version of', async () => {
+    const id = await linked();
+    await sync.unlink(id);
+    add('Ouray');
+    expect(sync.alsoInAccount(id)).toBe(true);
+    await sync.link(id);
+    expect(stops(open())).toEqual(['Moab', 'Ouray']);
+    expect(stops(await store.readTrip(id).then((trip) => trip!))).toEqual(['Moab']);
+    expect(stops(server.stored('ada', id))).toEqual(['Moab']);
+  });
+
+  it('knows its own save again when the answer was lost', async () => {
+    const id = await linked();
+    server.loseAnswer = true;
+    add('Ouray');
+    await sync.refresh();
+    server.loseAnswer = false;
+    add('Vail');
+    await sync.refresh();
+    expect(store.trips()).toHaveLength(1);
+    expect(stops(server.stored('ada', id))).toEqual(['Moab', 'Ouray', 'Vail']);
+  });
+
+  it('does not re-create a trip that was removed elsewhere', async () => {
+    const id = await linked();
+    server.of('ada').delete(id);
+    add('Ouray');
+    await sync.refresh();
+    await sync.refresh();
+    expect(server.of('ada').size).toBe(0);
+    expect(stops(open())).toEqual(['Moab', 'Ouray']);
+    expect(sync.status(id).state).toBe('none');
+    expect(sync.notices()[0].text).toContain('removed from your account');
+  });
+
+  it('uploads nothing for another user, or after signing out', async () => {
+    const id = await linked();
+    const writes = server.writes.length;
+    signIn(null);
+    add('Ouray');
+    await sync.refresh();
+    expect(sync.status(id).state).toBe('signed-out');
+
+    signIn(ben);
+    await sync.refresh();
+    expect(sync.status(id).state).toBe('other');
+    expect(sync.elsewhere()).toEqual([]);
+    expect(sync.notices()).toEqual([]);
+    expect(server.writes).toHaveLength(writes);
+    expect(server.of('ben').size).toBe(0);
+
+    signIn(ada);
+    await sync.refresh();
+    expect(stops(server.stored('ada', id))).toEqual(['Moab', 'Ouray']);
+  });
+
+  it('is refused by the server when the session changed in another tab', async () => {
+    const id = await linked();
+    add('Ouray');
+    // The cookie is Ben's now, and the app has not heard.
+    server.cookie = 'ben';
+    await sync.refresh();
+    expect(server.of('ben').size).toBe(0);
+    expect(user()).toBe(ben);
+    expect(sync.status(id).state).toBe('other');
+    expect(stops(server.stored('ada', id))).toEqual(['Moab']);
+  });
+
+  it('does not show one user the list of another', async () => {
+    const id = await linked();
+    await store.createTrip();
+    await store.deleteTrip(id);
+    await sync.refresh();
+    expect(sync.elsewhere()).toHaveLength(1);
+    server.online = false;
+    signIn(ben);
+    expect(sync.trips()).toBeNull();
+    expect(sync.elsewhere()).toEqual([]);
+  });
+
+  it('removes from the account only the version it knows', async () => {
+    const id = await linked();
+    const theirs = server.stored('ada', id)!;
+    server.put('ada', { ...theirs, name: 'Changed' });
+    await expect(sync.removeFromAccount(id)).rejects.toThrow('changed elsewhere');
+    expect(server.of('ada').size).toBe(1);
+
+    await sync.refresh();
+    await sync.removeFromAccount(id);
+    expect(server.of('ada').size).toBe(0);
+    expect(open().id).toBe(id);
+    expect(sync.status(id).state).toBe('none');
+    expect(readAccountState(window).links).toEqual({});
+  });
+
+  it('leaves a shared trip and the account copy alone when they differ', async () => {
+    const id = await linked();
+    shared.add(id);
+    const theirs = server.stored('ada', id)!;
+    server.put('ada', { ...theirs, name: 'From my phone' });
+    await sync.refresh();
+    expect(sync.status(id).state).toBe('conflict');
+    expect(open().name).toBe('Untitled trip');
+    add('Ouray');
+    await sync.refresh();
+    expect(server.stored('ada', id)?.name).toBe('From my phone');
+
+    await sync.keepBoth(id);
+    expect(open().id).toBe(id);
+    expect(stops(server.stored('ada', id))).toEqual(['Moab', 'Ouray']);
+    expect(store.trips().map((trip) => trip.name)).toContain('From my phone (from account)');
+    expect([...server.of('ada').keys()]).toHaveLength(2);
+  });
+
+  it('says why a trip is not saved, and tries a too large one again only once changed', async () => {
+    const id = await linked();
+    server.refuse = { status: 413, code: 'too-large' };
+    add('Ouray');
+    await sync.refresh();
+    expect(sync.status(id).message).toContain('too large');
+    const writes = server.writes.length;
+    await sync.refresh();
+    expect(server.writes).toHaveLength(writes);
+
+    server.refuse = { status: 507, code: 'account-full' };
+    add('Vail');
+    await sync.refresh();
+    expect(sync.status(id).message).toContain('account is full');
+    server.refuse = null;
+    await sync.refresh();
+    expect(sync.status(id).state).toBe('saved');
+  });
+
+  it('forgets nothing when the browser cannot keep the record, and then sends nothing', async () => {
+    await start();
+    const set = vi.spyOn(Storage.prototype, 'setItem').mockImplementation((key) => {
+      if (key === ACCOUNT_KEY) throw new Error('full');
+    });
+    await expect(sync.link(open().id)).rejects.toThrow('not linked');
+    expect(server.writes).toEqual([]);
+    set.mockRestore();
+  });
+});

@@ -1,0 +1,137 @@
+/** Trips saved to an account (T35), against the real server. The proxy's part is played here. */
+import type { Browser, Page } from '@playwright/test';
+import { expect, expectNoAxeViolations, test } from './fixtures';
+import { startShareServer } from './share-server';
+import { stubServices } from './stubs';
+
+let server: Awaited<ReturnType<typeof startShareServer>>;
+
+test.beforeAll(async ({ baseURL }, { parallelIndex }) => {
+  server = await startShareServer(baseURL!, parallelIndex, {
+    AUTH_HEADER_SUB: 'Remote-Sub',
+    RATE_LIMIT_WRITE: '1000',
+  });
+});
+
+test.afterAll(() => server?.stop());
+
+/** Puts the server beside the app, with `who.name` signed in. Offline while `who.name` is ''. */
+async function deploy(page: Page, who: { name: string }): Promise<void> {
+  await page.route('**/config.json', (route) =>
+    route.fulfill({ json: { shareServerUrl: 'server' } }),
+  );
+  await page.route('**/server/api/**', async (route) => {
+    if (!who.name) return route.abort('internetdisconnected');
+    const url = new URL(route.request().url());
+    const response = await route.fetch({
+      url: server.address + url.pathname.replace(/^\/server/, '') + url.search,
+      headers: { ...(await route.request().allHeaders()), 'remote-sub': who.name },
+      timeout: 10_000,
+    });
+    await route.fulfill({ response });
+  });
+}
+
+async function device(browser: Browser, page: Page, who: { name: string }) {
+  const context = await browser.newContext({ viewport: page.viewportSize()! });
+  const other = await context.newPage();
+  await deploy(other, who);
+  await other.goto('/trips');
+  return { context, other };
+}
+
+async function rename(page: Page, from: string, to: string): Promise<void> {
+  await page.getByRole('button', { name: `Rename ${from}`, exact: true }).click();
+  await page.getByRole('textbox', { name: 'Trip name' }).fill(to);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+}
+
+const fits = async (page: Page) =>
+  expect(
+    await page.evaluate(() => document.body.scrollWidth - window.innerWidth),
+  ).toBeLessThanOrEqual(0);
+
+test('saves a trip to the account, syncs it between devices and keeps both on a conflict', async ({
+  page,
+  browser,
+}, { project }) => {
+  test.slow();
+  const who = { name: `ada-${project.name}-${Date.now()}` };
+  await deploy(page, who);
+  await page.goto('/trips');
+  await rename(page, 'Untitled trip', 'Utah');
+  await page.getByRole('button', { name: 'Save to account: Utah' }).click();
+  await expect(page.getByText('Saved to your account.')).toBeVisible();
+  await expectNoAxeViolations(page);
+  await fits(page);
+
+  const phone = { ...who };
+  const { context, other } = await device(browser, page, phone);
+  await other.getByRole('button', { name: 'Add to this browser: Utah' }).click();
+  await expect(other.getByRole('heading', { name: 'Utah', level: 2 })).toBeVisible();
+  await expect(other.getByText('Saved to your account.')).toBeVisible();
+
+  // The second device goes offline and both change the trip.
+  phone.name = '';
+  await rename(other, 'Utah', 'Utah by phone');
+  await expect(other.getByText('The server cannot be reached.')).toBeVisible({ timeout: 15_000 });
+  // Edits are gathered for a few seconds before they are sent.
+  const sent = page.waitForResponse(
+    (response) => response.request().method() === 'PUT' && response.ok(),
+    { timeout: 15_000 },
+  );
+  await rename(page, 'Utah', 'Utah by desk');
+  await sent;
+
+  phone.name = who.name;
+  await other.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(other.getByText('both versions are kept')).toBeVisible({ timeout: 15_000 });
+  await expect(other.getByRole('heading', { name: 'Utah by desk', level: 2 })).toBeVisible();
+  await expect(
+    other.getByRole('heading', { name: 'Utah by phone (this device)', level: 2 }),
+  ).toBeVisible();
+  await expectNoAxeViolations(other);
+  await fits(other);
+  await context.close();
+
+  // Someone else on the first device sees none of it, and nothing goes to their account.
+  who.name = `ben-${project.name}-${Date.now()}`;
+  await page.reload();
+  await expect(page.getByText('Linked to a different account.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'In your account' })).toHaveCount(0);
+});
+
+test('says what is removed where when unlinking and deleting', async ({ page }, { project }) => {
+  await stubServices(page);
+  const who = { name: `cy-${project.name}-${Date.now()}` };
+  await deploy(page, who);
+  await page.goto('/trips');
+  await rename(page, 'Untitled trip', 'Coast');
+  await page.getByRole('button', { name: 'Save to account: Coast' }).click();
+  await expect(page.getByText('Saved to your account.')).toBeVisible();
+
+  // The planner says where the open trip stands.
+  await page.getByRole('link', { name: 'Planner' }).click();
+  await expect(page.getByText('Saved to your account.')).toBeVisible();
+  await expectNoAxeViolations(page);
+  await fits(page);
+  await page.getByRole('link', { name: 'Trips' }).click();
+
+  await page.getByRole('button', { name: 'Delete Coast', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('from this browser');
+  await expect(dialog).toContainText('The copy in the account stays.');
+  await expectNoAxeViolations(page);
+  await fits(page);
+  await dialog.getByRole('button', { name: 'Delete trip' }).click();
+
+  const elsewhere = page.getByRole('list', { name: 'Account trips not in this browser' });
+  await elsewhere.getByRole('button', { name: 'Add to this browser: Coast' }).click();
+  await page.getByRole('button', { name: 'Unlink Coast from the account' }).click();
+  await dialog.getByLabel('Also remove it from your account').check();
+  await expectNoAxeViolations(page);
+  await dialog.getByRole('button', { name: 'Unlink trip' }).click();
+  await expect(page.getByText('Coast was removed from your account.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Save to account: Coast' })).toBeVisible();
+  await expect(elsewhere).toHaveCount(0);
+});
