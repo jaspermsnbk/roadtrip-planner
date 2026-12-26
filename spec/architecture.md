@@ -207,6 +207,18 @@ The default `mapStyleUrl` is a local style drawing public OSM raster tiles, **fo
 
 `public/sw.js` makes a refused `config.json` or map style count as a network failure, so the copy kept is used. `Session` asks for both again once the service worker takes control, so that a single visit leaves a copy.
 
+## Account trips
+
+`AccountSync` (`app/features/account/account-sync.ts`, lazy code only; injected by the trip switcher and the trips page) keeps the trips the user linked in step with `/api/account/trips`. Nothing is uploaded for a trip that is not linked.
+
+- `localStorage` `roadtrip:account` (`account-links.ts`) holds, per linked trip, the user's `id`, the server revision, a hash and the `updatedAt` of the trip when last in step (`base`, `at`), a hash of what was last sent, plus notices not yet dismissed. No trip content.
+- A pass lists the account and compares each of the signed-in user's links: only changed here, it is saved; only changed in the account, `TripStore.replaceTrip` writes what differs into the document; both, `TripStore.forkTrip` moves this browser's version to a new, linked trip and the account's takes the old id. A co-edited trip is never written to from the account: it shows a conflict, settled with `keepBoth`.
+- Passes and actions run one at a time, across tabs with the Web Locks API where there is one. They run after edits (5 s), every minute, when the app comes back into view or online, and when the user changes. Nothing syncs while the browser cannot store trips.
+- Every request sends `X-Roadtrip-User`; the server refuses it if the session now belongs to someone else.
+- Dialogs that remove the account copy remember its revision when they open, so only the version the user was shown is removed.
+- Known limitation: a note still waiting to be saved (being typed) is applied over a version that arrives from another device. After a fork in another tab, that tab's draft lands on the account's version, so it can replace the other device's note everywhere: no copy of it is kept.
+- A trip removed from the account elsewhere is unlinked, never re-created. Delete trips through the trips page, which also forgets the link.
+
 ## Hosting
 
 The build output is `dist/roadtrip-planner/browser`. The host must serve `index.html` for unknown paths. Self-hosting (`deploy/`) and the cache headers a host needs are in `README.md`.

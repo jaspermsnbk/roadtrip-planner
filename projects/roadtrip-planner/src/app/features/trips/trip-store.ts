@@ -90,6 +90,8 @@ export class TripStore {
   /** Stops following the open document, which may live on until it is saved. */
   private detach: (() => void) | null = null;
   private queue: Promise<unknown> = Promise.resolve();
+  /** Trips that `forkTrip` moved to another id while open, until another trip is opened. */
+  private readonly movedTo = new Map<string, string>();
 
   private readonly unsavedState = signal(false);
   private readonly tripsState = signal<readonly TripSummary[]>([]);
@@ -228,6 +230,113 @@ export class TripStore {
       tombstones(index).delete(trip.id);
       await this.save(trip, fill);
       return trip.id;
+    });
+  }
+
+  // For saving to an account (T35)
+
+  /** A saved trip as it is now, or null if there is none that can be read. */
+  readTrip(id: string): Promise<Trip | null> {
+    return this.task(async () => {
+      if (!isListed(this.requireIndex(), id)) return null;
+      const doc = this.tripState()?.id === id ? this.current!.doc : null;
+      return tripDoc.readTrip(doc ?? (await this.storage.read(tripDb(id))));
+    });
+  }
+
+  /**
+   * True when the open trip is `id`, or is what was on screen as `id` until `forkTrip` moved it
+   * and has stayed open since. A save that waited must still reach it.
+   */
+  isOpen(id: string | undefined): boolean {
+    for (let next = id; next; next = this.movedTo.get(next)) {
+      if (this.tripState()?.id === next) return true;
+    }
+    return false;
+  }
+
+  /** True once the trip has been deleted here or in another tab. */
+  isDeleted(id: string): boolean {
+    return !!this.index && tombstones(this.index).has(id);
+  }
+
+  /**
+   * Stores a trip under its own id and opens it. Refuses one already saved here. The caller has
+   * parsed it.
+   */
+  addAccountTrip(trip: Trip): Promise<void> {
+    return this.task(async () => {
+      const index = this.requireIndex();
+      if (isListed(index, trip.id)) throw new Error('That trip is already saved here');
+      tombstones(index).delete(trip.id);
+      await this.save(trip);
+    });
+  }
+
+  /**
+   * Replaces a saved trip's contents with `next`, a parsed trip with the same id, unless
+   * `unchanged` says it is no longer what the caller looked at. Resolves true if replaced.
+   */
+  replaceTrip(next: Trip, unchanged: (current: Trip) => boolean): Promise<boolean> {
+    return this.task(async () => {
+      let replaced = false;
+      await this.withTrip(next.id, (doc, current) => {
+        // In one step with the check, so that no edit falls between them.
+        replaced = unchanged(current);
+        if (replaced) tripDoc.replaceTrip(doc, next);
+      });
+      return replaced;
+    });
+  }
+
+  /**
+   * Keeps two versions of a trip: what is saved here moves to a new trip, and `next` takes its
+   * place under the old id. If it was open, the new trip is, so that what is on screen stays. Edits
+   * made while this runs go to the new trip. Nothing is replaced if the copy cannot be saved.
+   */
+  forkTrip(next: Trip, copy: { readonly id: string; readonly name: string }): Promise<void> {
+    return this.task(async () => {
+      if (!isListed(this.requireIndex(), next.id)) throw new Error('That trip no longer exists');
+      const open = this.tripState()?.id === next.id ? this.current : null;
+      const original = open ?? (await this.storage.load(tripDb(next.id)));
+      const mine = () => {
+        const trip = tripDoc.readTrip(original.doc);
+        if (!trip) throw new Error('That trip could not be read');
+        return { ...trip, ...copy };
+      };
+      let added: StoredDoc | undefined;
+      try {
+        let written = mine();
+        added = await this.create(written);
+        // Edits made while the copy was being stored.
+        for (let latest = mine(); JSON.stringify(latest) !== JSON.stringify(written);) {
+          tripDoc.replaceTrip(added.doc, latest);
+          written = latest;
+          await added.flush();
+          latest = mine();
+        }
+      } catch (error) {
+        await added?.close(true);
+        summaries(this.requireIndex()).delete(copy.id);
+        void this.storage.delete(tripDb(copy.id)).catch(() => undefined);
+        if (!open) await original.close();
+        throw error;
+      }
+      // No waiting between the last comparison above and this, so no edit is left behind.
+      if (open) {
+        this.detach?.();
+        this.current = null;
+        this.movedTo.set(next.id, copy.id);
+        this.attach(added);
+      }
+      tripDoc.replaceTrip(original.doc, next);
+      this.updateSummary(next);
+      try {
+        await original.flush();
+      } finally {
+        await original.close();
+        if (!open) await added.close();
+      }
     });
   }
 
@@ -431,11 +540,18 @@ export class TripStore {
     });
   }
 
-  /** Stores a new trip, lists it and opens it. If it cannot be saved, leaves no trace of it. */
-  private async save(
+  /** Stores a new trip, lists it and opens it. */
+  private async save(trip: Trip, fill?: (doc: Y.Doc) => void): Promise<void> {
+    const stored = await this.create(trip, fill);
+    await this.release();
+    this.attach(stored);
+  }
+
+  /** Stores a new trip and lists it. If it cannot be saved, leaves no trace of it. */
+  private async create(
     trip: Trip,
     fill = (doc: Y.Doc) => tripDoc.writeTrip(doc, trip),
-  ): Promise<void> {
+  ): Promise<StoredDoc> {
     const index = this.requireIndex();
     const name = tripDb(trip.id);
     let stored: StoredDoc | undefined;
@@ -452,8 +568,7 @@ export class TripStore {
       void this.storage.delete(name).catch(() => undefined);
       throw error instanceof StorageError ? error : new StorageError();
     }
-    await this.release();
-    this.attach(stored);
+    return stored;
   }
 
   private async switchTo(id: string): Promise<boolean> {
@@ -506,6 +621,7 @@ export class TripStore {
     this.detach = null;
     this.current = null;
     this.tripState.set(null);
+    this.movedTo.clear();
     await stored?.close(discard);
   }
 

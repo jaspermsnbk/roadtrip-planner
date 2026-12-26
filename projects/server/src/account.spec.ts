@@ -7,6 +7,7 @@ import * as Y from 'yjs';
 import * as tripDoc from '../../roadtrip-planner/src/app/features/trips/trip-doc';
 import { createApp } from './app';
 import { readConfig } from './config';
+import { publicId } from './identity';
 import type { MergeGuard } from './merge-guard';
 import { Store } from './store';
 import { Upstream } from './upstream';
@@ -299,5 +300,33 @@ describe('owners and existing databases', () => {
     const second = new Store(path, Buffer.byteLength(data));
     expect(() => second.create('share', 'x', NOW)).toThrow('no room');
     second.close();
+  });
+});
+
+describe('account trips and who is meant', () => {
+  it('reads and changes nothing when someone else is signed in', async () => {
+    const { call, save, list } = setUp();
+    const meant = (who: 'ada' | 'ben') => ({ 'X-Roadtrip-User': publicId(who) });
+    const body = { trip: trip(), revision: null };
+
+    const wrong = await call('ben', 'PUT', '/api/account/trips/trip-1', body, meant('ada'));
+    expect(await code(wrong)).toEqual([409, 'user-changed']);
+    expect(await list('ben')).toEqual([]);
+
+    expect((await call('ada', 'PUT', '/api/account/trips/trip-1', body, meant('ada'))).status).toBe(
+      201,
+    );
+    for (const [method, url] of [
+      ['GET', '/api/account/trips'],
+      ['GET', '/api/account/trips/trip-1'],
+      ['DELETE', '/api/account/trips/trip-1'],
+    ]) {
+      expect(await code(await call('ada', method, url, undefined, meant('ben')))).toEqual([
+        409,
+        'user-changed',
+      ]);
+    }
+    await save('ben', trip(), null);
+    expect(await list('ada')).toHaveLength(1);
   });
 });

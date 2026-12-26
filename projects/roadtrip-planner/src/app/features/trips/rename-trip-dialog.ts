@@ -38,17 +38,22 @@ export class RenameTripDialog {
   protected readonly maxName = TRIP_LIMITS.name;
   protected readonly draft = signal('');
   private readonly tripId = signal<string | null>(null);
+  private wasOpen = false;
 
   /** Opens the dialog for a trip, with its current name filled in. */
   open(tripId: string, name: string): void {
     this.tripId.set(tripId);
+    this.wasOpen = this.store.trip()?.id === tripId;
     this.draft.set(name);
     this.visible.set(true);
   }
 
   protected async submit(event: Event): Promise<void> {
     event.preventDefault();
-    const id = this.tripId();
+    const chosen = this.tripId();
+    // Saving to an account can move the open trip to a new id while the dialog is up. Not so a
+    // dialog for another trip, even the one the open trip moved from.
+    const id = chosen && this.wasOpen && this.store.isOpen(chosen) ? this.store.trip()!.id : chosen;
     const name = this.draft().trim();
     if (!id || !name) return;
     this.visible.set(false);

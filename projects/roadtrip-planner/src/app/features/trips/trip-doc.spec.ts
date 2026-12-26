@@ -112,3 +112,44 @@ describe('trip document', () => {
     expect(tripDoc.readTrip(doc)!.stops[0].links.map((link) => link.id)).toEqual(['l2']);
   });
 });
+
+describe('replaceTrip', () => {
+  const filled = () => {
+    const doc = new Y.Doc();
+    tripDoc.writeTrip(doc, trip);
+    return doc;
+  };
+
+  it('makes the document hold exactly the other version', () => {
+    const [a, b, , d] = trip.stops;
+    const next = parseTrip({
+      ...trip,
+      name: 'Changed',
+      settings: { ...trip.settings, travelers: 4 },
+      stops: [
+        { ...d, note: 'first now', refuel: true },
+        stop('E', { costs: [{ id: 'e', category: 'food', amount: 1 }] }),
+        { ...a, links: [a.links[1], { id: 'l3', url: 'https://example.com/3' }], costs: [] },
+        { ...b, name: 'Bee' },
+      ],
+    });
+    const doc = filled();
+    tripDoc.replaceTrip(doc, next);
+    expect(parseTrip(tripDoc.readTrip(doc))).toEqual(next);
+    // And back, which removes the optional fields that were added.
+    tripDoc.replaceTrip(doc, parseTrip(trip));
+    expect(parseTrip(tripDoc.readTrip(doc))).toEqual(parseTrip(trip));
+  });
+
+  it('writes nothing about what is the same, so edits made elsewhere survive', () => {
+    const [mine, theirs] = [filled(), new Y.Doc()];
+    Y.applyUpdate(theirs, Y.encodeStateAsUpdate(mine));
+    tripDoc.setStopFields(theirs, 'B', { note: 'written elsewhere' });
+    const current = tripDoc.readTrip(mine)!;
+    tripDoc.replaceTrip(mine, parseTrip({ ...current, name: 'Changed' }));
+    Y.applyUpdate(mine, Y.encodeStateAsUpdate(theirs));
+    const merged = tripDoc.readTrip(mine)!;
+    expect(merged.name).toBe('Changed');
+    expect(merged.stops[1].note).toBe('written elsewhere');
+  });
+});

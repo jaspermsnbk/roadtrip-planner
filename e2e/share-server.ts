@@ -7,7 +7,11 @@ import { join, resolve } from 'node:path';
  * Builds and starts the real server on a throwaway database. It takes any free port, or with
  * `E2E_SERVER_PORT` set, that port plus `offset`.
  */
-export async function startShareServer(webOrigin: string, offset: number) {
+export async function startShareServer(
+  webOrigin: string,
+  offset: number,
+  env: Record<string, string> = {},
+) {
   const directory = mkdtempSync(join(tmpdir(), 'roadtrip-e2e-'));
   const bundle = join(directory, 'server.mjs');
   execFileSync(process.execPath, [resolve('projects/server/build.mjs'), bundle], {
@@ -19,6 +23,7 @@ export async function startShareServer(webOrigin: string, offset: number) {
       PORT: String(base && base + offset),
       DB_PATH: join(directory, 'db.sqlite'),
       CORS_ORIGINS: webOrigin,
+      ...env,
     },
     stdio: ['ignore', 'pipe', 'inherit'],
   });

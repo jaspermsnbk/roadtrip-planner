@@ -197,7 +197,8 @@ export class StopNotes {
     const stopId = this.stop().id;
     return () => {
       const trip = this.store.trip();
-      const stop = trip?.id === tripId && trip?.stops.find(({ id }) => id === stopId);
+      // Saving to an account can move the open trip to a new id, with what is being typed.
+      const stop = this.store.isOpen(tripId) && trip?.stops.find(({ id }) => id === stopId);
       if (!trip || !stop) return;
       if (this.unloading) backUp(trip, stop, edit);
       this.store.updateStop(stopId, edit);

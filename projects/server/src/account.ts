@@ -6,9 +6,12 @@ import { parseTrip } from '@roadtrip/core';
 import type { Context, Hono, MiddlewareHandler } from 'hono';
 import type { ServerConfig } from './config';
 import { ApiError } from './errors';
-import { requireUser } from './identity';
+import { publicId, requireUser } from './identity';
 import { jsonBody, requireOrigin } from './request';
 import type { Store } from './store';
+
+/** Optional. The `user.id` of `/api/me` that the request is meant for. */
+export const USER_HEADER = 'X-Roadtrip-User';
 
 export interface AccountDependencies {
   readonly config: Pick<ServerConfig, 'authHeaders' | 'corsOrigins'>;
@@ -25,7 +28,14 @@ export function addAccountRoutes(
   // `*` in CORS_ORIGINS never matches here.
   const caller = (context: Context): string => {
     requireOrigin(context, config.corsOrigins);
-    return requireUser(context.req.raw.headers, config.authHeaders).id;
+    const { id } = requireUser(context.req.raw.headers, config.authHeaders);
+    // The cookie decides who a request is from, and it can change under a page that is open. The
+    // page names who it means, so that one person's trip never lands in another's account.
+    const meant = context.req.header(USER_HEADER);
+    if (meant !== undefined && meant !== publicId(id)) {
+      throw new ApiError(409, 'user-changed', 'Someone else is signed in now.');
+    }
+    return id;
   };
 
   app.get('/api/account/trips', reads, (context) =>
