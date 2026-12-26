@@ -66,7 +66,7 @@ Behind a reverse proxy that signs people in (forward auth), the server can read 
 
 **The setting is safe only if both of these hold.** Anyone who breaks either can be any user.
 
-1. Nothing but the proxy can reach the server: publish no port of it, or of anything that forwards to it (the web container of `deploy/compose.yaml` does), and keep other containers and pods off that network.
+1. Nothing but the proxy can reach the server: publish no port of it, or of anything that forwards to it (the web container of `deploy/compose.yaml` does), and trust every container and pod that shares a network with the web app or the server: any of them can forge `Remote-Sub`.
 2. The proxy removes or overwrites any copy of these headers that the client sent, on every route to the server, also when it has no value of its own and on paths it lets through without sign-in. Traefik's `forwardAuth` does this for the headers in `authResponseHeaders`. Caddy's `copy_headers` did not from 2.10.0 to 2.11.1 ([CVE-2026-30851](https://github.com/caddyserver/caddy/security/advisories/GHSA-7r4p-vjf4-gxv4)): use 2.11.2 or later. With nginx, set each header with `proxy_set_header` from `auth_request_set`.
 
 ### tinyauth
@@ -82,7 +82,8 @@ Checked against the source of [tinyauth](https://github.com/tinyauthapp/tinyauth
 
 - Use one OAuth provider. A `sub` is unique only within its provider, tinyauth does not say which provider it came from, and changing provider changes everyone's id.
 - A provider whose user info has no text `sub` claim gives no user.
-- tinyauth removes non-ASCII letters from names and email addresses.
+- tinyauth removes non-ASCII characters from `Remote-Sub`, names and email addresses. OpenID Connect subjects are ASCII; from a provider that sends others, the id is altered, and two ids could become one.
+- **Limit who can sign in.** Without a whitelist, anyone with an account at the provider (with Google, any Google account) can sign in. Set `TINYAUTH_OAUTH_WHITELIST` to the email addresses you allow, or `TINYAUTH_OAUTH_PROVIDERS_<NAME>_WHITELIST` for one provider.
 
 With Traefik, in Compose (set up the provider as in tinyauth's guides; keep the rest of your Traefik configuration):
 
@@ -93,6 +94,8 @@ services:
     environment:
       TINYAUTH_APPURL: https://auth.example.com
       # TINYAUTH_OAUTH_PROVIDERS_<NAME>_CLIENTID and so on: your one provider.
+      # Who may sign in. Without it, any account at the provider may.
+      TINYAUTH_OAUTH_WHITELIST: you@example.com,friend@example.com
     labels:
       traefik.enable: true
       traefik.http.routers.tinyauth.rule: Host(`auth.example.com`)
@@ -110,7 +113,7 @@ services:
       AUTH_HEADER_EMAIL: Remote-Email
 ```
 
-Also remove the `ports` of `web` (in an override file, `ports: !reset []`), and serve the app over HTTPS. Forward auth also stops programs that are not browsers from using the public API.
+Also remove the `ports` of `web` (in an override file, `ports: !reset []`), and serve the app over HTTPS. With only OAuth logins, forward auth also stops programs that are not browsers from using the public API; tinyauth accepts HTTP Basic auth from local and LDAP users, so with those configured, programs can get through. Behind Traefik the server's rate limits may see all visitors as one client: see [Opening it to others](../../README.md#opening-it-to-others).
 
 ## Using it from the web app
 
