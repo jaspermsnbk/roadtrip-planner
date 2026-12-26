@@ -2,6 +2,7 @@
  * Who is signed in, as told by an authenticating reverse proxy (forward auth). The server does no
  * sign-in: it believes these headers, so only the proxy may be able to set them.
  */
+import { ApiError } from './errors';
 
 /** Names of the headers to read. An empty name is not read; without `sub` nothing is. */
 export interface AuthHeaders {
@@ -33,6 +34,13 @@ export function readUser(headers: Headers, names: AuthHeaders): User | null {
   if (!id || !ID.test(id)) return null;
   const email = text(headers, names.email);
   return { id, name: text(headers, names.name), email: email?.includes(',') ? null : email };
+}
+
+/** `readUser`, for routes that are only for someone signed in. */
+export function requireUser(headers: Headers, names: AuthHeaders): User {
+  const user = readUser(headers, names);
+  if (!user) throw new ApiError(401, 'signed-out', 'Sign in to use your account.');
+  return user;
 }
 
 function text(headers: Headers, header: string): string | null {

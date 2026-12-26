@@ -63,7 +63,7 @@ Large regions need a lot of disk, memory and build time. For the whole planet, P
 
 ### Opening it to others
 
-- The stack listens on `127.0.0.1` only. Read [Exposing it](projects/server/README.md#exposing-it) before changing `WEB_BIND`: there are no accounts, and stored trips never expire.
+- The stack listens on `127.0.0.1` only. Read [Exposing it](projects/server/README.md#exposing-it) before changing `WEB_BIND`: there is no built-in sign-in, and stored trips never expire.
 - Put a reverse proxy with HTTPS in front, and set `PUBLIC_URL` to the address people use (no trailing slash; the app must be at the root of its host). Browsers install a web app only over HTTPS or on localhost.
 - Behind such a second proxy the server sees all visitors as one client for its rate limits. Raise the `RATE_LIMIT_*` settings in `compose.yaml`, or have nginx take the client address from your proxy ([`real_ip`](https://nginx.org/en/docs/http/ngx_http_realip_module.html)).
 - To change the app's service addresses, edit `deploy/config.json` or `deploy/map-style.json` and restart `web`.
@@ -93,7 +93,7 @@ Short, revocable share links, editing a trip together, a public API and a cachin
 With a share server set (Share → "Share server (optional)", or `shareServerUrl` in `config.json`), "Edit together" puts the open trip on it and gives an invite link. Everyone who opens the link and agrees to join can change the trip; changes reach the others within a few seconds, with a list of who changed what.
 
 - **Anyone who has the invite link can edit the trip**, and read all of it, notes and costs included. Its key cannot be changed: to shut someone out, whoever started the sharing uses "Stop sharing" and shares again.
-- Names are what people type; there are no accounts. What changed is worked out by the server.
+- Names are what people type; there is no built-in sign-in. What changed is worked out by the server.
 - Deleting a trip you are sharing ends the sharing. If the server cannot be reached then, the Trips page keeps a "Stop sharing" button for it.
 - A shared trip can be changed in 10,000 editing sessions (each time the app is opened and edits counts as one). After that, export it, import the file and share the new trip.
 - Each browser keeps its own copy, which stays after sharing ends. Changes made while the server is unreachable are sent later.

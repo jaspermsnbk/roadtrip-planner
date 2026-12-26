@@ -1,6 +1,6 @@
 # Server (optional)
 
-A share service, co-editing sync, a public API and a provider proxy, on Node 24 with Hono. The web app works without it.
+A share service, co-editing sync, account trips, a public API and a provider proxy, on Node 24 with Hono. The web app works without it.
 
 ```bash
 pnpm install
@@ -15,47 +15,48 @@ Data is kept in SQLite through Node's built-in `node:sqlite`, so there is no nat
 
 All are environment variables.
 
-| Variable              | Default                   | Meaning                                                                                                                     |
-| --------------------- | ------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `HOST`, `PORT`        | `127.0.0.1`, `8787`       | Where to listen. Set `HOST=0.0.0.0` to accept other machines.                                                               |
-| `DB_PATH`             | `data/roadtrip.sqlite`    | The database. Back it up with its `-wal` file, or while the server is stopped.                                              |
-| `CORS_ORIGINS`        | none                      | Comma-separated origins of web apps that may call the server, or `*`.                                                       |
-| `ROUTING_URL`         | none                      | Valhalla base URL, for the proxy and the API's itinerary and cost.                                                          |
-| `GEOCODING_URL`       | none                      | Photon base URL, for the proxy.                                                                                             |
-| `POI_URL`             | none                      | Overpass interpreter URL, for the proxy.                                                                                    |
-| `TRUST_PROXY`         | off                       | `1` behind your own reverse proxy: rate limits then use the last `X-Forwarded-For` entry. Otherwise all clients look alike. |
-| `RATE_LIMIT_READ`     | `120`                     | Reads of stored trips and `/api/me`, per client per minute.                                                                 |
-| `RATE_LIMIT_WRITE`    | `20`                      | Creating and deleting, co-editing rooms included, per client per minute.                                                    |
-| `RATE_LIMIT_UPSTREAM` | `120`                     | Proxy, itinerary and cost requests, per client per minute.                                                                  |
-| `MAX_BODY_BYTES`      | `1000000`                 | Largest request body.                                                                                                       |
-| `MAX_STORAGE_BYTES`   | `500000000`               | Total size of stored trips; further ones are refused.                                                                       |
-| `RATE_LIMIT_SYNC`     | `600`                     | Co-editing exchanges, per client per minute. Each open editor makes about 30, more while typing.                            |
-| `MAX_ROOM_BYTES`      | `1000000`                 | Largest co-edited trip, as a Yjs document. The reverse proxy must accept bodies a third larger.                             |
-| `MAX_API_STOPS`       | `500`                     | Most stops in an API trip. The web app itself has no limit.                                                                 |
-| `MAX_API_ROUTE_KM`    | `20000`                   | Longest API trip that is routed, measured stop to stop in straight lines.                                                   |
-| `MAX_ROUTING_SECONDS` | `60`                      | Longest the API spends routing one trip, waiting included; then `504`.                                                      |
-| `USER_AGENT`          | `roadtrip-planner-server` | Sent upstream. Public services ask to be able to identify callers.                                                          |
-| `AUTH_HEADER_SUB`     | none (off)                | Header in which your authenticating proxy sends the stable user id. Read [Signed-in user](#signed-in-user) first.           |
-| `AUTH_HEADER_NAME`    | none                      | Header with the display name. Read only with `AUTH_HEADER_SUB`.                                                             |
-| `AUTH_HEADER_EMAIL`   | none                      | Header with the email address, for display. Read only with `AUTH_HEADER_SUB`.                                               |
+| Variable                 | Default                   | Meaning                                                                                                                     |
+| ------------------------ | ------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `HOST`, `PORT`           | `127.0.0.1`, `8787`       | Where to listen. Set `HOST=0.0.0.0` to accept other machines.                                                               |
+| `DB_PATH`                | `data/roadtrip.sqlite`    | The database. Back it up with its `-wal` file, or while the server is stopped.                                              |
+| `CORS_ORIGINS`           | none                      | Comma-separated origins of web apps that may call the server, or `*`.                                                       |
+| `ROUTING_URL`            | none                      | Valhalla base URL, for the proxy and the API's itinerary and cost.                                                          |
+| `GEOCODING_URL`          | none                      | Photon base URL, for the proxy.                                                                                             |
+| `POI_URL`                | none                      | Overpass interpreter URL, for the proxy.                                                                                    |
+| `TRUST_PROXY`            | off                       | `1` behind your own reverse proxy: rate limits then use the last `X-Forwarded-For` entry. Otherwise all clients look alike. |
+| `RATE_LIMIT_READ`        | `120`                     | Reads of stored trips and `/api/me`, per client per minute.                                                                 |
+| `RATE_LIMIT_WRITE`       | `20`                      | Creating and deleting, co-editing rooms included, per client per minute.                                                    |
+| `RATE_LIMIT_UPSTREAM`    | `120`                     | Proxy, itinerary and cost requests, per client per minute.                                                                  |
+| `MAX_BODY_BYTES`         | `1000000`                 | Largest request body.                                                                                                       |
+| `MAX_STORAGE_BYTES`      | `500000000`               | Total size of stored trips; further ones are refused.                                                                       |
+| `MAX_USER_STORAGE_BYTES` | `10000000`                | Most one signed-in user's account trips may take, within `MAX_STORAGE_BYTES`.                                               |
+| `RATE_LIMIT_SYNC`        | `600`                     | Co-editing exchanges, per client per minute. Each open editor makes about 30, more while typing.                            |
+| `MAX_ROOM_BYTES`         | `1000000`                 | Largest co-edited trip, as a Yjs document. The reverse proxy must accept bodies a third larger.                             |
+| `MAX_API_STOPS`          | `500`                     | Most stops in an API trip. The web app itself has no limit.                                                                 |
+| `MAX_API_ROUTE_KM`       | `20000`                   | Longest API trip that is routed, measured stop to stop in straight lines.                                                   |
+| `MAX_ROUTING_SECONDS`    | `60`                      | Longest the API spends routing one trip, waiting included; then `504`.                                                      |
+| `USER_AGENT`             | `roadtrip-planner-server` | Sent upstream. Public services ask to be able to identify callers.                                                          |
+| `AUTH_HEADER_SUB`        | none (off)                | Header in which your authenticating proxy sends the stable user id. Read [Signed-in user](#signed-in-user) first.           |
+| `AUTH_HEADER_NAME`       | none                      | Header with the display name. Read only with `AUTH_HEADER_SUB`.                                                             |
+| `AUTH_HEADER_EMAIL`      | none                      | Header with the email address, for display. Read only with `AUTH_HEADER_SUB`.                                               |
 
 A service without a URL is off. Respect the terms of any public service you point at (see the main `README.md`).
 
 ## Exposing it
 
 - Allow about 512 MB of memory. Cached answers take up to 100 MB, and each upstream answer being read up to 30 MB.
-- There are no accounts and the server does no sign-in (see [Signed-in user](#signed-in-user)): anyone who can reach the server can store trips and use the proxy, within the limits above.
-- **Stored trips, shares and co-editing rooms never expire.** They stay until deleted with their token, so anyone can fill the storage (at the default limits, one client needs under half an hour), after which nothing new is accepted. There is no administration tool: delete rows from the `items` and `rooms` tables with `sqlite3` while the server is stopped, or remove the database. Limit who can reach the server if that matters.
+- The server does no sign-in (see [Signed-in user](#signed-in-user)): apart from [account trips](#account-trips), anyone who can reach the server can store trips and use the proxy, within the limits above.
+- **Stored trips, shares and co-editing rooms never expire.** They stay until deleted with their token, so anyone can fill the storage (at the default limits, one client needs under half an hour), after which nothing new is accepted. There is no administration tool: delete rows from the `items`, `rooms` and `account_trips` tables with `sqlite3` while the server is stopped, or remove the database. Limit who can reach the server if that matters.
 - The proxy refuses POSTs from web pages whose origin is not in `CORS_ORIGINS`. Its GET requests, and programs that are not browsers, are limited only by the rate limits.
 - Run one process per database: the storage total, rate limits and cache are held in memory.
-- Behind a reverse proxy that serves the app and the server from one origin over plain HTTP, pass the `Host` header through unchanged or set `CORS_ORIGINS` to the app's address: browsers send `Sec-Fetch-Site` only over HTTPS (and to `localhost`), so the proxy's POSTs are otherwise refused with `403`.
+- Behind a reverse proxy that serves the app and the server from one origin over plain HTTP, pass the `Host` header through unchanged or set `CORS_ORIGINS` to the app's address: browsers send `Sec-Fetch-Site` only over HTTPS (and to `localhost`), so the proxy's POSTs, account `PUT`s and `DELETE`s, and signed-in creation of shares, API trips and rooms are otherwise refused with `403`.
 - Serve it over HTTPS through a reverse proxy, and set `TRUST_PROXY=1` there. A web app served over HTTPS cannot call a plain-HTTP server on another machine.
 - `CORS_ORIGINS` controls which web pages may read answers in a browser. It is not access control.
 - Stored trips are not encrypted: whoever runs the server can read them.
 
 ## Signed-in user
 
-Behind a reverse proxy that signs people in (forward auth), the server can read who they are from the proxy's headers. It does no sign-in of its own, and it is off until `AUTH_HEADER_SUB` is set: identity headers are otherwise ignored. It only reports the user; it does not restrict any route.
+Behind a reverse proxy that signs people in (forward auth), the server can read who they are from the proxy's headers. It does no sign-in of its own, and it is off until `AUTH_HEADER_SUB` is set: identity headers are otherwise ignored. Only the [account trips](#account-trips) routes require a user. Shares, API trips and co-editing rooms made while signed in record the user's id; their tokens and keys work as before, for anyone who has them. A signed-in request from a web page of another origin (not this server's, nor listed in `CORS_ORIGINS`; `*` does not count) cannot create them (`403`).
 
 | Request       | Answer                                                                                                                          |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------- |
@@ -114,6 +115,25 @@ services:
 ```
 
 Also remove the `ports` of `web` (in an override file, `ports: !reset []`), and serve the app over HTTPS. With only OAuth logins, forward auth also stops programs that are not browsers from using the public API; tinyauth accepts HTTP Basic auth from local and LDAP users, so with those configured, programs can get through. Behind Traefik the server's rate limits may see all visitors as one client: see [Opening it to others](../../README.md#opening-it-to-others).
+
+## Account trips
+
+Trips a signed-in user keeps on the server, to open on another device. Each user sees only their own: the same trip id under two users is two trips.
+
+| Request                         | Answer                                                                                      |
+| ------------------------------- | ------------------------------------------------------------------------------------------- |
+| `GET /api/account/trips`        | `{ trips: [{ id, name, createdAt, updatedAt, stopCount, revision }] }`, last changed first. |
+| `GET /api/account/trips/:id`    | `{ trip, revision }`.                                                                       |
+| `PUT /api/account/trips/:id`    | Body `{ trip, revision }`. `201 { revision }` when new to the account, otherwise `200`.     |
+| `DELETE /api/account/trips/:id` | `204`. With `?revision=`, only if that is still the revision.                               |
+
+- `trip` is a whole trip as core's `parseTrip` accepts it, with the same `id` as the address. Unknown fields are dropped.
+- `revision` is opaque text that changes with each change. Send `null`, or leave it out, for a trip new to the account; otherwise the one you last received.
+- `409` (`stale-revision`): the trip changed elsewhere, or is already there and no revision was sent. Nothing is written. Sending exactly what is stored is not a conflict: it answers `200` with the current revision.
+- `401` (`signed-out`): no user. `403` (`origin-not-allowed`): a web page of another origin, as above. `404`: no such trip of yours, also for a `PUT` with a revision (deleted elsewhere).
+- `400` (`invalid-trip` or `invalid-request`), `413` (over `MAX_BODY_BYTES`), `415` (not JSON), `429` (account writes have their own allowance of `RATE_LIMIT_WRITE` a minute, apart from other writes), `507` (`account-full` for `MAX_USER_STORAGE_BYTES`, `storage-full` for the whole server).
+- Sign-in cookies are not accepted across origins (no `Access-Control-Allow-Credentials`), so serve the app and server from one origin.
+- A server from before account trips cannot create shares, API trips or rooms in a database a newer one has opened. Back up `DB_PATH` before upgrading if you may go back.
 
 ## Using it from the web app
 

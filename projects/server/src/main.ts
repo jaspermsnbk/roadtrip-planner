@@ -7,7 +7,7 @@ import { Store } from './store';
 import { Upstream } from './upstream';
 
 const config = readConfig(process.env);
-const store = new Store(config.dbPath, config.maxStorageBytes);
+const store = new Store(config.dbPath, config.maxStorageBytes, config.maxUserStorageBytes);
 const app = createApp({
   config,
   store,

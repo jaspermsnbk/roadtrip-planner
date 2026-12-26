@@ -108,6 +108,8 @@ server:
     maxBodyBytes: 1000000
     maxRoomBytes: 1000000
     maxStorageBytes: 500000000
+    # Most one signed-in user's account trips may take, within maxStorageBytes.
+    maxUserStorageBytes: 10000000
     maxApiStops: 500
     maxApiRouteKm: 20000
     maxRoutingSeconds: 60

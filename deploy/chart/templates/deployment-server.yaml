@@ -73,7 +73,7 @@ spec:
             {{- end }}
             - name: USER_AGENT
               value: {{ $config.userAgent | quote }}
-            {{- range $name, $key := dict "RATE_LIMIT_READ" "rateLimitRead" "RATE_LIMIT_WRITE" "rateLimitWrite" "RATE_LIMIT_UPSTREAM" "rateLimitUpstream" "RATE_LIMIT_SYNC" "rateLimitSync" "MAX_BODY_BYTES" "maxBodyBytes" "MAX_ROOM_BYTES" "maxRoomBytes" "MAX_STORAGE_BYTES" "maxStorageBytes" "MAX_API_STOPS" "maxApiStops" "MAX_API_ROUTE_KM" "maxApiRouteKm" "MAX_ROUTING_SECONDS" "maxRoutingSeconds" }}
+            {{- range $name, $key := dict "RATE_LIMIT_READ" "rateLimitRead" "RATE_LIMIT_WRITE" "rateLimitWrite" "RATE_LIMIT_UPSTREAM" "rateLimitUpstream" "RATE_LIMIT_SYNC" "rateLimitSync" "MAX_BODY_BYTES" "maxBodyBytes" "MAX_ROOM_BYTES" "maxRoomBytes" "MAX_STORAGE_BYTES" "maxStorageBytes" "MAX_USER_STORAGE_BYTES" "maxUserStorageBytes" "MAX_API_STOPS" "maxApiStops" "MAX_API_ROUTE_KM" "maxApiRouteKm" "MAX_ROUTING_SECONDS" "maxRoutingSeconds" }}
             - name: {{ $name }}
               # int64: a large number would otherwise be written as 5e+08, which the server refuses.
               value: {{ index $config $key | int64 | quote }}

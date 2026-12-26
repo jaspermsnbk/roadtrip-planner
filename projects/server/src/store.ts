@@ -1,5 +1,5 @@
 /**
- * Shared trips, API trips and co-edited trips in SQLite, through Node's own `node:sqlite`: no native module to build,
+ * Shared trips, API trips, co-edited trips and account trips in SQLite, through Node's own `node:sqlite`: no native module to build,
  * and the few statements here need nothing more.
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -14,6 +14,20 @@ export type ItemKind = 'share' | 'trip';
 const ID_BYTES = 16;
 const TOKEN_BYTES = 32;
 export const ID_PATTERN = /^[\w-]{22}$/;
+/** Random, not counted: a trip deleted and saved again must not repeat an old revision. */
+const REVISION_BYTES = 12;
+
+export interface AccountTripSummary {
+  readonly id: string;
+  readonly name: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly stopCount: number;
+  readonly revision: string;
+}
+
+const stale = () =>
+  new ApiError(409, 'stale-revision', 'This trip was changed elsewhere since you last had it.');
 
 const digest = (token: string) => createHash('sha256').update(token).digest();
 
@@ -25,6 +39,7 @@ export class Store {
   constructor(
     path: string,
     private readonly maxBytes: number,
+    private readonly maxUserBytes = maxBytes,
   ) {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
     this.db = new DatabaseSync(path);
@@ -51,24 +66,48 @@ export class Store {
         bytes INTEGER NOT NULL,
         updated_at TEXT NOT NULL
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS account_trips (
+        user_id TEXT NOT NULL,
+        id TEXT NOT NULL,
+        data TEXT NOT NULL,
+        revision TEXT NOT NULL,
+        bytes INTEGER NOT NULL,
+        PRIMARY KEY (user_id, id)
+      ) STRICT;
     `);
+    // Who was signed in when the item was made; null for no one. Databases from before lack it.
+    for (const table of ['items', 'rooms']) {
+      const columns = this.db.prepare(`PRAGMA table_info(${table})`).all();
+      if (!columns.some((column) => column['name'] === 'user_id')) {
+        this.db.exec(`ALTER TABLE ${table} ADD COLUMN user_id TEXT`);
+      }
+    }
     const sum = this.db
       .prepare(
-        'SELECT COALESCE(SUM(bytes), 0) AS used FROM (SELECT bytes FROM items UNION ALL SELECT bytes FROM rooms)',
+        `SELECT COALESCE(SUM(bytes), 0) AS used FROM (SELECT bytes FROM items
+          UNION ALL SELECT bytes FROM rooms UNION ALL SELECT bytes FROM account_trips)`,
       )
       .get()!;
     this.used = Number(sum['used']);
   }
 
   /** The token is returned once and only its hash is kept. */
-  create(kind: ItemKind, data: string, now: string): { id: string; token: string } {
+  create(
+    kind: ItemKind,
+    data: string,
+    now: string,
+    userId: string | null = null,
+  ): { id: string; token: string } {
     const bytes = Buffer.byteLength(data);
     this.reserve(bytes);
     const id = randomBytes(ID_BYTES).toString('base64url');
     const token = randomBytes(TOKEN_BYTES).toString('base64url');
     this.db
-      .prepare('INSERT INTO items VALUES (?, ?, ?, ?, ?, ?)')
-      .run(kind, id, digest(token), data, bytes, now);
+      .prepare(
+        `INSERT INTO items (kind, id, token_hash, data, bytes, created_at, user_id)
+          VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(kind, id, digest(token), data, bytes, now, userId);
     this.used += bytes;
     return { id, token };
   }
@@ -94,6 +133,7 @@ export class Store {
     state: Uint8Array,
     activity: string,
     now: string,
+    userId: string | null = null,
   ): { id: string; key: string; owner: string } {
     const bytes = state.length + Buffer.byteLength(activity);
     this.reserve(bytes);
@@ -101,8 +141,12 @@ export class Store {
     const key = randomBytes(TOKEN_BYTES).toString('base64url');
     const owner = randomBytes(TOKEN_BYTES).toString('base64url');
     this.db
-      .prepare('INSERT INTO rooms VALUES (?, ?, ?, ?, ?, 1, ?, ?)')
-      .run(id, digest(key), digest(owner), state, activity, bytes, now);
+      .prepare(
+        `INSERT INTO rooms
+          (id, key_hash, owner_hash, state, activity, revision, bytes, updated_at, user_id)
+          VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+      )
+      .run(id, digest(key), digest(owner), state, activity, bytes, now, userId);
     this.used += bytes;
     return { id, key, owner };
   }
@@ -146,6 +190,72 @@ export class Store {
     this.used -= Number(row['bytes']);
   }
 
+  /** The user's trips, last changed first, without their contents. */
+  listTrips(userId: string): AccountTripSummary[] {
+    return this.db
+      .prepare(
+        `SELECT id, json_extract(data, '$.name') AS name,
+          json_extract(data, '$.createdAt') AS createdAt,
+          json_extract(data, '$.updatedAt') AS updatedAt,
+          json_array_length(data, '$.stops') AS stopCount, revision
+          FROM account_trips WHERE user_id = ? ORDER BY updatedAt DESC, id`,
+      )
+      .all(userId) as unknown as AccountTripSummary[];
+  }
+
+  getTrip(userId: string, id: string): { data: string; revision: string } {
+    const row = this.tripRow(userId, id);
+    if (!row) throw notFound();
+    return { data: row['data'] as string, revision: row['revision'] as string };
+  }
+
+  /**
+   * `expected` is the revision the caller last had, or null for a trip new to the account. Nothing
+   * here waits, so no other request can write between the check and the write.
+   */
+  saveTrip(
+    userId: string,
+    id: string,
+    data: string,
+    expected: string | null,
+  ): { revision: string; created: boolean } {
+    const row = this.tripRow(userId, id);
+    if (!row && expected !== null) throw notFound();
+    // Saying again what is stored overwrites nothing, as when the answer to a save was lost.
+    if (row?.['data'] === data) return { revision: row['revision'] as string, created: false };
+    if (row && row['revision'] !== expected) throw stale();
+    const bytes = Buffer.byteLength(data);
+    const growth = bytes - Number(row?.['bytes'] ?? 0);
+    if (growth > 0) {
+      const used = this.db
+        .prepare('SELECT COALESCE(SUM(bytes), 0) AS used FROM account_trips WHERE user_id = ?')
+        .get(userId)!['used'];
+      if (Number(used) + growth > this.maxUserBytes) {
+        throw new ApiError(507, 'account-full', 'Your account has no room for this trip.');
+      }
+      this.reserve(growth);
+    }
+    const revision = randomBytes(REVISION_BYTES).toString('base64url');
+    this.db
+      .prepare(
+        `INSERT INTO account_trips (user_id, id, data, revision, bytes) VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT (user_id, id) DO UPDATE
+          SET data = excluded.data, revision = excluded.revision, bytes = excluded.bytes`,
+      )
+      .run(userId, id, data, revision, bytes);
+    this.used += growth;
+    return { revision, created: !row };
+  }
+
+  /** With `expected`, only the trip as the caller last had it is deleted. */
+  deleteTrip(userId: string, id: string, expected?: string): void {
+    const row = this.tripRow(userId, id);
+    if (!row) throw notFound();
+    if (expected !== undefined && row['revision'] !== expected) throw stale();
+    this.db.prepare('DELETE FROM account_trips WHERE user_id = ? AND id = ?').run(userId, id);
+    this.used -= Number(row['bytes']);
+  }
+
   close(): void {
     this.db.close();
   }
@@ -154,6 +264,12 @@ export class Store {
     if (this.used + bytes > this.maxBytes) {
       throw new ApiError(507, 'storage-full', 'This server has no room for more trips.');
     }
+  }
+
+  private tripRow(userId: string, id: string) {
+    return this.db
+      .prepare('SELECT data, revision, bytes FROM account_trips WHERE user_id = ? AND id = ?')
+      .get(userId, id);
   }
 
   private roomRow(id: string) {
