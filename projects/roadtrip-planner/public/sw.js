@@ -6,6 +6,23 @@
  */
 const base = new URL('./', self.location.href).pathname;
 
+// An authenticating proxy whose session has ended refuses these, or sends a sign-in page. Failing
+// the request instead makes Angular's worker answer with the copy it kept, not the defaults.
+const SETTINGS = ['config.json', 'map-style.json', 'deploy/map-style.json'].map(
+  (file) => base + file,
+);
+const network = self.fetch.bind(self);
+self.fetch = async (input, init) => {
+  const response = await network(input, init);
+  const { pathname } = new URL(input.url ?? input, self.location.href);
+  const signIn =
+    response.status === 401 ||
+    response.status === 403 ||
+    (response.redirected && response.headers.get('Content-Type')?.startsWith('text/html'));
+  if (signIn && SETTINGS.includes(pathname)) throw new TypeError('Sign-in required');
+  return response;
+};
+
 self.addEventListener('fetch', (event) => {
   const { origin, pathname } = new URL(event.request.url);
   if (

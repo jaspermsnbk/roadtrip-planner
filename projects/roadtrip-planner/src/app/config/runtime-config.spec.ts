@@ -40,7 +40,20 @@ describe('runtime config', () => {
       poiUrl: 'https://o.example/api',
       mapStyleUrl: 'https://host.example/app/styles/a.json?key=1',
       shareServerUrl: '',
+      signOutUrl: '',
     });
+  });
+
+  it('takes a sign-out address that is safe to link to, or none', async () => {
+    for (const signOutUrl of ['https://auth.example/logout', '/oauth2/sign_out', '']) {
+      expect(parseRuntimeConfig({ signOutUrl }).signOutUrl).toBe(signOutUrl);
+    }
+    for (const signOutUrl of ['javascript:alert(1)', 'data:text/html,x', 7]) {
+      expect(parseRuntimeConfig({ signOutUrl }).signOutUrl).toBe('');
+    }
+    const fetchFn = async () => Response.json({ signOutUrl: 'sign-out/' });
+    const config = await loadRuntimeConfig('https://host.example/app/', fetchFn);
+    expect(config.signOutUrl).toBe('https://host.example/app/sign-out/');
   });
 
   const defaults = {

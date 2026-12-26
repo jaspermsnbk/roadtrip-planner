@@ -88,6 +88,10 @@ The app cannot read a `.pmtiles` file directly: a style with a `pmtiles://` sour
 
 Short, revocable share links, editing a trip together, a public API and a caching provider proxy: see [`projects/server/README.md`](projects/server/README.md). The app works without it.
 
+## Signing in
+
+The app has no accounts of its own. Behind an authenticating proxy (forward auth), the server can tell the app who is signed in: see [Signed-in user](projects/server/README.md#signed-in-user). The app then shows the name, and a "Sign out" link to `signOutUrl` from `config.json` (none by default, and then no link is shown). It asks the server at `shareServerUrl`, only when that is on the app's own origin.
+
 ## Editing together
 
 With a share server set (Share → "Share server (optional)", or `shareServerUrl` in `config.json`), "Edit together" puts the open trip on it and gives an invite link. Everyone who opens the link and agrees to join can change the trip; changes reach the others within a few seconds, with a list of who changed what.

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -100,18 +101,28 @@ describe('signed-in user', () => {
     expect(await me({ AUTH_HEADER_NAME, AUTH_HEADER_EMAIL }, ADA)).toEqual({ user: null });
   });
 
-  it('answers with the name and email, never the id', async () => {
+  const id = (subject: string) => createHash('sha256').update(subject).digest('base64url');
+
+  it('answers with the name, email and a hash of the id, never the id', async () => {
     expect(await me(ON, ADA)).toEqual({
-      user: { name: 'Ada Lovelace', email: 'ada@example.com' },
+      user: { id: id('abc-123'), name: 'Ada Lovelace', email: 'ada@example.com' },
+    });
+  });
+
+  it('keeps a user’s id when their name and email change, and tells users apart', async () => {
+    const renamed = { ...ADA, 'Remote-Name': 'Countess', 'Remote-Email': 'countess@example.com' };
+    expect(await me(ON, renamed)).toMatchObject({ user: { id: id('abc-123') } });
+    expect(await me(ON, { ...ADA, 'Remote-Sub': 'abc-124' })).toMatchObject({
+      user: { id: id('abc-124') },
     });
   });
 
   it('has a user with an id and no name or email', async () => {
     expect(await me(ON, { 'Remote-Sub': 'abc-123' })).toEqual({
-      user: { name: null, email: null },
+      user: { id: id('abc-123'), name: null, email: null },
     });
     expect(await me({ AUTH_HEADER_SUB: 'X-Subject' }, { ...ADA, 'X-Subject': 'abc' })).toEqual({
-      user: { name: null, email: null },
+      user: { id: id('abc'), name: null, email: null },
     });
   });
 
@@ -128,7 +139,7 @@ describe('signed-in user', () => {
     }
     const long = 'a'.repeat(321);
     expect(await me(ON, { ...ADA, 'Remote-Name': long, 'Remote-Email': long })).toEqual({
-      user: { name: null, email: null },
+      user: { id: id('abc-123'), name: null, email: null },
     });
   });
 
@@ -141,7 +152,7 @@ describe('signed-in user', () => {
     expect(await me(ON, twice('Remote-Sub', 'someone-else'))).toEqual({ user: null });
     expect(await me(ON, twice('Remote-Sub', ADA['Remote-Sub']))).toEqual({ user: null });
     expect(await me(ON, twice('Remote-Email', 'eve@example.com'))).toEqual({
-      user: { name: 'Ada Lovelace', email: null },
+      user: { id: id('abc-123'), name: 'Ada Lovelace', email: null },
     });
   });
 

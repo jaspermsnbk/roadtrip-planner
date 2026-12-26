@@ -15,6 +15,8 @@ export interface RuntimeConfig {
   readonly poiUrl: string;
   /** Optional share server; empty disables it. */
   readonly shareServerUrl: string;
+  /** Where "Sign out" leads, for a deployment behind forward auth; empty hides the link. */
+  readonly signOutUrl: string;
 }
 
 export const DEFAULT_RUNTIME_CONFIG: RuntimeConfig = {
@@ -23,6 +25,7 @@ export const DEFAULT_RUNTIME_CONFIG: RuntimeConfig = {
   geocodingUrl: 'https://photon.komoot.io',
   poiUrl: 'https://overpass-api.de/api/interpreter',
   shareServerUrl: '',
+  signOutUrl: '',
 };
 
 export const RUNTIME_CONFIG = new InjectionToken<RuntimeConfig>('RuntimeConfig', {
@@ -42,7 +45,7 @@ export function parseRuntimeConfig(value: unknown): RuntimeConfig {
     if (candidate === undefined) {
       continue;
     }
-    const disables = key === 'shareServerUrl' && candidate === '';
+    const disables = (key === 'shareServerUrl' || key === 'signOutUrl') && candidate === '';
     if (typeof candidate === 'string' && (disables || isUrl(candidate))) {
       config[key] = candidate;
     } else {
@@ -93,5 +96,6 @@ function resolveUrls(config: RuntimeConfig, baseUrl: string): RuntimeConfig {
     geocodingUrl: service(config.geocodingUrl),
     poiUrl: service(config.poiUrl),
     shareServerUrl: service(config.shareServerUrl),
+    signOutUrl: absolute(config.signOutUrl),
   };
 }

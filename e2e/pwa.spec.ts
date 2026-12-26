@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { createServer, type Server } from 'node:http';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
@@ -34,6 +34,36 @@ let address: string;
 let down = false;
 /** Files served in place of the built ones. */
 const replaced = new Map<string, string>();
+/**
+ * Stands for forward auth over everything, when set: without the session cookie, page loads go to a
+ * sign-in page on another origin, and other requests either follow them there or are refused.
+ */
+let forwardAuth: 'redirects' | 'refuses' | null = null;
+/** The requests forward auth did not let through. */
+const refused: string[] = [];
+let signIn: Server;
+let signInAddress: string;
+
+const COOKIE = 'session=1';
+const USER = JSON.stringify({ user: { id: 'abc', name: 'Ada', email: null } });
+
+/** Whether forward auth answered the request. */
+function turnedAway(request: IncomingMessage, response: ServerResponse): boolean {
+  if (!forwardAuth || request.headers.cookie?.includes(COOKIE)) return false;
+  refused.push(request.url!);
+  if (forwardAuth === 'refuses' && request.headers['sec-fetch-mode'] !== 'navigate') {
+    response.writeHead(401).end();
+  } else {
+    const back = encodeURIComponent(address + request.url);
+    response.writeHead(307, { Location: `${signInAddress}/login?rd=${back}` }).end();
+  }
+  return true;
+}
+
+async function listen(listener: Server): Promise<string> {
+  await new Promise<void>((done) => listener.listen(0, done));
+  return `http://localhost:${(listener.address() as AddressInfo).port}`;
+}
 
 test.use({ serviceWorkers: 'allow' });
 // Each test installs the whole app, some several times over.
@@ -51,7 +81,12 @@ test.beforeAll(async () => {
       request.socket.destroy();
       return;
     }
+    if (turnedAway(request, response)) return;
     const { pathname } = new URL(request.url!, 'http://localhost');
+    if (pathname === '/server/api/me') {
+      response.writeHead(200, { 'Content-Type': 'application/json' }).end(USER);
+      return;
+    }
     const file = extname(pathname) ? pathname.slice(1) : 'index.html';
     try {
       const body =
@@ -66,19 +101,28 @@ test.beforeAll(async () => {
       response.writeHead(404).end();
     }
   });
-  await new Promise<void>((done) => server.listen(0, done));
-  address = `http://localhost:${(server.address() as AddressInfo).port}`;
+  address = await listen(server);
+  // Signs anyone in at once. Cookies ignore the port, so the app's server gets this one too.
+  signIn = createServer((request, response) => {
+    const back = new URL(request.url!, 'http://localhost').searchParams.get('rd')!;
+    response.writeHead(302, { 'Set-Cookie': `${COOKIE}; Path=/`, Location: back }).end();
+  });
+  signInAddress = await listen(signIn);
 });
 
 test.afterAll(() => {
   server?.closeAllConnections();
   server?.close();
+  signIn?.closeAllConnections();
+  signIn?.close();
   if (directory) rmSync(directory, { recursive: true, force: true });
 });
 
 test.beforeEach(() => {
   down = false;
+  forwardAuth = null;
   replaced.clear();
+  refused.length = 0;
 });
 
 /** Longer than the default: the map draws in software, beside the other workers. */
@@ -87,22 +131,34 @@ const mapReady = (page: Page) =>
     timeout: 20_000,
   });
 
-/** Waits until the service worker controls the page and has the whole app. */
-async function install(page: Page): Promise<void> {
+/** Waits until the service worker controls the page and has the whole app, and `others`. */
+async function waitForApp(page: Page, others: string[] = []): Promise<void> {
   const { assetGroups } = JSON.parse(
     await readFile(join(directory, 'browser', 'ngsw.json'), 'utf8'),
   ) as { assetGroups: { urls: string[] }[] };
+  const wanted = [...assetGroups.flatMap(({ urls }) => urls), ...others];
+  // Polled from here: `waitForFunction` takes an async predicate's promise for a yes.
+  await expect
+    .poll(
+      () =>
+        page.evaluate(
+          async (urls) =>
+            !!navigator.serviceWorker.controller &&
+            (await Promise.all(urls.map((url) => caches.match(url, { ignoreSearch: true })))).every(
+              Boolean,
+            ),
+          wanted,
+        ),
+      // Registration waits up to 30 s for the app to be idle.
+      { timeout: 45_000 },
+    )
+    .toBe(true);
+}
+
+async function install(page: Page): Promise<void> {
   await page.goto(address);
   await mapReady(page);
-  await page.waitForFunction(
-    async (urls) =>
-      !!navigator.serviceWorker.controller &&
-      (await Promise.all(urls.map((url) => caches.match(url, { ignoreSearch: true })))).every(
-        Boolean,
-      ),
-    assetGroups.flatMap(({ urls }) => urls),
-    { timeout: 30_000 },
-  );
+  await waitForApp(page);
   // Once more under its control, which keeps the settings files.
   await page.reload();
   await mapReady(page);
@@ -184,8 +240,8 @@ test('leaves other origins, the server and tiles alone', async ({ page, context 
   expect(response!.fromServiceWorker()).toBe(false);
 });
 
-test('offers a new version and takes it on reload', async ({ page }) => {
-  await install(page);
+/** Publishes a changed build, and has the service worker look for it. */
+async function offerNewVersion(page: Page): Promise<void> {
   const built = (name: string) => readFile(join(directory, 'browser', name), 'utf8');
   const index = (await built('index.html')).replace('<title>', '<title>New ');
   const manifest = JSON.parse(await built('ngsw.json')) as { hashTable: Record<string, string> };
@@ -197,6 +253,11 @@ test('offers a new version and takes it on reload', async ({ page }) => {
   await page.evaluate(() =>
     navigator.serviceWorker.controller!.postMessage({ action: 'CHECK_FOR_UPDATES', nonce: 1 }),
   );
+}
+
+test('offers a new version and takes it on reload', async ({ page }) => {
+  await install(page);
+  await offerNewVersion(page);
   const reload = page.getByRole('button', { name: 'Reload' });
   await expect(reload).toBeVisible({ timeout: 30_000 });
   await expectNoAxeViolations(page);
@@ -206,3 +267,82 @@ test('offers a new version and takes it on reload', async ({ page }) => {
   await mapReady(page);
   await expect(reload).toBeHidden();
 });
+
+test('keeps the settings files as good as for ever', async () => {
+  const { dataGroups } = JSON.parse(
+    await readFile(join(directory, 'browser', 'ngsw.json'), 'utf8'),
+  ) as { dataGroups: { name: string; maxAge: number }[] };
+  const settings = dataGroups.find(({ name }) => name.includes('deployment-settings'));
+  // Past this age the copy would be dropped, and an ended session leave the app with the defaults.
+  expect(settings!.maxAge).toBeGreaterThanOrEqual(3650 * 24 * 60 * 60 * 1000);
+});
+
+for (const mode of ['redirects', 'refuses'] as const) {
+  test(`offers sign-in after one visit, when forward auth ${mode}`, async ({ page, context }) => {
+    forwardAuth = mode;
+    replaced.set('config.json', JSON.stringify({ shareServerUrl: 'server' }));
+    await page.goto(address);
+    await expect(page.getByText('Signed in as Ada')).toBeVisible();
+    // No reload: the worker takes over the first page, which then has it keep what it needs.
+    await waitForApp(page, ['/config.json', '/map-style.json']);
+
+    await context.clearCookies();
+    await page.reload();
+    await mapReady(page);
+    await expect(page.getByText('your session has ended')).toBeVisible();
+    await page.getByRole('button', { name: 'Sign in again' }).click();
+    await expect(page.getByText('Signed in as Ada')).toBeVisible({ timeout: 20_000 });
+  });
+}
+
+for (const mode of ['redirects', 'refuses'] as const) {
+  test(`works behind forward auth that ${mode} once the session ends`, async ({
+    page,
+    context,
+  }) => {
+    forwardAuth = mode;
+    replaced.set('config.json', JSON.stringify({ shareServerUrl: 'server' }));
+
+    // Before the service worker has a copy, the manifest comes from the network: it is asked for
+    // with the session cookie, or the proxy would answer with its sign-in page.
+    await page.goto(address);
+    const first = await context.newCDPSession(page);
+    const { data, errors } = await first.send('Page.getAppManifest');
+    expect(errors).toEqual([]);
+    expect(data).toContain('"Road Trip Planner"');
+    expect(refused.filter((url) => url.includes('manifest'))).toEqual([]);
+
+    await install(page);
+    await expect(page.getByText('Signed in as Ada')).toBeVisible();
+
+    // The service worker's script can be fetched again.
+    await page.evaluate(async () => {
+      await (await navigator.serviceWorker.ready).update();
+    });
+
+    // The session ends: the app still opens from the service worker, and says so.
+    await context.clearCookies();
+    const response = await page.reload();
+    expect(response!.fromServiceWorker()).toBe(true);
+    await mapReady(page);
+    const message = page.getByText('your session has ended');
+    await expect(message).toBeVisible();
+
+    // Signing in again goes past the service worker to the proxy.
+    const signedIn = page.waitForRequest((request) => request.url().startsWith(signInAddress));
+    await page.getByRole('button', { name: 'Sign in again' }).click();
+    await signedIn;
+    await expect(page.getByText('Signed in as Ada')).toBeVisible({ timeout: 20_000 });
+    await expect(message).toBeHidden();
+    await expect(page).toHaveURL(`${address}/`);
+
+    // A new version still gets through.
+    await offerNewVersion(page);
+    await expect(page.getByRole('button', { name: 'Reload' })).toBeVisible({ timeout: 30_000 });
+
+    down = true;
+    await page.reload();
+    await mapReady(page);
+    await expect(message).toBeHidden();
+  });
+}

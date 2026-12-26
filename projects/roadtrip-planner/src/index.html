@@ -9,7 +9,8 @@
     <meta name="theme-color" content="#047857" />
     <link rel="icon" type="image/x-icon" href="favicon.ico" />
     <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
-    <link rel="manifest" href="manifest.webmanifest" />
+    <!-- Without credentials, forward auth answers this with its sign-in page. -->
+    <link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials" />
   </head>
   <body>
     <app-root></app-root>
