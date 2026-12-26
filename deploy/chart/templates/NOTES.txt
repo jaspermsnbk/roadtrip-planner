@@ -6,5 +6,16 @@
 Valhalla and Photon fetch their data on the first start. Routing and search answer once that is done.
 {{- if .Values.server.enabled }}
 
-The server has no accounts and stored trips never expire: limit who can reach it.
+The server does no sign-in and stored trips never expire: limit who can reach it.
+{{- with (.Values.server.authHeaders | default dict).sub }}
+
+The server trusts the {{ . }} header. Your proxy must sign people in and overwrite the
+identity headers on every route to the app. See "Signing in" in the chart's README.md.
+{{- if not $.Values.networkPolicy.enabled }}
+WARNING: networkPolicy.enabled is false, so any pod in the cluster can pose as any user.
+{{- end }}
+{{- if ne $.Values.web.service.type "ClusterIP" }}
+WARNING: web.service.type is {{ $.Values.web.service.type }}, which can let clients skip the proxy and pose as any user.
+{{- end }}
+{{- end }}
 {{- end }}

@@ -13,3 +13,8 @@
 {{- fail "pmtiles.source.remoteBucket is required with source.mode remote" }}
 {{- end }}
 {{- end }}
+{{- with .Values.server.authHeaders }}
+{{- if and (not .sub) (or .name .email) }}
+{{- fail "server.authHeaders.name and email are read only with server.authHeaders.sub" }}
+{{- end }}
+{{- end }}

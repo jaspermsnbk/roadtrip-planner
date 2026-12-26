@@ -57,6 +57,20 @@ spec:
               value: {{ ternary "1" "0" $config.trustProxy | quote }}
             - name: CORS_ORIGINS
               value: {{ $config.corsOrigins | quote }}
+            {{- with .Values.server.authHeaders }}
+            {{- if .sub }}
+            - name: AUTH_HEADER_SUB
+              value: {{ .sub | quote }}
+            {{- with .name }}
+            - name: AUTH_HEADER_NAME
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .email }}
+            - name: AUTH_HEADER_EMAIL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
             - name: USER_AGENT
               value: {{ $config.userAgent | quote }}
             {{- range $name, $key := dict "RATE_LIMIT_READ" "rateLimitRead" "RATE_LIMIT_WRITE" "rateLimitWrite" "RATE_LIMIT_UPSTREAM" "rateLimitUpstream" "RATE_LIMIT_SYNC" "rateLimitSync" "MAX_BODY_BYTES" "maxBodyBytes" "MAX_ROOM_BYTES" "maxRoomBytes" "MAX_STORAGE_BYTES" "maxStorageBytes" "MAX_API_STOPS" "maxApiStops" "MAX_API_ROUTE_KM" "maxApiRouteKm" "MAX_ROUTING_SECONDS" "maxRoutingSeconds" }}
