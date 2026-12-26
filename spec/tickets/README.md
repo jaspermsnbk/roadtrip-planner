@@ -49,3 +49,4 @@ Tickets are mirrored to GitHub issues: after adding a ticket or changing a statu
 | T30 | Backups and operations | F20 | T28 | todo |
 
 Not ticketed: F13 (cut), F15 (cut), F17 (parked).
+| T31 | Off-cluster map builds | F20 | T27 | in progress |

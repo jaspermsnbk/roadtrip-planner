@@ -138,6 +138,10 @@ valhalla:
   service:
     port: 8002
 
+  # true: never build here. The pod waits for tiles copied in by deploy/maps/build-maps.sh, and
+  # tileUrls is ignored.
+  prebuilt: false
+
   # Space-separated .osm.pbf URLs (read on the first start only).
   tileUrls: "https://download.geofabrik.de/europe/andorra-latest.osm.pbf"
   extraEnv: []
