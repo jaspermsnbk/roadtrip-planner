@@ -33,7 +33,7 @@ The user running it must be able to use Docker without `sudo`.
 
 ## Cluster
 
-Install the chart with `valhalla.prebuilt: true` (see [`values-pi.yaml`](../chart/values-pi.yaml)).
+Install the chart with `valhalla.prebuilt: true` in your own values file, with a `valhalla.persistence.size` large enough for the tiles.
 The Valhalla pod then waits, without building anything, until the first publish. Set `KUBE_CONTEXT`
 in `maps.env`.
 
