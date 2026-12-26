@@ -27,6 +27,8 @@ export interface RoomDependencies {
   readonly maxRoomBytes: number;
   readonly guard: MergeGuard;
   readonly now: () => Date;
+  /** The signed-in user a new room belongs to, if any. */
+  readonly owner: (context: Context) => string | null;
   readonly limits: {
     readonly create: MiddlewareHandler;
     readonly end: MiddlewareHandler;
@@ -37,12 +39,13 @@ export interface RoomDependencies {
 
 export function addRoomRoutes(
   app: Hono,
-  { store, guard, maxRoomBytes, now, limits, body }: RoomDependencies,
+  { store, guard, maxRoomBytes, now, owner, limits, body }: RoomDependencies,
 ): void {
   const tooLarge = () =>
     new ApiError(413, 'too-large', 'This trip is too large to edit together on this server.');
 
   app.post('/api/rooms', limits.create, body, async (context) => {
+    const userId = owner(context);
     const input = await fields(context);
     const initial = bytes(input['update'], 'update');
     inspect([initial]);
@@ -55,7 +58,7 @@ export function addRoomRoutes(
     if (state.length > maxRoomBytes) throw tooLarge();
     const at = now().toISOString();
     const log = addActivity([], editorName(input['name']), ['started editing together'], at);
-    return context.json(store.createRoom(state, JSON.stringify(log), at), 201);
+    return context.json(store.createRoom(state, JSON.stringify(log), at, userId), 201);
   });
 
   app.post('/api/rooms/:id/sync', limits.sync, body, async (context) => {

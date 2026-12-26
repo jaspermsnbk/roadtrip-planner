@@ -1,0 +1,303 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { createStop, createTrip, encodeShareTrip, type Trip } from '@roadtrip/core';
+import * as Y from 'yjs';
+import * as tripDoc from '../../roadtrip-planner/src/app/features/trips/trip-doc';
+import { createApp } from './app';
+import { readConfig } from './config';
+import type { MergeGuard } from './merge-guard';
+import { Store } from './store';
+import { Upstream } from './upstream';
+
+const NOW = '2026-12-26T12:00:00.000Z';
+const DENVER = { name: 'Denver', location: { lng: -104.99, lat: 39.739 } };
+const ORIGIN = 'http://trips.test';
+
+const trip = (id = 'trip-1', name = 'Rockies'): Trip =>
+  createTrip({ now: NOW, id, name, stops: [createStop({ ...DENVER, id: 'denver' })] });
+
+const size = (value: Trip) => Buffer.byteLength(JSON.stringify(value));
+
+type Who = 'ada' | 'ben' | null;
+
+function setUp(env: Record<string, string> = {}, path = ':memory:') {
+  const config = readConfig({ AUTH_HEADER_SUB: 'Remote-Sub', ...env });
+  const store = new Store(path, config.maxStorageBytes, config.maxUserStorageBytes);
+  const app = createApp({
+    config,
+    store,
+    upstream: new Upstream('test'),
+    guard: { check: async () => undefined } as unknown as MergeGuard,
+    remoteAddress: () => '203.0.113.7',
+    now: () => new Date(NOW),
+  });
+  const call = (
+    who: Who,
+    method: string,
+    url: string,
+    body?: unknown,
+    headers: Record<string, string> = {},
+  ) =>
+    app.request(url, {
+      method,
+      headers: {
+        Host: 'trips.test',
+        ...(who ? { 'Remote-Sub': who } : {}),
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        ...headers,
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  const save = (who: Who, value: Trip, revision?: string | null) =>
+    call(who, 'PUT', `/api/account/trips/${value.id}`, { trip: value, revision });
+  const revisionOf = async (response: Response) =>
+    ((await response.json()) as { revision: string }).revision;
+  const list = async (who: Who) =>
+    ((await (await call(who, 'GET', '/api/account/trips')).json()) as { trips: unknown[] }).trips;
+  return { store, call, save, revisionOf, list };
+}
+
+const code = async (response: Response) =>
+  [response.status, ((await response.json()) as { error: { code: string } }).error.code] as const;
+
+describe('account trips', () => {
+  it('saves, lists, returns, updates and deletes a trip', async () => {
+    const { call, save, revisionOf, list } = setUp();
+    const created = await save('ada', trip());
+    expect(created.status).toBe(201);
+    const first = await revisionOf(created);
+
+    expect(await list('ada')).toEqual([
+      {
+        id: 'trip-1',
+        name: 'Rockies',
+        createdAt: NOW,
+        updatedAt: NOW,
+        stopCount: 1,
+        revision: first,
+      },
+    ]);
+    const got = await call('ada', 'GET', '/api/account/trips/trip-1');
+    expect(await got.json()).toEqual({ trip: trip(), revision: first });
+
+    const updated = await save('ada', trip('trip-1', 'Utah'), first);
+    expect(updated.status).toBe(200);
+    expect(await revisionOf(updated)).not.toBe(first);
+
+    expect((await call('ada', 'DELETE', '/api/account/trips/trip-1')).status).toBe(204);
+    expect((await call('ada', 'DELETE', '/api/account/trips/trip-1')).status).toBe(404);
+    expect(await list('ada')).toEqual([]);
+  });
+
+  it('answers 401 without a user, and while identity is off', async () => {
+    for (const [env, who] of [
+      [{}, null],
+      [{ AUTH_HEADER_SUB: '' }, 'ada'],
+    ] as const) {
+      const { call, save } = setUp(env);
+      for (const response of [
+        await call(who, 'GET', '/api/account/trips'),
+        await call(who, 'GET', '/api/account/trips/trip-1'),
+        await save(who, trip()),
+        await call(who, 'DELETE', '/api/account/trips/trip-1'),
+      ]) {
+        expect(await code(response)).toEqual([401, 'signed-out']);
+      }
+    }
+  });
+
+  it("never touches another user's trip", async () => {
+    const { call, save, revisionOf, list } = setUp();
+    const revision = await revisionOf(await save('ada', trip()));
+
+    expect(await list('ben')).toEqual([]);
+    expect((await call('ben', 'GET', '/api/account/trips/trip-1')).status).toBe(404);
+    expect((await call('ben', 'DELETE', '/api/account/trips/trip-1')).status).toBe(404);
+    expect((await save('ben', trip('trip-1', 'Mine'), revision)).status).toBe(404);
+    // The same id in Ben's account is a trip of his own.
+    expect((await save('ben', trip('trip-1', 'Mine'))).status).toBe(201);
+    expect((await call('ben', 'DELETE', '/api/account/trips/trip-1')).status).toBe(204);
+    const got = await call('ada', 'GET', '/api/account/trips/trip-1');
+    expect(await got.json()).toEqual({ trip: trip(), revision });
+  });
+
+  it('refuses a stale revision and writes nothing', async () => {
+    const { call, save, revisionOf } = setUp();
+    const first = await revisionOf(await save('ada', trip()));
+    const second = await revisionOf(await save('ada', trip('trip-1', 'Phone'), first));
+
+    for (const revision of [first, null, undefined]) {
+      expect(await code(await save('ada', trip('trip-1', 'Laptop'), revision))).toEqual([
+        409,
+        'stale-revision',
+      ]);
+    }
+    const stale = await call('ada', 'DELETE', `/api/account/trips/trip-1?revision=${first}`);
+    expect(stale.status).toBe(409);
+    const got = await call('ada', 'GET', '/api/account/trips/trip-1');
+    expect(await got.json()).toEqual({ trip: trip('trip-1', 'Phone'), revision: second });
+
+    // A save whose answer was lost is sent again.
+    const again = await save('ada', trip('trip-1', 'Phone'), first);
+    expect(again.status).toBe(200);
+    expect(await revisionOf(again)).toBe(second);
+    const current = await call('ada', 'DELETE', `/api/account/trips/trip-1?revision=${second}`);
+    expect(current.status).toBe(204);
+  });
+
+  it('never repeats a revision after a trip is deleted and saved again', async () => {
+    const { call, save, revisionOf } = setUp();
+    const old = await revisionOf(await save('ada', trip()));
+    await call('ada', 'DELETE', '/api/account/trips/trip-1');
+    expect((await save('ada', trip(), old)).status).toBe(404);
+    await save('ada', trip('trip-1', 'Again'));
+    expect((await save('ada', trip('trip-1', 'Old device'), old)).status).toBe(409);
+  });
+
+  it('refuses what is not a trip, or not the one in the address', async () => {
+    const { call } = setUp();
+    const put = (body: unknown, id = 'trip-1') =>
+      call('ada', 'PUT', `/api/account/trips/${id}`, body);
+    expect(await code(await put({ trip: { ...trip(), stops: 'none' } }))).toEqual([
+      400,
+      'invalid-trip',
+    ]);
+    expect(await code(await put(null))).toEqual([400, 'invalid-trip']);
+    expect(await code(await put({ trip: trip() }, 'other'))).toEqual([400, 'invalid-request']);
+    expect(await code(await put({ trip: trip(), revision: 1 }))).toEqual([400, 'invalid-request']);
+  });
+
+  it('holds each user to a quota within the server limit', async () => {
+    const bytes = size(trip('trip-1'));
+    const { call, save, revisionOf } = setUp({
+      MAX_USER_STORAGE_BYTES: String(bytes + 5),
+      MAX_STORAGE_BYTES: String(2 * bytes + 10),
+    });
+    const revision = await revisionOf(await save('ada', trip('trip-1')));
+    expect(await code(await save('ada', trip('trip-2')))).toEqual([507, 'account-full']);
+    expect(await code(await save('ada', trip('trip-1', 'x'.repeat(100)), revision))).toEqual([
+      507,
+      'account-full',
+    ]);
+    // Ben has room of his own, but only what the server has left.
+    expect((await save('ben', trip('trip-1'))).status).toBe(201);
+    expect(await code(await save('cy' as Who, trip('trip-1')))).toEqual([507, 'storage-full']);
+    await call('ada', 'DELETE', '/api/account/trips/trip-1');
+    expect((await save('ada', trip('trip-2'))).status).toBe(201);
+  });
+
+  it('rate limits writes', async () => {
+    const { call, save } = setUp({ RATE_LIMIT_WRITE: '1' });
+    expect((await save('ada', trip())).status).toBe(201);
+    expect((await save('ada', trip())).status).toBe(429);
+    expect((await call('ada', 'DELETE', '/api/account/trips/trip-1')).status).toBe(429);
+    // Sharing has its own allowance.
+    const data = await encodeShareTrip(trip());
+    expect((await call('ada', 'POST', '/api/shares', { data })).status).toBe(201);
+  });
+
+  it('refuses web pages of other origins', async () => {
+    const { call, save, list } = setUp({ CORS_ORIGINS: 'http://app.test,*' });
+    await save('ada', trip());
+    const from = (origin: string, method: string, url: string, body?: unknown) =>
+      call('ada', method, url, body, { Origin: origin });
+    const data = await encodeShareTrip(trip());
+    for (const origin of ['http://evil.test', 'http://trips.test.evil.test', 'null']) {
+      for (const response of [
+        await from(origin, 'PUT', '/api/account/trips/trip-2', { trip: trip('trip-2') }),
+        await from(origin, 'DELETE', '/api/account/trips/trip-1'),
+        await from(origin, 'GET', '/api/account/trips'),
+        await from(origin, 'POST', '/api/shares', { data }),
+        await from(origin, 'POST', '/api/v1/trips', { stops: [] }),
+        await from(origin, 'POST', '/api/rooms', {}),
+      ]) {
+        expect(await code(response)).toEqual([403, 'origin-not-allowed']);
+      }
+    }
+    expect(await list('ada')).toHaveLength(1);
+    expect((await from(ORIGIN, 'GET', '/api/account/trips')).status).toBe(200);
+    expect((await from('http://app.test', 'DELETE', '/api/account/trips/trip-1')).status).toBe(204);
+    // Signed out, there is no one to act as: as before.
+    const anonymous = await call(
+      null,
+      'POST',
+      '/api/shares',
+      { data },
+      { Origin: 'http://x.test' },
+    );
+    expect(anonymous.status).toBe(201);
+  });
+});
+
+describe('owners and existing databases', () => {
+  let directory: string;
+  let path: string;
+  beforeEach(() => {
+    directory = mkdtempSync(join(tmpdir(), 'roadtrip-account-'));
+    path = join(directory, 'db.sqlite');
+  });
+  afterEach(() => rmSync(directory, { recursive: true, force: true }));
+
+  const owners = (table: string) => {
+    const db = new DatabaseSync(path);
+    const rows = db.prepare(`SELECT user_id FROM ${table} ORDER BY rowid`).all();
+    db.close();
+    return rows.map((row) => row['user_id']);
+  };
+
+  it('records who made a share, an API trip and a room', async () => {
+    const { store, call } = setUp({}, path);
+    const doc = new Y.Doc();
+    tripDoc.writeTrip(doc, trip());
+    const update = Buffer.from(Y.encodeStateAsUpdate(doc)).toString('base64');
+    const data = await encodeShareTrip(trip());
+    for (const who of ['ada', null] as const) {
+      expect((await call(who, 'POST', '/api/shares', { data })).status).toBe(201);
+      expect((await call(who, 'POST', '/api/v1/trips', { stops: [] })).status).toBe(201);
+      expect((await call(who, 'POST', '/api/rooms', { update })).status).toBe(201);
+    }
+    store.close();
+    expect(owners('items')).toEqual(['ada', 'ada', null, null]);
+    expect(owners('rooms')).toEqual(['ada', null]);
+  });
+
+  it('adds the owner column without losing rows', async () => {
+    const data = await encodeShareTrip(trip());
+    const before = setUp({}, path);
+    const share = before.store.create('share', data, NOW);
+    const room = before.store.createRoom(new Uint8Array([0, 0]), '[]', NOW);
+    before.store.close();
+    // Back to the schema from before account trips.
+    const db = new DatabaseSync(path);
+    db.exec(`ALTER TABLE items DROP COLUMN user_id;
+      ALTER TABLE rooms DROP COLUMN user_id;
+      DROP TABLE account_trips;`);
+    db.close();
+
+    const { store, call } = setUp({}, path);
+    expect(store.get('share', share.id)).toBe(data);
+    expect(store.checkRoomKey(room.id, room.key)).toBe(1);
+    const revoked = await call(null, 'DELETE', `/api/shares/${share.id}`, undefined, {
+      Authorization: `Bearer ${share.token}`,
+    });
+    expect(revoked.status).toBe(204);
+    store.create('share', data, NOW, 'ada');
+    store.close();
+    // Opening it again changes nothing.
+    new Store(path, 1_000_000).close();
+    expect(owners('items')).toEqual(['ada']);
+    expect(owners('rooms')).toEqual([null]);
+  });
+
+  it('counts account trips in the total after a restart', () => {
+    const data = JSON.stringify(trip());
+    const first = new Store(path, 1_000_000);
+    first.saveTrip('ada', 'trip-1', data, null);
+    first.close();
+    const second = new Store(path, Buffer.byteLength(data));
+    expect(() => second.create('share', 'x', NOW)).toThrow('no room');
+    second.close();
+  });
+});

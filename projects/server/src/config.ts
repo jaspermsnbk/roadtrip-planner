@@ -19,6 +19,8 @@ export interface ServerConfig {
   readonly maxBodyBytes: number;
   /** Total size of everything stored; further writes are refused. */
   readonly maxStorageBytes: number;
+  /** Most one user's account trips may take, within `maxStorageBytes`. */
+  readonly maxUserStorageBytes: number;
   /** Most stops in a trip given to the API, which routes it on your router. */
   readonly maxApiStops: number;
   /** Most kilometers, stop to stop in a straight line, in a trip the API will route. */
@@ -96,6 +98,7 @@ export function readConfig(env: Env): ServerConfig {
     },
     maxBodyBytes: integer(env, 'MAX_BODY_BYTES', 1_000_000),
     maxStorageBytes: integer(env, 'MAX_STORAGE_BYTES', 500_000_000),
+    maxUserStorageBytes: integer(env, 'MAX_USER_STORAGE_BYTES', 10_000_000),
     maxApiStops: integer(env, 'MAX_API_STOPS', 500),
     maxApiRouteKm: integer(env, 'MAX_API_ROUTE_KM', 20_000),
     maxRoutingSeconds: integer(env, 'MAX_ROUTING_SECONDS', 60, 1, 600),

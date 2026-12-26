@@ -5,11 +5,12 @@ import { cors } from 'hono/cors';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { ServerConfig } from './config';
 import { ApiError, notFound } from './errors';
+import { addAccountRoutes } from './account';
 import { readUser } from './identity';
 import { geocodingRequest, poiRequest, routingRequest } from './proxy';
 import { MergeGuard } from './merge-guard';
 import { RateLimiter, clientKey } from './rate-limit';
-import { bearer, jsonBody } from './request';
+import { bearer, jsonBody, requireOrigin } from './request';
 import { addRoomRoutes } from './rooms';
 import type { Store } from './store';
 import { Planner, costOfTrip, tripFromInput } from './trips';
@@ -68,7 +69,7 @@ export function createApp({
     app.use(
       cors({
         origin: config.corsOrigins.includes('*') ? '*' : [...config.corsOrigins],
-        allowMethods: ['GET', 'POST', 'DELETE'],
+        allowMethods: ['GET', 'POST', 'PUT', 'DELETE'],
         allowHeaders: ['Content-Type', 'Authorization'],
         exposeHeaders: ['Retry-After'],
         maxAge: 600,
@@ -93,6 +94,13 @@ export function createApp({
     context.json({ error: { code: 'not-found', message: 'Not found.' } }, 404),
   );
 
+  /** Whose new item this is. Signed in, only a known page may make one in their name. */
+  const owner = (context: Context): string | null => {
+    const user = readUser(context.req.raw.headers, config.authHeaders);
+    if (user) requireOrigin(context, config.corsOrigins);
+    return user?.id ?? null;
+  };
+
   app.get('/health', (context) => context.json({ ok: true }));
 
   app.get('/api/me', reads, (context) => {
@@ -103,13 +111,14 @@ export function createApp({
 
   // Share service: stores the text of a share link, which holds the whole trip.
   app.post('/api/shares', writes, smallBody, async (context) => {
+    const userId = owner(context);
     const body = (await jsonBody(context)) as { data?: unknown } | null;
     const data = body?.data;
     if (typeof data !== 'string') {
       throw new ApiError(400, 'invalid-request', `data must be a share text (${SHARE_VERSION}.…)`);
     }
     await decodeShareTrip(data);
-    const { id, token } = store.create('share', data, now().toISOString());
+    const { id, token } = store.create('share', data, now().toISOString(), userId);
     return context.json({ id, token }, 201);
   });
   app.get('/api/shares/:id', reads, (context) =>
@@ -126,6 +135,7 @@ export function createApp({
     store,
     guard,
     now,
+    owner,
     maxRoomBytes: config.maxRoomBytes,
     limits: { create: writes, end: writes, sync: limit(config.rateLimits.sync) },
     body: bodyLimit({
@@ -136,12 +146,26 @@ export function createApp({
     }),
   });
 
+  // Trips kept in a signed-in user's account (F19). Autosaves have their own write allowance.
+  addAccountRoutes(app, {
+    config,
+    store,
+    limits: { reads, writes: limit(config.rateLimits.write) },
+    body: smallBody,
+  });
+
   // Public API (F6).
   const trip = (context: Context): Trip =>
     JSON.parse(store.get('trip', context.req.param('id') ?? '')) as Trip;
   app.post('/api/v1/trips', writes, smallBody, async (context) => {
+    const userId = owner(context);
     const created = tripFromInput(await jsonBody(context), now().toISOString(), config.maxApiStops);
-    const { id, token } = store.create('trip', JSON.stringify(created), now().toISOString());
+    const { id, token } = store.create(
+      'trip',
+      JSON.stringify(created),
+      now().toISOString(),
+      userId,
+    );
     return context.json({ id, token, trip: created }, 201);
   });
   app.get('/api/v1/trips/:id', reads, (context) => context.json({ trip: trip(context) }));
@@ -195,16 +219,7 @@ export function createApp({
   };
   // Another site's page can send these as plain text without asking first, though not read them.
   const knownPages: MiddlewareHandler = async (context, next) => {
-    const origin = context.req.header('Origin');
-    const allowed =
-      !origin ||
-      config.corsOrigins.includes('*') ||
-      config.corsOrigins.includes(origin) ||
-      context.req.header('Sec-Fetch-Site') === 'same-origin' ||
-      (URL.canParse(origin) && new URL(origin).host === context.req.header('Host'));
-    if (!allowed) {
-      throw new ApiError(403, 'origin-not-allowed', 'This web page may not use this server.');
-    }
+    if (!config.corsOrigins.includes('*')) requireOrigin(context, config.corsOrigins);
     await next();
   };
   for (const path of ['/route', '/sources_to_targets']) {
