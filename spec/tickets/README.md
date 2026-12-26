@@ -54,4 +54,4 @@ Not ticketed: F13 (cut), F15 (cut), F17 (parked).
 | T33 | Server: link trips to users | F19 | T32 | in progress |
 | T34 | Web app: signed-in user | F19 | T32 | in progress |
 | T35 | Web app: trips linked to your account | F19 | T33, T34 | todo |
-| T36 | Helm chart: protect the identity headers | F19, F20 | T27, T32 | in progress |
+| T36 | Helm chart: protect the identity headers | F19, F20 | T27, T32 | done |
