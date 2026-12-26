@@ -381,4 +381,80 @@ describe('AccountSync', () => {
     expect(server.writes).toEqual([]);
     set.mockRestore();
   });
+
+  it('says a shared conflict lasts until both versions are kept, however much is edited', async () => {
+    const id = await linked();
+    shared.add(id);
+    server.put('ada', { ...server.stored('ada', id)!, name: 'From my laptop' });
+    // The others bring the laptop's change, then more of their own.
+    store.rename('From my laptop');
+    add('Ouray');
+    await sync.refresh();
+    add('Vail');
+    await sync.refresh();
+    expect(sync.status(id).state).toBe('conflict');
+    expect(sync.status(id).message).toContain('not saved to your account until you choose');
+    expect(stops(server.stored('ada', id))).toEqual(['Moab']);
+  });
+
+  it('does not call a trip saved that has unsent changes and is not open', async () => {
+    const id = await linked();
+    await store.createTrip();
+    await sync.refresh();
+    expect(sync.status(id).state).toBe('saved');
+    server.refuse = { status: 429, code: 'rate-limited' };
+    await store.renameTrip(id, 'Renamed, unsent');
+    expect(sync.status(id).state).toBe('waiting');
+    await sync.refresh();
+    expect(sync.status(id).state).toBe('waiting');
+
+    await start();
+    expect(sync.status(id).state).toBe('waiting');
+    server.refuse = null;
+    await sync.refresh();
+    expect(sync.status(id).state).toBe('saved');
+  });
+
+  // jsdom has no Web Locks, like a page served over plain HTTP.
+  it.each(['PUT', 'GET'])('does not undo an unlink made in another tab during a %s', async (on) => {
+    const id = await linked();
+    const handle = server.handle.bind(server);
+    server.handle = (path, init) => {
+      const response = handle(path, init);
+      if ((init?.method ?? 'GET') === on && path.endsWith(id)) {
+        localStorage.setItem(ACCOUNT_KEY, JSON.stringify({ links: {}, notices: [] }));
+      }
+      return response;
+    };
+    if (on === 'GET') server.put('ada', { ...server.stored('ada', id)!, name: 'Elsewhere' });
+    else add('Ouray');
+    await sync.refresh();
+    expect(readAccountState(window).links).toEqual({});
+    expect(open().name).toBe('Untitled trip');
+  });
+
+  it('waits as long as the server asks before trying again', async () => {
+    const id = await linked();
+    const handle = server.handle.bind(server);
+    let requests = 0;
+    server.handle = (path, init) => {
+      requests++;
+      if (init?.method !== 'PUT') return handle(path, init);
+      const error = { code: 'rate-limited', message: 'Too many requests.' };
+      return Response.json({ error }, { status: 429, headers: { 'Retry-After': '600' } });
+    };
+    add('Ouray');
+    await sync.refresh();
+    const asked = requests;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      // Coming back online would ask at once.
+      window.dispatchEvent(new Event('online'));
+      await vi.advanceTimersByTimeAsync(500_000);
+      expect(requests).toBe(asked);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(sync.status(id).state).toBe('waiting');
+  });
 });

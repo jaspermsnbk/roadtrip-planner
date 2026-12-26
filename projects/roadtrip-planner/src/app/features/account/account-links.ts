@@ -11,6 +11,8 @@ export interface TripLink {
   readonly revision: string | null;
   /** `contentHash` of the trip when last in step: differing from it means changes to send. */
   readonly base: string | null;
+  /** The trip's `updatedAt` when last in step, to tell changes to a trip that is not open. */
+  readonly at: string | null;
   /** `contentHash` of what was last sent, to know it again if the answer was lost. */
   readonly sent: string | null;
 }
@@ -43,7 +45,8 @@ export function readAccountState(window: Window): AccountState {
     const text = (field: unknown) => field === null || typeof field === 'string';
     const links = Object.entries((value?.links ?? {}) as Record<string, TripLink>).filter(
       ([, link]) =>
-        typeof link?.user === 'string' && [link.revision, link.base, link.sent].every(text),
+        typeof link?.user === 'string' &&
+        [link.revision, link.base, link.at, link.sent].every(text),
     );
     const notices = Array.isArray(value?.notices) ? (value.notices as AccountNotice[]) : [];
     return {

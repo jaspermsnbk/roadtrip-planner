@@ -48,7 +48,9 @@ export class RenameTripDialog {
 
   protected async submit(event: Event): Promise<void> {
     event.preventDefault();
-    const id = this.tripId();
+    const chosen = this.tripId();
+    // Saving to an account can move the open trip to a new id while the dialog is up.
+    const id = chosen && this.store.isOpen(chosen) ? this.store.trip()!.id : chosen;
     const name = this.draft().trim();
     if (!id || !name) return;
     this.visible.set(false);

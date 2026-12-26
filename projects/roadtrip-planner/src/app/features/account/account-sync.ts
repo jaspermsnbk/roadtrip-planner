@@ -68,6 +68,8 @@ class Halt extends Error {
   constructor(
     readonly offline: boolean,
     readonly retryMs = CHECK_MS,
+    /** The server asked for this long a pause. */
+    readonly limited = false,
   ) {
     super('account sync halted');
   }
@@ -125,6 +127,8 @@ export class AccountSync {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private due = Infinity;
   private destroyed = false;
+  /** No pass is scheduled before this: the server's `Retry-After`. */
+  private notBefore = 0;
 
   constructor() {
     if (!this.available) return;
@@ -194,7 +198,11 @@ export class AccountSync {
       );
     }
     const open = this.openHash();
-    const changed = open?.id === tripId && open.hash !== link.base;
+    // Only the open trip's contents are at hand. Every edit stamps `updatedAt`.
+    const changed =
+      open?.id === tripId
+        ? open.hash !== link.base
+        : this.store.trips().some(({ id, updatedAt }) => id === tripId && updatedAt !== link.at);
     return link.base === null || changed
       ? say('waiting', 'Waiting to save to your account.')
       : say('saved', 'Saved to your account.');
@@ -227,7 +235,7 @@ export class AccountSync {
   /** Saves a trip of this browser to the signed-in user's account, from now on. */
   link(tripId: string): Promise<void> {
     return this.asUser(async (user) => {
-      const link = { user, revision: null, base: null, sent: null };
+      const link = { user, revision: null, base: null, at: null, sent: null };
       if (this.stored().links[tripId]) return;
       if (!this.setLink(tripId, link)) {
         throw new AccountError('This browser could not record that, so the trip was not linked.');
@@ -299,7 +307,7 @@ export class AccountSync {
       const { trip, revision } = await answered(response, tripId);
       const base = hashOf(trip);
       // A link first: should the tab close in between, it is dropped or matches.
-      this.setLink(tripId, { user, revision, base, sent: null });
+      this.setLink(tripId, { user, revision, base, at: trip.updatedAt, sent: null });
       try {
         await this.store.addAccountTrip(trip);
       } catch (error) {
@@ -320,9 +328,11 @@ export class AccountSync {
       const open = this.store.trip()?.id;
       await this.store.addAccountTrip(copy);
       if (open) await this.store.openTrip(open);
-      this.setLink(copy.id, { user, revision: null, base: null, sent: null });
-      // The account's version is safe here, so this one may replace it.
-      this.setLink(tripId, { user, revision, base: hashOf(trip), sent: null });
+      // The account's version is safe here, so this one may replace it. Unless unlinked meanwhile.
+      const theirs = { user, revision, base: hashOf(trip), at: trip.updatedAt, sent: null };
+      if (this.updateLink(tripId, theirs)) {
+        this.setLink(copy.id, { user, revision: null, base: null, at: null, sent: null });
+      }
       this.clearProblem(tripId);
       this.note(user, `Kept both versions. The account's is now ${quoted(copy.name)}.`);
       await this.pass();
@@ -380,14 +390,21 @@ export class AccountSync {
 
   /** Has a pass run within `delay`. A later request never puts off an earlier one. */
   private soon(delay: number): void {
-    const due = Date.now() + delay;
+    const due = Math.max(Date.now() + delay, this.notBefore);
     if (this.destroyed || due >= this.due) return;
     clearTimeout(this.timer);
     this.due = due;
     this.timer = setTimeout(() => {
       this.due = Infinity;
       void this.refresh().catch(() => undefined);
-    }, delay);
+    }, due - Date.now());
+  }
+
+  /** Puts off whatever is scheduled, for a server that asks for a pause. */
+  private holdOff(delay: number): void {
+    this.notBefore = Date.now() + delay;
+    clearTimeout(this.timer);
+    this.due = Infinity;
   }
 
   private async pass(): Promise<void> {
@@ -421,6 +438,7 @@ export class AccountSync {
       if (error instanceof Halt) {
         this.offline.set(error.offline);
         next = error.retryMs;
+        if (error.limited) this.holdOff(error.retryMs);
       } else {
         console.error(error);
       }
@@ -495,42 +513,46 @@ export class AccountSync {
       });
     }
     this.check(user);
+    // Unlinked in another tab meanwhile: without Web Locks, nothing holds that back.
+    if (!this.linkedTo(tripId, user)) return;
     const { revision } = theirs;
     const remoteHash = hashOf(theirs.trip);
-    const inStep: TripLink = { user, revision, base: remoteHash, sent: null };
+    const at = theirs.trip.updatedAt;
+    const inStep: TripLink = { user, revision, base: remoteHash, at, sent: null };
     if (remoteHash === hash) {
-      this.setLink(tripId, inStep);
+      this.updateLink(tripId, inStep);
       return this.clearProblem(tripId);
     }
     // What this browser sent, whose answer never arrived.
     if (remoteHash === link.sent) {
-      const known = { ...link, revision, base: remoteHash };
+      const known = { ...link, revision, base: remoteHash, at };
       return this.save(user, tripId, known, content, hash, again);
     }
-    // Writing into a shared trip would change it for everyone. Editing it brings the versions
-    // together by itself if the other one came from the others.
+    // Writing into a shared trip would change it for everyone. This clears by itself only if the
+    // two come to hold exactly the same; after further edits it takes `keepBoth`.
     if (this.coEditing!.roleIn(tripId)) {
       return this.problem(tripId, {
         state: 'conflict',
         message:
-          'The copy in your account differs from this shared trip, so changes are not being ' +
-          'saved there. Both are untouched. Open the trip to receive the others’ changes.',
+          'The copy in your account differs from this shared trip. Changes are not saved to ' +
+          'your account until you choose “Keep both versions” under Trips.',
       });
     }
     if (hash === link.base) {
       const replaced = await this.store.replaceTrip(
         theirs.trip,
-        (current) => hashOf(current) === hash,
+        (current) => hashOf(current) === hash && this.linkedTo(tripId, user),
       );
       // Edited meanwhile: the next pass sees both changed.
-      if (replaced) this.setLink(tripId, inStep);
+      if (replaced) this.updateLink(tripId, inStep);
       return;
     }
 
     const copy = { id: createId(), name: labelled(trip.name, 'this device') };
     await this.store.forkTrip(theirs.trip, copy);
-    this.setLink(copy.id, { user, revision: null, base: null, sent: null });
-    this.setLink(tripId, inStep);
+    if (this.updateLink(tripId, inStep)) {
+      this.setLink(copy.id, { user, revision: null, base: null, at: null, sent: null });
+    }
     this.clearProblem(tripId);
     this.note(
       user,
@@ -554,7 +576,7 @@ export class AccountSync {
     this.check(user);
     // Recorded before sending, to recognize it should the answer be lost. Without a record,
     // nothing is sent.
-    if (!this.setLink(tripId, { ...link, sent: hash })) return;
+    if (!this.updateLink(tripId, { ...link, sent: hash })) return;
     const response = await this.send(user, `${PATH}/${encodeURIComponent(tripId)}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -563,7 +585,8 @@ export class AccountSync {
     if (response.ok) {
       const { revision } = (await response.json().catch(() => ({}))) as { revision?: unknown };
       if (typeof revision !== 'string') throw new Halt(true);
-      this.setLink(tripId, { user, revision, base: hash, sent: null });
+      const at = (JSON.parse(content) as Trip).updatedAt;
+      this.updateLink(tripId, { user, revision, base: hash, at, sent: null });
       return this.clearProblem(tripId);
     }
     if (response.status === 404 && link.revision !== null) {
@@ -574,7 +597,7 @@ export class AccountSync {
     if (response.status === 409) {
       return again ? this.reconcile(user, tripId, { revision: '' }, false) : undefined;
     }
-    if (response.status === 429) throw new Halt(false, retryAfter(response));
+    if (response.status === 429) throw halt(response);
     const { message } = await refusal(response);
     this.problem(tripId, {
       state: 'failed',
@@ -585,6 +608,7 @@ export class AccountSync {
   }
 
   private removed(user: string, tripId: string, name: string): void {
+    if (!this.linkedTo(tripId, user)) return;
     this.forget(tripId);
     this.note(
       user,
@@ -645,6 +669,18 @@ export class AccountSync {
     return this.write({ ...state, links: { ...state.links, [tripId]: link } });
   }
 
+  private linkedTo(tripId: string, user: string): boolean {
+    return this.stored().links[tripId]?.user === user;
+  }
+
+  /**
+   * `setLink` for a link that is there already, after having waited: one that was removed meanwhile
+   * stays removed. False if nothing was written.
+   */
+  private updateLink(tripId: string, link: TripLink): boolean {
+    return this.linkedTo(tripId, link.user) && this.setLink(tripId, link);
+  }
+
   private note(user: string, text: string): void {
     const state = this.stored();
     const notice: AccountNotice = { id: createId(), user, text };
@@ -687,7 +723,8 @@ async function errorCode(response: Response): Promise<unknown> {
 
 /** For an answer that says to try again later. */
 function halt(response: Response): Halt {
-  return new Halt(response.status !== 429, retryAfter(response));
+  const limited = response.status === 429;
+  return new Halt(!limited, retryAfter(response), limited);
 }
 
 function retryAfter(response: Response): number {
