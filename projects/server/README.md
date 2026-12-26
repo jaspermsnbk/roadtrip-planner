@@ -24,7 +24,7 @@ All are environment variables.
 | `GEOCODING_URL`       | none                      | Photon base URL, for the proxy.                                                                                             |
 | `POI_URL`             | none                      | Overpass interpreter URL, for the proxy.                                                                                    |
 | `TRUST_PROXY`         | off                       | `1` behind your own reverse proxy: rate limits then use the last `X-Forwarded-For` entry. Otherwise all clients look alike. |
-| `RATE_LIMIT_READ`     | `120`                     | Reads of stored trips, per client per minute.                                                                               |
+| `RATE_LIMIT_READ`     | `120`                     | Reads of stored trips and `/api/me`, per client per minute.                                                                 |
 | `RATE_LIMIT_WRITE`    | `20`                      | Creating and deleting, co-editing rooms included, per client per minute.                                                    |
 | `RATE_LIMIT_UPSTREAM` | `120`                     | Proxy, itinerary and cost requests, per client per minute.                                                                  |
 | `MAX_BODY_BYTES`      | `1000000`                 | Largest request body.                                                                                                       |
@@ -35,13 +35,16 @@ All are environment variables.
 | `MAX_API_ROUTE_KM`    | `20000`                   | Longest API trip that is routed, measured stop to stop in straight lines.                                                   |
 | `MAX_ROUTING_SECONDS` | `60`                      | Longest the API spends routing one trip, waiting included; then `504`.                                                      |
 | `USER_AGENT`          | `roadtrip-planner-server` | Sent upstream. Public services ask to be able to identify callers.                                                          |
+| `AUTH_HEADER_SUB`     | none (off)                | Header in which your authenticating proxy sends the stable user id. Read [Signed-in user](#signed-in-user) first.           |
+| `AUTH_HEADER_NAME`    | none                      | Header with the display name. Read only with `AUTH_HEADER_SUB`.                                                             |
+| `AUTH_HEADER_EMAIL`   | none                      | Header with the email address, for display. Read only with `AUTH_HEADER_SUB`.                                               |
 
 A service without a URL is off. Respect the terms of any public service you point at (see the main `README.md`).
 
 ## Exposing it
 
 - Allow about 512 MB of memory. Cached answers take up to 100 MB, and each upstream answer being read up to 30 MB.
-- There are no accounts: anyone who can reach the server can store trips and use the proxy, within the limits above.
+- There are no accounts and the server does no sign-in (see [Signed-in user](#signed-in-user)): anyone who can reach the server can store trips and use the proxy, within the limits above.
 - **Stored trips, shares and co-editing rooms never expire.** They stay until deleted with their token, so anyone can fill the storage (at the default limits, one client needs under half an hour), after which nothing new is accepted. There is no administration tool: delete rows from the `items` and `rooms` tables with `sqlite3` while the server is stopped, or remove the database. Limit who can reach the server if that matters.
 - The proxy refuses POSTs from web pages whose origin is not in `CORS_ORIGINS`. Its GET requests, and programs that are not browsers, are limited only by the rate limits.
 - Run one process per database: the storage total, rate limits and cache are held in memory.
@@ -49,6 +52,65 @@ A service without a URL is off. Respect the terms of any public service you poin
 - Serve it over HTTPS through a reverse proxy, and set `TRUST_PROXY=1` there. A web app served over HTTPS cannot call a plain-HTTP server on another machine.
 - `CORS_ORIGINS` controls which web pages may read answers in a browser. It is not access control.
 - Stored trips are not encrypted: whoever runs the server can read them.
+
+## Signed-in user
+
+Behind a reverse proxy that signs people in (forward auth), the server can read who they are from the proxy's headers. It does no sign-in of its own, and it is off until `AUTH_HEADER_SUB` is set: identity headers are otherwise ignored. It only reports the user; it does not restrict any route.
+
+| Request       | Answer                                                                                                                          |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/me` | `{ "user": { "name", "email" } }`, each a string or `null`; `{ "user": null }` when the setting is off or no usable id arrives. |
+
+- The user id must be one that never changes and is never given to anyone else. Do not use a header holding an email, name or user name.
+- There is no user if the id is over 255 characters, is not printable ASCII, or holds a comma (which is also how a repeated header arrives). A repeated email is dropped; a repeated name cannot be told from a name with a comma, and is shown joined.
+
+**The setting is safe only if both of these hold.** Anyone who breaks either can be any user.
+
+1. Nothing but the proxy can reach the server: publish no port of it, or of anything that forwards to it (the web container of `deploy/compose.yaml` does), and keep other containers and pods off that network.
+2. The proxy removes or overwrites any copy of these headers that the client sent, on every route to the server, also when it has no value of its own and on paths it lets through without sign-in. Traefik's `forwardAuth` does this for the headers in `authResponseHeaders`. Caddy's `copy_headers` did not from 2.10.0 to 2.11.1 ([CVE-2026-30851](https://github.com/caddyserver/caddy/security/advisories/GHSA-7r4p-vjf4-gxv4)): use 2.11.2 or later. With nginx, set each header with `proxy_set_header` from `auth_request_set`.
+
+### tinyauth
+
+Checked against the source of [tinyauth](https://github.com/tinyauthapp/tinyauth) 5.2.0 (`internal/controller/proxy_controller.go`); not run against a live instance.
+
+| Login type                                          | `Remote-Sub`                                         | `Remote-User`, `Remote-Name`, `Remote-Email` |
+| --------------------------------------------------- | ---------------------------------------------------- | -------------------------------------------- |
+| OAuth and OpenID Connect providers                  | The provider's `sub` (GitHub: the user's numeric id) | Sent                                         |
+| Local users (with or without TOTP), LDAP, Tailscale | **Not sent**                                         | Sent                                         |
+
+**tinyauth has no stable id for local, LDAP or Tailscale logins**, so with `AUTH_HEADER_SUB=Remote-Sub` those people can use the app but are not signed in as far as this server is concerned (`user: null`). Do not work around it with `Remote-User`: a user name can be renamed, or reused for someone else.
+
+- Use one OAuth provider. A `sub` is unique only within its provider, tinyauth does not say which provider it came from, and changing provider changes everyone's id.
+- A provider whose user info has no text `sub` claim gives no user.
+- tinyauth removes non-ASCII letters from names and email addresses.
+
+With Traefik, in Compose (set up the provider as in tinyauth's guides; keep the rest of your Traefik configuration):
+
+```yaml
+services:
+  tinyauth:
+    image: ghcr.io/tinyauthapp/tinyauth:v5
+    environment:
+      TINYAUTH_APPURL: https://auth.example.com
+      # TINYAUTH_OAUTH_PROVIDERS_<NAME>_CLIENTID and so on: your one provider.
+    labels:
+      traefik.enable: true
+      traefik.http.routers.tinyauth.rule: Host(`auth.example.com`)
+      traefik.http.middlewares.tinyauth.forwardauth.address: http://tinyauth:3000/api/auth/traefik
+      traefik.http.middlewares.tinyauth.forwardauth.authResponseHeaders: Remote-Sub,Remote-Name,Remote-Email
+  web:
+    labels:
+      traefik.enable: true
+      traefik.http.routers.roadtrip.rule: Host(`trips.example.com`)
+      traefik.http.routers.roadtrip.middlewares: tinyauth
+  server:
+    environment:
+      AUTH_HEADER_SUB: Remote-Sub
+      AUTH_HEADER_NAME: Remote-Name
+      AUTH_HEADER_EMAIL: Remote-Email
+```
+
+Also remove the `ports` of `web` (in an override file, `ports: !reset []`), and serve the app over HTTPS. Forward auth also stops programs that are not browsers from using the public API.
 
 ## Using it from the web app
 

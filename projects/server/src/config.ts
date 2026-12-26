@@ -1,3 +1,5 @@
+import type { AuthHeaders } from './identity';
+
 /** Everything the server reads from the environment. */
 export interface ServerConfig {
   readonly host: string;
@@ -11,6 +13,8 @@ export interface ServerConfig {
   readonly poiUrl: string;
   /** Take the client address from the last `X-Forwarded-For` entry, set by your reverse proxy. */
   readonly trustProxy: boolean;
+  /** The authenticating proxy's identity headers; off unless `sub` is named. */
+  readonly authHeaders: AuthHeaders;
   /** Largest request body. A share link's text is compressed, so this holds very large trips. */
   readonly maxBodyBytes: number;
   /** Total size of everything stored; further writes are refused. */
@@ -63,6 +67,12 @@ function upstream(env: Env, name: string): string {
   return url.href.replace(/\/+$/, '');
 }
 
+function headerName(env: Env, name: string): string {
+  const text = env[name]?.trim() ?? '';
+  if (text && !/^[\w-]{1,100}$/.test(text)) throw new Error(`${name} must be a header name`);
+  return text;
+}
+
 /** Throws with a message naming the variable, so that a mistake stops the server at start. */
 export function readConfig(env: Env): ServerConfig {
   const corsOrigins = (env['CORS_ORIGINS'] ?? '')
@@ -79,6 +89,11 @@ export function readConfig(env: Env): ServerConfig {
     geocodingUrl: upstream(env, 'GEOCODING_URL'),
     poiUrl: upstream(env, 'POI_URL'),
     trustProxy: env['TRUST_PROXY'] === '1' || env['TRUST_PROXY'] === 'true',
+    authHeaders: {
+      sub: headerName(env, 'AUTH_HEADER_SUB'),
+      name: headerName(env, 'AUTH_HEADER_NAME'),
+      email: headerName(env, 'AUTH_HEADER_EMAIL'),
+    },
     maxBodyBytes: integer(env, 'MAX_BODY_BYTES', 1_000_000),
     maxStorageBytes: integer(env, 'MAX_STORAGE_BYTES', 500_000_000),
     maxApiStops: integer(env, 'MAX_API_STOPS', 500),
