@@ -5,6 +5,7 @@ import { cors } from 'hono/cors';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { ServerConfig } from './config';
 import { ApiError, notFound } from './errors';
+import { readUser } from './identity';
 import { geocodingRequest, poiRequest, routingRequest } from './proxy';
 import { MergeGuard } from './merge-guard';
 import { RateLimiter, clientKey } from './rate-limit';
@@ -93,6 +94,12 @@ export function createApp({
   );
 
   app.get('/health', (context) => context.json({ ok: true }));
+
+  app.get('/api/me', reads, (context) => {
+    const user = readUser(context.req.raw.headers, config.authHeaders);
+    // The id stays here: it is what stored data is keyed on.
+    return context.json({ user: user && { name: user.name, email: user.email } });
+  });
 
   // Share service: stores the text of a share link, which holds the whole trip.
   app.post('/api/shares', writes, smallBody, async (context) => {

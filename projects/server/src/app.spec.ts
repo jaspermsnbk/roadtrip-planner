@@ -75,6 +75,90 @@ type Created = { id: string; token: string };
 
 const shareText = () => encodeShareTrip(createTrip({ now: NOW, stops: [createStop(DENVER)] }));
 
+describe('signed-in user', () => {
+  const ON = {
+    AUTH_HEADER_SUB: 'Remote-Sub',
+    AUTH_HEADER_NAME: 'Remote-Name',
+    AUTH_HEADER_EMAIL: 'Remote-Email',
+  };
+  const ADA = {
+    'Remote-Sub': 'abc-123',
+    'Remote-Name': 'Ada Lovelace',
+    'Remote-Email': 'ada@example.com',
+  };
+  const me = async (env: Record<string, string>, headers: HeadersInit) => {
+    const response = await setUp(env).request('/api/me', { headers });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+    return json<{ user: unknown }>(response);
+  };
+
+  it('ignores forged headers while the setting is off', async () => {
+    expect(await me({}, ADA)).toEqual({ user: null });
+    // Name and email settings alone do not turn it on.
+    const { AUTH_HEADER_NAME, AUTH_HEADER_EMAIL } = ON;
+    expect(await me({ AUTH_HEADER_NAME, AUTH_HEADER_EMAIL }, ADA)).toEqual({ user: null });
+  });
+
+  it('answers with the name and email, never the id', async () => {
+    expect(await me(ON, ADA)).toEqual({
+      user: { name: 'Ada Lovelace', email: 'ada@example.com' },
+    });
+  });
+
+  it('has a user with an id and no name or email', async () => {
+    expect(await me(ON, { 'Remote-Sub': 'abc-123' })).toEqual({
+      user: { name: null, email: null },
+    });
+    expect(await me({ AUTH_HEADER_SUB: 'X-Subject' }, { ...ADA, 'X-Subject': 'abc' })).toEqual({
+      user: { name: null, email: null },
+    });
+  });
+
+  it('has no user without the id header', async () => {
+    const { 'Remote-Sub': _, ...rest } = ADA;
+    expect(await me(ON, rest)).toEqual({ user: null });
+    expect(await me(ON, { ...rest, 'Remote-Sub': '' })).toEqual({ user: null });
+  });
+
+  it('refuses an over-long or unprintable id and drops over-long text', async () => {
+    expect(await me(ON, { ...ADA, 'Remote-Sub': 'a'.repeat(255) })).not.toEqual({ user: null });
+    for (const sub of ['a'.repeat(256), 'a\tb', 'caf\u00e9']) {
+      expect(await me(ON, { ...ADA, 'Remote-Sub': sub })).toEqual({ user: null });
+    }
+    const long = 'a'.repeat(321);
+    expect(await me(ON, { ...ADA, 'Remote-Name': long, 'Remote-Email': long })).toEqual({
+      user: { name: null, email: null },
+    });
+  });
+
+  it('refuses a repeated id or email', async () => {
+    const twice = (header: keyof typeof ADA, value: string) => {
+      const headers = new Headers(ADA);
+      headers.append(header, value);
+      return headers;
+    };
+    expect(await me(ON, twice('Remote-Sub', 'someone-else'))).toEqual({ user: null });
+    expect(await me(ON, twice('Remote-Sub', ADA['Remote-Sub']))).toEqual({ user: null });
+    expect(await me(ON, twice('Remote-Email', 'eve@example.com'))).toEqual({
+      user: { name: 'Ada Lovelace', email: null },
+    });
+  });
+
+  it('reads a UTF-8 or Latin-1 name, commas included', async () => {
+    const bytes = String.fromCharCode(...new TextEncoder().encode('Lovelace, Zo\u00eb'));
+    for (const name of [bytes, 'Lovelace, Zo\u00eb']) {
+      expect(await me(ON, { ...ADA, 'Remote-Name': name })).toMatchObject({
+        user: { name: 'Lovelace, Zo\u00eb' },
+      });
+    }
+  });
+
+  it('stops the server on a header setting that is not a header name', () => {
+    expect(() => readConfig({ AUTH_HEADER_SUB: 'Remote-Sub: x' })).toThrow('AUTH_HEADER_SUB');
+  });
+});
+
 describe('share service', () => {
   it('stores, returns and revokes a trip', async () => {
     const { request, post, remove } = setUp();
