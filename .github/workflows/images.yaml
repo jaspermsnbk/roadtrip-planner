@@ -1,5 +1,6 @@
 # Builds the web, server and photon images for amd64 and arm64, each on its own kind of runner, and
-# publishes them to ghcr.io as :sha-<short commit>, and as :main from the main branch.
+# publishes them to ghcr.io as :sha-<short commit>, and as :main from the main branch. On main it then
+# releases (see .releaserc.json) and adds the version as an image tag.
 # Pull requests are built and not pushed.
 name: Images
 
@@ -107,3 +108,46 @@ jobs:
           for digest in *; do sources+=("$IMAGE@sha256:$digest"); done
           docker buildx imagetools create "${tags[@]}" "${sources[@]}"
           docker buildx imagetools inspect "$IMAGE:sha-${GITHUB_SHA::7}"
+
+  # Tags a release from the commit messages since the last tag, then gives this commit's images that
+  # version. Runs only once all the images are published.
+  release:
+    needs: manifest
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Release
+        id: release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          npx --yes
+          -p semantic-release@25.0.9
+          -p conventional-changelog-conventionalcommits@9.3.1
+          -p @semantic-release/exec@8.0.1
+          semantic-release
+      - if: steps.release.outputs.version
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - if: steps.release.outputs.version
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Tag the images with the version
+        if: steps.release.outputs.version
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          for image in web server photon; do
+            docker buildx imagetools create -t "$IMAGE_PREFIX-$image:$VERSION" "$IMAGE_PREFIX-$image:sha-${GITHUB_SHA::7}"
+          done
