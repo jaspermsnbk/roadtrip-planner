@@ -72,6 +72,14 @@ Behind a reverse proxy that signs people in (forward auth), the server can read 
 1. Nothing but the proxy can reach the server: publish no port of it, or of anything that forwards to it (the web container of `deploy/compose.yaml` does), and trust every container and pod that shares a network with the web app or the server: any of them can forge `Remote-Sub`.
 2. The proxy removes or overwrites any copy of these headers that the client sent, on every route to the server, also when it has no value of its own and on paths it lets through without sign-in. Traefik's `forwardAuth` does this for the headers in `authResponseHeaders`. Caddy's `copy_headers` did not from 2.10.0 to 2.11.1 ([CVE-2026-30851](https://github.com/caddyserver/caddy/security/advisories/GHSA-7r4p-vjf4-gxv4)): use 2.11.2 or later. With nginx, set each header with `proxy_set_header` from `auth_request_set`.
 
+### Trying it locally
+
+`deploy/compose.fake-auth.yaml` puts a fake proxy in front of the app, so that sign-in and account trips can be tried without a real one. It lets anyone be any user: use it on your own machine only.
+
+    docker compose -f deploy/compose.yaml -f deploy/compose.fake-auth.yaml up --build auth
+
+Open http://localhost:8080, and switch user or end the session at http://localhost:8082.
+
 ### tinyauth
 
 Checked against the source of [tinyauth](https://github.com/tinyauthapp/tinyauth) 5.2.0 (`internal/controller/proxy_controller.go`); not run against a live instance.
