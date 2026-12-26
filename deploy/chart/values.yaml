@@ -38,6 +38,9 @@ web:
     geocodingUrl: ""
     poiUrl: ""
     shareServerUrl: ""
+    # Where the app's sign-out link goes, with a proxy that signs people in; for tinyauth,
+    # https://auth.example.com/logout. Empty: no link.
+    signOutUrl: ""
 
   # The style served at deploy/map-style.json when pmtiles is enabled.
   mapStyle:
@@ -84,6 +87,14 @@ server:
   geocodingUrl: ""
   # Overpass is not self-hosted; the public server is for light use only.
   poiUrl: "https://overpass-api.de/api/interpreter"
+
+  # The headers in which an authenticating proxy says who is signed in (AUTH_HEADER_SUB, _NAME and
+  # _EMAIL). Off while sub is empty. Anyone who can set these headers can be any user: read
+  # "Signing in" in README.md first. With tinyauth: Remote-Sub, Remote-Name, Remote-Email.
+  authHeaders:
+    sub: "" # The stable user id, never a user name or email address
+    name: ""
+    email: ""
 
   # See projects/server/README.md for each setting.
   config:
@@ -284,8 +295,18 @@ ingress:
   #      - roadtrip.example.com
 
 # ---------------------------------------------------------------------------
-# NetworkPolicy (optional). Lets only web and server reach the backends. It does nothing unless the
-# cluster's network plugin enforces policies (flannel does not).
+# NetworkPolicy (optional). Lets only web reach the server, only web and server reach the backends,
+# and only webFrom reach web. It does nothing unless the cluster's network plugin enforces policies
+# (plain flannel does not).
 # ---------------------------------------------------------------------------
 networkPolicy:
   enabled: false
+  # Who may connect to the web pods: your ingress controller. A list of NetworkPolicy peers; setting
+  # it replaces the whole list. The default is the Traefik that k3s installs.
+  webFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: traefik
