@@ -118,4 +118,15 @@ for args, message in (
     result = helm(*args)
     assert result.returncode != 0 and message in result.stderr, result.stderr
 
+# Values without the new keys, as an upgrade with --reuse-values has them. Only install renders NOTES.
+for missing in ('server.authHeaders=null', 'web.config.signOutUrl=null'):
+    render('--set', missing)
+    result = subprocess.run(
+        ['helm', 'install', 'r', str(CHART), '--dry-run=client', '--set', missing],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+result = helm(*ON, '--set', 'networkPolicy.webFrom=null')
+assert result.returncode != 0 and 'networkPolicy.webFrom' in result.stderr, result.stderr
+
 print('chart policies and sign-in settings: ok')

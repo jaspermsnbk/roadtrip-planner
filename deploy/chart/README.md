@@ -87,7 +87,7 @@ networkPolicy:
           app.kubernetes.io/name: ingress-nginx
 ```
 
-An ingress controller on the host network connects from node addresses, which pod selectors do not match: list them as `ipBlock` peers instead.
+Pod selectors do not match an ingress controller on the host network: list the addresses it connects from as `ipBlock` peers instead. From another node these may be addresses of the network plugin, not the node's own.
 
 The policies do not stop someone who may `exec` into or port-forward to these pods, or create pods carrying the labels they allow. A pod's own node can always connect to it, so trust host-network pods too. Other NetworkPolicies that select these pods add to what is allowed.
 
@@ -100,7 +100,7 @@ kubectl -n roadtrip run probe --rm -it --restart=Never --image=busybox -- wget -
 
 ### Programs that are not browsers
 
-The chart makes no exception for the [public API](../../projects/server/README.md): `/server/` is behind the same sign-in as the app. So people opening a share or co-editing link must be able to sign in, and with only OAuth logins, scripts and other programs cannot use the API through the ingress. This is **not** so with local or LDAP users in tinyauth, which accepts their name and password as HTTP Basic auth.
+The chart makes no exception for the [public API](../../projects/server/README.md): `/server/` is behind the same sign-in as the app. So people opening a share or co-editing link must be able to sign in, and with only OAuth logins, scripts and other programs cannot use the API through the ingress. This is **not** so with local or LDAP users in tinyauth, which accepts their name and password as HTTP Basic auth (but refuses local users with TOTP). A request has one `Authorization` header, so such a program cannot also send the API's `Bearer` token: it cannot make the calls that need one, such as deleting a trip or share.
 
 If you add a route that skips sign-in, for the API or anything else, it must still remove the identity headers (in Traefik, a `headers` middleware that sets each in `customRequestHeaders` to `""`).
 
@@ -125,7 +125,7 @@ A whole continent needs far more than the defaults. The whole planet needs about
 
 ## Upgrades
 
-With `networkPolicy.enabled`, the web and server pods now have policies too: set `networkPolicy.webFrom` to your ingress controller unless it is k3s's Traefik.
+With `networkPolicy.enabled`, the web and server pods now have policies too: set `networkPolicy.webFrom` to whatever connects to the web pods, unless that is only k3s's Traefik. Anything else is cut off, including `NodePort` or `LoadBalancer` clients and in-cluster tunnel pods.
 
 Change the image tags, or the chart, and upgrade. `server`, `valhalla` and `photon` are replaced by stopping the old pod first, so each is briefly down. Back up the server volume before an upgrade.
 
