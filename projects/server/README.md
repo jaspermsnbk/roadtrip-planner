@@ -57,9 +57,11 @@ A service without a URL is off. Respect the terms of any public service you poin
 
 Behind a reverse proxy that signs people in (forward auth), the server can read who they are from the proxy's headers. It does no sign-in of its own, and it is off until `AUTH_HEADER_SUB` is set: identity headers are otherwise ignored. It only reports the user; it does not restrict any route.
 
-| Request       | Answer                                                                                                                          |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/me` | `{ "user": { "name", "email" } }`, each a string or `null`; `{ "user": null }` when the setting is off or no usable id arrives. |
+| Request       | Answer                                                                                                       |
+| ------------- | ------------------------------------------------------------------------------------------------------------ |
+| `GET /api/me` | `{ "user": { "id", "name", "email" } }`; `{ "user": null }` when the setting is off or no usable id arrives. |
+
+`id` is the SHA-256 of the proxy's user id, as base64url: the same for one person from visit to visit, so that the app can tell users apart, without sending the id itself. `name` and `email` are each a string or `null`.
 
 - The user id must be one that never changes and is never given to anyone else. Do not use a header holding an email, name or user name.
 - There is no user if the id is over 255 characters, is not printable ASCII, or holds a comma (which is also how a repeated header arrives). A repeated email is dropped; a repeated name cannot be told from a name with a comma, and is shown joined.
@@ -119,6 +121,14 @@ Also remove the `ports` of `web` (in an override file, `ports: !reset []`), and 
 
 - **Share links.** Under Share → "Share server (optional)", enter the server's address, or set `shareServerUrl` in the app's `config.json`. The app's origin must be in `CORS_ORIGINS`. The key that revokes a link is kept in the browser that made it; clearing site data loses it.
 - **Proxy.** In `config.json`, set `routingUrl` to `<server>/proxy/routing`, `geocodingUrl` to `<server>/proxy/geocoding` and `poiUrl` to `<server>/proxy/poi`.
+
+### In the web app
+
+The app asks `GET /api/me` of the server in `shareServerUrl` (`config.json`) and shows who is signed in. **The app and the server must share an origin** (as with `server` beside the app in `deploy/`): the server's CORS answers carry no credentials, so a server elsewhere cannot know the user, and the app does not ask it. A server the user chooses in the app is not asked either.
+
+- Set `signOutUrl` in `config.json` to show a "Sign out" link: your proxy's sign-out page (with tinyauth, `https://auth.example.com/logout`). Only an `http(s)` or relative address is taken. Signing out must end the session at the proxy.
+- When a request to the server is redirected, or refused with `401` or `403` by something other than this server, the app says the session has ended. "Sign in again" loads the page from the network (`?ngsw-bypass`), so **the proxy must ask for sign-in on the app's pages**, not only on `/server/`. A trip fragment in the address may be lost on the way through the sign-in page.
+- The installed app keeps working from its own copy while the session is over or the network is down. Its manifest is fetched with cookies, and a refused `config.json` or map style is answered from the copy kept. Do not protect the app with HTTP Basic auth alone: none of this was tried with it.
 
 ## Co-editing
 

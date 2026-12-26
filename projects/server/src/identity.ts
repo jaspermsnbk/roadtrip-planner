@@ -3,6 +3,13 @@
  * sign-in: it believes these headers, so only the proxy may be able to set them.
  */
 
+import { createHash } from 'node:crypto';
+
+/** An opaque, stable stand-in for a user's id: its SHA-256. */
+export function publicId(id: string): string {
+  return createHash('sha256').update(id).digest('base64url');
+}
+
 /** Names of the headers to read. An empty name is not read; without `sub` nothing is. */
 export interface AuthHeaders {
   readonly sub: string;
