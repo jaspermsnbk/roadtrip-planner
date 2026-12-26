@@ -219,6 +219,18 @@ export class AccountSync {
     return !!link && link.user === this.userId() && link.revision !== null;
   }
 
+  /**
+   * The revision of the account's copy of a trip as it is shown now, for a dialog to remember:
+   * `removeFromAccount` then removes that version or none.
+   */
+  revisionOf(tripId: string): string | undefined {
+    const link = this.state().links[tripId];
+    if (link && this.store.trips().some(({ id }) => id === tripId)) {
+      return link.user === this.userId() ? (link.revision ?? undefined) : undefined;
+    }
+    return this.trips()?.find(({ id }) => id === tripId)?.revision;
+  }
+
   /** True when the browser holds changes the account has not had. */
   async hasUnsent(tripId: string): Promise<boolean> {
     const link = this.state().links[tripId];
@@ -254,31 +266,29 @@ export class AccountSync {
   }
 
   /**
-   * Removes a trip from the account, and with it the link. The copy in this browser stays. Refuses
-   * if another device changed the account's copy since this one last had it.
+   * Removes a trip from the account, and with it the link. The copy in this browser stays. `seen`
+   * is the revision the user was looking at when asking (`revisionOf`): if the account's copy has
+   * changed since, on another device or by being brought in here, it is refused.
    */
-  removeFromAccount(tripId: string): Promise<void> {
+  removeFromAccount(tripId: string, seen = this.revisionOf(tripId)): Promise<void> {
     const user = this.userId();
     return this.exclusive(async () => {
       const link = this.stored().links[tripId];
       const mine = link?.user === user;
       const here = this.store.trips().some(({ id }) => id === tripId);
-      // A trip that is not in this browser is removed as the list showed it.
-      const revision =
-        mine && here ? link.revision : this.trips()?.find(({ id }) => id === tripId)?.revision;
-      if (!user || user !== this.userId() || !revision) {
+      if (!user || user !== this.userId() || (link && here && !mine) || !seen) {
         throw new AccountError('Sign in to the account that holds this trip to remove it.');
       }
       const response = await this.act(
         user,
-        `${PATH}/${encodeURIComponent(tripId)}?revision=${encodeURIComponent(revision)}`,
+        `${PATH}/${encodeURIComponent(tripId)}?revision=${encodeURIComponent(seen)}`,
         { method: 'DELETE' },
       );
       if (response.status === 409) {
         this.soon(0);
         throw new AccountError(
-          'The copy in your account was changed elsewhere, so nothing was removed. Try again ' +
-            'once you have seen the change.',
+          'The copy in your account has changed, perhaps on another device, so nothing was ' +
+            'removed or deleted. Check what is there now and try again.',
         );
       }
       // Already gone counts as removed.

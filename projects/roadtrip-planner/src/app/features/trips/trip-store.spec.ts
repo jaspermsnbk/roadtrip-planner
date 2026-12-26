@@ -528,6 +528,10 @@ describe('TripStore', () => {
     expect((await store.readTrip(id))?.name).toBe('Theirs');
     // A save that was waiting for the trip on screen still finds it.
     expect(store.isOpen(id)).toBe(true);
+    // Once another trip has been opened, the old id means only itself again.
+    await store.openTrip(id);
+    await store.openTrip('copy');
+    expect(store.isOpen(id)).toBe(false);
     const after = await reload();
     expect(
       after

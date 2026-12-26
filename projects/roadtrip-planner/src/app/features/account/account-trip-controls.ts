@@ -80,6 +80,7 @@ export class AccountTripControls {
   protected readonly saving = computed(() => this.account.status(this.trip().id));
   protected readonly unlinking = signal(false);
   protected readonly remove = signal(false);
+  private seenRevision: string | undefined;
 
   protected link(): Promise<void> {
     const { id, name } = this.trip();
@@ -98,15 +99,17 @@ export class AccountTripControls {
 
   protected startUnlink(): void {
     this.remove.set(false);
+    this.seenRevision = this.account.revisionOf(this.trip().id);
     this.unlinking.set(true);
   }
 
   protected unlink(): Promise<void> {
     const { id, name } = this.trip();
-    const remove = this.remove() && this.account.canRemove(id);
+    const remove = this.remove();
+    const seen = this.seenRevision;
     this.unlinking.set(false);
     return this.attempt(async () => {
-      if (remove) await this.account.removeFromAccount(id);
+      if (remove) await this.account.removeFromAccount(id, seen);
       else await this.account.unlink(id);
       return remove
         ? `${name} was removed from your account. It is still in this browser.`

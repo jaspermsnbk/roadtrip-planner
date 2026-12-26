@@ -115,4 +115,31 @@ describe('Renaming from the planner', () => {
     dialog.open(first, 'Alpha');
     await vi.waitFor(() => expect(input().value).toBe('Alpha'));
   });
+
+  it.each([
+    ['the trip on screen', true, ['Laptop plan', 'Theirs']],
+    ['the version it moved from', false, ['Mine', 'Laptop plan']],
+  ])('renames %s after a trip has moved to a new id', async (_, openedBefore, names) => {
+    const { store, fixture, input } = await setup();
+    const id = store.trip()!.id;
+    const dialog = fixture.debugElement.query((e) => e.name === 'app-rename-trip-dialog')
+      .componentInstance as RenameTripDialog;
+    const fork = () =>
+      store.forkTrip({ ...store.trip()!, name: 'Theirs' }, { id: 'copy', name: 'Mine' });
+    if (!openedBefore) await fork();
+    dialog.open(id, 'Untitled trip');
+    await vi.waitFor(() => expect(input().value).toBe('Untitled trip'));
+    if (openedBefore) await fork();
+    input().value = 'Laptop plan';
+    input().dispatchEvent(new Event('input'));
+    fixture.nativeElement
+      .querySelector('dialog form')!
+      .dispatchEvent(new Event('submit', { cancelable: true }));
+
+    await vi.waitFor(async () =>
+      expect([(await store.readTrip('copy'))?.name, (await store.readTrip(id))?.name]).toEqual(
+        names,
+      ),
+    );
+  });
 });

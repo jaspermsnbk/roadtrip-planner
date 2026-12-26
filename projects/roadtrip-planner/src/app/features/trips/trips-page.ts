@@ -203,6 +203,8 @@ export default class TripsPage {
 
   protected readonly removeToo = signal(false);
   protected readonly unsent = signal(false);
+  /** The account's copy as it was when the delete dialog opened. */
+  private seenRevision: string | undefined;
   protected readonly linked = computed(() => {
     const target = this.target();
     return !!target && this.account.status(target.id).state !== 'none';
@@ -271,6 +273,7 @@ export default class TripsPage {
     this.target.set(trip);
     this.removeToo.set(false);
     this.unsent.set(false);
+    this.seenRevision = this.account.revisionOf(trip.id);
     this.deleting.set(true);
     void this.account.hasUnsent(trip.id).then(
       (unsent) => this.target() === trip && this.unsent.set(unsent),
@@ -280,12 +283,14 @@ export default class TripsPage {
 
   protected delete(): Promise<void> {
     const trip = this.target();
-    const remove = this.removeToo() && this.removable();
+    // Ticked is asked for, even if it can no longer be done: then nothing is deleted.
+    const remove = this.removeToo();
+    const seen = this.seenRevision;
     this.deleting.set(false);
     if (!trip) return Promise.resolve();
     return this.attempt(async () => {
       // First, so that a refusal leaves the trip here too.
-      if (remove) await this.account.removeFromAccount(trip.id);
+      if (remove) await this.account.removeFromAccount(trip.id, seen);
       const ended = await this.account.delete(trip.id, () =>
         this.coEditing.deleteTrip(trip.id, trip.name),
       );

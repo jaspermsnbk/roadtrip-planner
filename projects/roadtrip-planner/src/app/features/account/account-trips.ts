@@ -70,11 +70,12 @@ export class AccountTrips {
   }
 
   protected delete(): Promise<void> {
+    // As the list showed it when the dialog opened.
     const trip = this.target();
     this.deleting.set(false);
     if (!trip) return Promise.resolve();
     return this.attempt(async () => {
-      await this.account.removeFromAccount(trip.id);
+      await this.account.removeFromAccount(trip.id, trip.revision);
       return `Deleted ${trip.name} from your account.`;
     });
   }

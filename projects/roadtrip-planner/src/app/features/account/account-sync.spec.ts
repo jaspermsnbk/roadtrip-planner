@@ -323,7 +323,7 @@ describe('AccountSync', () => {
     const id = await linked();
     const theirs = server.stored('ada', id)!;
     server.put('ada', { ...theirs, name: 'Changed' });
-    await expect(sync.removeFromAccount(id)).rejects.toThrow('changed elsewhere');
+    await expect(sync.removeFromAccount(id)).rejects.toThrow('nothing was removed');
     expect(server.of('ada').size).toBe(1);
 
     await sync.refresh();
@@ -456,5 +456,29 @@ describe('AccountSync', () => {
       vi.useRealTimers();
     }
     expect(sync.status(id).state).toBe('waiting');
+  });
+
+  it.each(['pulled here', 'not yet seen here', 'being pulled'])(
+    'removes no version of the account copy that a dialog did not show: %s',
+    async (when) => {
+      const id = await linked();
+      const seen = sync.revisionOf(id);
+      server.put('ada', { ...server.stored('ada', id)!, name: 'Other device' });
+      add('Ouray');
+      if (when === 'pulled here') await sync.refresh();
+      // Queued behind the pass that forks.
+      if (when === 'being pulled') void sync.refresh();
+      await expect(sync.removeFromAccount(id, seen)).rejects.toThrow('nothing was removed');
+      expect(server.stored('ada', id)?.name).toBe('Other device');
+    },
+  );
+
+  it('removes nothing while the server cannot be reached', async () => {
+    const id = await linked();
+    const seen = sync.revisionOf(id);
+    server.online = false;
+    await expect(sync.removeFromAccount(id, seen)).rejects.toThrow('could not be reached');
+    expect(server.of('ada').size).toBe(1);
+    expect(readAccountState(window).links[id]).toBeDefined();
   });
 });

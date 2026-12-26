@@ -90,7 +90,7 @@ export class TripStore {
   /** Stops following the open document, which may live on until it is saved. */
   private detach: (() => void) | null = null;
   private queue: Promise<unknown> = Promise.resolve();
-  /** Trips that `forkTrip` moved to another id while open. */
+  /** Trips that `forkTrip` moved to another id while open, until another trip is opened. */
   private readonly movedTo = new Map<string, string>();
 
   private readonly unsavedState = signal(false);
@@ -245,8 +245,8 @@ export class TripStore {
   }
 
   /**
-   * True when the open trip is `id`, or is what was on screen as `id` until `forkTrip` moved it. A
-   * save that waited must still reach it.
+   * True when the open trip is `id`, or is what was on screen as `id` until `forkTrip` moved it
+   * and has stayed open since. A save that waited must still reach it.
    */
   isOpen(id: string | undefined): boolean {
     for (let next = id; next; next = this.movedTo.get(next)) {
@@ -621,6 +621,7 @@ export class TripStore {
     this.detach = null;
     this.current = null;
     this.tripState.set(null);
+    this.movedTo.clear();
     await stored?.close(discard);
   }
 

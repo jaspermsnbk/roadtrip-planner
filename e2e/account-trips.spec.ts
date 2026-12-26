@@ -135,3 +135,40 @@ test('says what is removed where when unlinking and deleting', async ({ page }, 
   await expect(page.getByRole('button', { name: 'Save to account: Coast' })).toBeVisible();
   await expect(elsewhere).toHaveCount(0);
 });
+
+test('deletes no version of the account copy that the dialog did not show', async ({ page }, {
+  project,
+}) => {
+  const who = { name: `di-${project.name}-${Date.now()}` };
+  await deploy(page, who);
+  await page.goto('/trips');
+  await rename(page, 'Untitled trip', 'Lakes');
+  await page.getByRole('button', { name: 'Save to account: Lakes' }).click();
+  await expect(page.getByText('Saved to your account.')).toBeVisible();
+  await page.getByRole('button', { name: 'Delete Lakes', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Also delete it from your account').check();
+
+  // Another device changes the account's copy while the dialog is open.
+  const call = (path: string, init: RequestInit = {}) =>
+    fetch(`${server.address}/api/account/trips${path}`, {
+      ...init,
+      headers: { 'Remote-Sub': who.name, 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(10_000),
+    });
+  const { trips } = (await (await call('')).json()) as { trips: { id: string }[] };
+  const stored = (await (await call(`/${trips[0].id}`)).json()) as {
+    trip: object;
+    revision: string;
+  };
+  const changed = await call(`/${trips[0].id}`, {
+    method: 'PUT',
+    body: JSON.stringify({ ...stored, trip: { ...stored.trip, name: 'Lakes, longer' } }),
+  });
+  expect(changed.status).toBe(200);
+
+  await dialog.getByRole('button', { name: 'Delete trip' }).click();
+  await expect(page.getByRole('alert')).toContainText('nothing was removed or deleted');
+  await expect(page.getByRole('list', { name: 'Saved trips' })).toContainText('Lakes');
+  expect((await call(`/${trips[0].id}`)).status).toBe(200);
+});
