@@ -12,5 +12,5 @@ A page where a signed-in user sees who they are, switches to another account and
 - Another device still linked to a deleted trip must not upload it again without asking.
 - The account bar's name and sign-out link move to this page; the expired-session message stays on every page.
 - New server routes touch only the caller's data, refuse other origins and are rate limited (as in T33). Add them to `projects/server/README.md`.
-- Out of scope: creating or editing logins, linking two logins to one account.
+- Out of scope: creating or editing logins. Merging two logins into one account is T39.
 - Tests: no server, signed out, signed in, expired; export then import; delete all leaves another user's data alone; a second device after deletion; cross-origin delete refused.

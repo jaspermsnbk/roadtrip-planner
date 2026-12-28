@@ -42,10 +42,10 @@ Tickets are mirrored to GitHub issues: after adding a ticket or changing a statu
 | T23 | PWA and offline follow-ups | F18 | T12 | todo |
 | T24 | Co-editing follow-ups | F11 | T16 | todo |
 | T25 | Choosing a vehicle changes the shared fuel estimate | F7, F11 | T14, T16 | todo |
-| T26 | Container images and CI | F20 | T13 | in progress |
-| T27 | Helm chart templates | F20 | T13 | in progress |
-| T28 | Argo CD application and first deploy | F20 | T26, T27 | todo |
-| T29 | Self-hosted map region | F20 | T28 | todo |
+| T26 | Container images and CI | F20 | T13 | done |
+| T27 | Helm chart templates | F20 | T13 | done |
+| T28 | Argo CD application and first deploy | F20 | T26, T27 | done |
+| T29 | Self-hosted map region | F20 | T28 | done |
 | T30 | Backups and operations | F20 | T28 | todo |
 
 Not ticketed: F13 (cut), F15 (cut), F17 (parked).
@@ -57,4 +57,5 @@ Not ticketed: F13 (cut), F15 (cut), F17 (parked).
 | T36 | Helm chart: protect the identity headers | F19, F20 | T27, T32 | done |
 | T37 | Show routing coverage on the map | F20 | T31 | todo |
 | T38 | Account page | F19 | T34, T35 | todo |
-| T39 | Sign in with Google or a passkey, allowed people only | F19, F20 | T32, T36 | todo |
+| T39 | Sign in with Google or a passkey, and merge duplicate accounts | F19, F20 | T38, T40 | todo |
+| T40 | Turn accounts on in production | F19, F20 | T28, T35, T36 | todo |
