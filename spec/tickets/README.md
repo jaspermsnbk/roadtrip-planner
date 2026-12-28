@@ -55,6 +55,7 @@ Not ticketed: F13 (cut), F15 (cut), F17 (parked).
 | T34 | Web app: signed-in user | F19 | T32 | done |
 | T35 | Web app: trips linked to your account | F19 | T33, T34 | done |
 | T36 | Helm chart: protect the identity headers | F19, F20 | T27, T32 | done |
+| T37 | Keep vehicles in your account | F7, F19 | T33, T35 | todo |
 | T37 | Show routing coverage on the map | F20 | T31 | todo |
 | T38 | Account page | F19 | T34, T35 | todo |
 | T39 | Sign in with Google or a passkey, and merge duplicate accounts | F19, F20 | T38, T40 | todo |
