@@ -31,7 +31,8 @@ export const CHECK_MS = 60_000;
 /** Longer than `Session.fetch` allows by itself: a large trip on a slow connection needs it. */
 const TRANSFER_MS = 60_000;
 const LOCK = 'roadtrip:account-sync';
-const PATH = '/api/account/trips';
+const ACCOUNT_PATH = '/api/account';
+const PATH = `${ACCOUNT_PATH}/trips`;
 const USER_HEADER = 'X-Roadtrip-User';
 
 /** A trip in the signed-in user's account. */
@@ -41,6 +42,19 @@ export interface AccountTrip {
   readonly updatedAt: string;
   readonly stopCount: number;
   readonly revision: string;
+}
+
+/** Storage the account's trips take, and the most they may. */
+export interface AccountUsage {
+  readonly usedBytes: number;
+  readonly maxBytes: number;
+}
+
+interface Listing {
+  readonly user: string;
+  readonly trips: readonly AccountTrip[];
+  /** Null from a server that does not say. */
+  readonly usage: AccountUsage | null;
 }
 
 /**
@@ -97,13 +111,18 @@ export class AccountSync {
   private readonly state = signal<AccountState>(readAccountState(this.window));
   private readonly problems = signal<Readonly<Record<string, Problem>>>({});
   private readonly offline = signal(false);
-  private readonly listing = signal<{ user: string; trips: readonly AccountTrip[] } | null>(null);
+  private readonly listing = signal<Listing | null>(null);
   private readonly userId = computed(() => this.session.user()?.id ?? null);
 
   /** The signed-in user's account, or null while it is not known. */
   readonly trips = computed(() => {
     const listing = this.listing();
     return listing && listing.user === this.userId() ? listing.trips : null;
+  });
+  /** Null while not known. */
+  readonly usage = computed(() => {
+    const listing = this.listing();
+    return listing && listing.user === this.userId() ? listing.usage : null;
   });
   /** Account trips that are not saved in this browser. */
   readonly elsewhere = computed(() => {
@@ -301,6 +320,56 @@ export class AccountSync {
     });
   }
 
+  /** All the account's trips, as a file that can be imported. */
+  async download(): Promise<string> {
+    const user = this.userId();
+    if (!user) throw new AccountError('Sign in to download your trips.');
+    const response = await this.act(user, `${ACCOUNT_PATH}/export`);
+    if (!response.ok) throw await refusal(response);
+    const content = await response.text().catch(() => null);
+    if (content === null) throw new AccountError('The download was cut off. Try again.');
+    return content;
+  }
+
+  /**
+   * Deletes everything the server holds for the signed-in user. Trips in this browser stay, no
+   * longer linked.
+   */
+  removeAll(): Promise<void> {
+    return this.asUser(async (user) => {
+      let response: Response;
+      try {
+        response = await this.send(user, ACCOUNT_PATH, { method: 'DELETE' });
+      } catch (error) {
+        if (!(error instanceof Halt)) throw error;
+        throw new AccountError(
+          error.offline
+            ? // The request may have got there: only the answer says.
+              'Your account could not be reached, so it is not known whether anything was ' +
+                'deleted. Check the list and try again.'
+            : 'You are no longer signed in as before. Nothing was changed.',
+        );
+      }
+      if (!response.ok) throw await refusal(response);
+      const state = this.stored();
+      this.write({
+        links: Object.fromEntries(
+          Object.entries(state.links).filter(([, link]) => link.user !== user),
+        ),
+        notices: state.notices.filter((notice) => notice.user !== user),
+      });
+      this.problems.set({});
+      this.listing.update(
+        (listing) =>
+          listing && {
+            ...listing,
+            trips: [],
+            usage: listing.usage && { ...listing.usage, usedBytes: 0 },
+          },
+      );
+    });
+  }
+
   /** Saves an account trip in this browser, linked, and opens it. */
   addToDevice(tripId: string): Promise<void> {
     return this.asUser(async (user) => {
@@ -460,10 +529,19 @@ export class AccountSync {
   private async list(user: string): Promise<readonly AccountTrip[]> {
     const response = await this.send(user, PATH);
     if (!response.ok) throw halt(response);
-    const body = (await response.json().catch(() => null)) as { trips?: unknown } | null;
+    const body = (await response.json().catch(() => null)) as {
+      trips?: unknown;
+      usedBytes?: unknown;
+      maxBytes?: unknown;
+    } | null;
     if (!Array.isArray(body?.trips)) throw new Halt(true);
     const trips = body.trips as AccountTrip[];
-    this.listing.set({ user, trips });
+    const { usedBytes, maxBytes } = body;
+    const usage =
+      typeof usedBytes === 'number' && typeof maxBytes === 'number'
+        ? { usedBytes, maxBytes }
+        : null;
+    this.listing.set({ user, trips, usage });
     return trips;
   }
 
@@ -498,6 +576,9 @@ export class AccountSync {
     const hash = contentHash(content);
 
     if (!remote && link.revision === null) {
+      // Sent with no answer heard: it may have arrived and been deleted on another device since.
+      // Sending it again would bring it back, so the user is asked to.
+      if (link.sent !== null) return this.unconfirmed(user, tripId, trip.name);
       return this.save(user, tripId, link, content, hash, again);
     }
     if (remote && remote.revision === link.revision) {
@@ -587,11 +668,22 @@ export class AccountSync {
     // Recorded before sending, to recognize it should the answer be lost. Without a record,
     // nothing is sent.
     if (!this.updateLink(tripId, { ...link, sent: hash })) return;
-    const response = await this.send(user, `${PATH}/${encodeURIComponent(tripId)}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: `{"trip":${content},"revision":${JSON.stringify(link.revision)}}`,
-    });
+    let response: Response;
+    try {
+      response = await this.send(user, `${PATH}/${encodeURIComponent(tripId)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: `{"trip":${content},"revision":${JSON.stringify(link.revision)}}`,
+      });
+    } catch (error) {
+      // Turned away by sign-in, so it did not arrive.
+      if (error instanceof Halt && !error.offline) this.updateLink(tripId, link);
+      throw error;
+    }
+    // Refused, so nothing was stored. A gateway's error does not say.
+    if (!response.ok && (response.status < 500 || response.status === 507)) {
+      this.updateLink(tripId, link);
+    }
     if (response.ok) {
       const { revision } = (await response.json().catch(() => ({}))) as { revision?: unknown };
       if (typeof revision !== 'string') throw new Halt(true);
@@ -615,6 +707,16 @@ export class AccountSync {
       // Only a change to the trip can help these.
       ...([400, 413].includes(response.status) ? { refused: hash } : {}),
     });
+  }
+
+  private unconfirmed(user: string, tripId: string, name: string): void {
+    if (!this.linkedTo(tripId, user)) return;
+    this.forget(tripId);
+    this.note(
+      user,
+      `It is not known whether ${quoted(name)} reached your account, or was deleted there ` +
+        'since, so it is no longer being saved. To send it, choose “Save to account” under Trips.',
+    );
   }
 
   private removed(user: string, tripId: string, name: string): void {

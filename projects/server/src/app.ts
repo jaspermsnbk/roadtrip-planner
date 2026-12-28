@@ -154,6 +154,7 @@ export function createApp({
     store,
     limits: { reads, writes: limit(config.rateLimits.write) },
     body: smallBody,
+    now,
   });
 
   // Public API (F6).

@@ -90,7 +90,7 @@ Short, revocable share links, editing a trip together, a public API and a cachin
 
 ## Signing in
 
-The app has no accounts of its own. Behind an authenticating proxy (forward auth), the server can tell the app who is signed in: see [Signed-in user](projects/server/README.md#signed-in-user). The app then shows the name, and a "Sign out" link to `signOutUrl` from `config.json` (none by default, and then no link is shown). It asks the server at `shareServerUrl`, only when that is on the app's own origin.
+The app has no accounts of its own. Behind an authenticating proxy (forward auth), the server can tell the app who is signed in: see [Signed-in user](projects/server/README.md#signed-in-user). The app then has an account page with the name, the account's data, and a "Sign out" link to `signOutUrl` from `config.json` (none by default, and then no link is shown). It asks the server at `shareServerUrl`, only when that is on the app's own origin.
 
 ## Editing together
 

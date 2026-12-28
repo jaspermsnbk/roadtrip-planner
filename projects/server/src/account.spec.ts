@@ -2,7 +2,13 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { createStop, createTrip, encodeShareTrip, type Trip } from '@roadtrip/core';
+import {
+  createStop,
+  createTrip,
+  encodeShareTrip,
+  parseBackupFile,
+  type Trip,
+} from '@roadtrip/core';
 import * as Y from 'yjs';
 import * as tripDoc from '../../roadtrip-planner/src/app/features/trips/trip-doc';
 import { createApp } from './app';
@@ -62,6 +68,94 @@ function setUp(env: Record<string, string> = {}, path = ':memory:') {
 
 const code = async (response: Response) =>
   [response.status, ((await response.json()) as { error: { code: string } }).error.code] as const;
+
+describe('account data', () => {
+  const OTHER = { Origin: 'http://evil.test' };
+
+  it('says how much storage the trips take', async () => {
+    const { call, save } = setUp({ MAX_USER_STORAGE_BYTES: '5000' });
+    await save('ada', trip());
+    await save('ben', trip('trip-2'));
+    const body = await (await call('ada', 'GET', '/api/account/trips')).json();
+    expect(body).toMatchObject({ usedBytes: size(trip()), maxBytes: 5000 });
+  });
+
+  it('gives all of a user’s trips as a file that can be imported', async () => {
+    const { call, save } = setUp();
+    await save('ada', trip());
+    await save('ada', trip('trip-2', 'Utah'));
+    await save('ben', trip('trip-3', 'Coast'));
+    const response = await call('ada', 'GET', '/api/account/export');
+    expect(response.status).toBe(200);
+    expect(parseBackupFile(await response.text())).toEqual([trip(), trip('trip-2', 'Utah')]);
+
+    expect(await code(await call(null, 'GET', '/api/account/export'))).toEqual([401, 'signed-out']);
+    expect(await code(await call('ada', 'GET', '/api/account/export', undefined, OTHER))).toEqual([
+      403,
+      'origin-not-allowed',
+    ]);
+  });
+
+  it('deletes all of one user’s data and nothing of another’s', async () => {
+    const { store, call, save, list } = setUp({ MAX_USER_STORAGE_BYTES: String(size(trip())) });
+    await save('ada', trip());
+    await save('ben', trip());
+    const data = await encodeShareTrip(trip());
+    const post = async (who: Who, url: string, body: unknown) =>
+      (await (await call(who, 'POST', url, body)).json()) as { id: string; token: string };
+    const share = await post('ada', '/api/shares', { data });
+    const theirs = await post('ben', '/api/shares', { data });
+    const api = await post('ada', '/api/v1/trips', { stops: [DENVER] });
+    const doc = new Y.Doc();
+    tripDoc.writeTrip(doc, trip());
+    const update = Buffer.from(Y.encodeStateAsUpdate(doc)).toString('base64');
+    const room = (await (
+      await call('ada', 'POST', '/api/rooms', { name: 'Ada', update })
+    ).json()) as { id: string; key: string; owner: string };
+
+    expect((await call('ada', 'DELETE', '/api/account')).status).toBe(204);
+    expect(await list('ada')).toEqual([]);
+    expect(await list('ben')).toHaveLength(1);
+    const owners = (table: string) =>
+      (store as unknown as { db: DatabaseSync }).db
+        .prepare(`SELECT user_id FROM ${table} ORDER BY user_id`)
+        .all()
+        .map((row) => row['user_id']);
+    expect(owners('items')).toEqual([null, null, 'ben']);
+    expect(owners('rooms')).toEqual([null]);
+    // Both keep working for whoever has the token or key.
+    expect((await call(null, 'GET', `/api/shares/${share.id}`)).status).toBe(200);
+    expect((await call(null, 'GET', `/api/shares/${theirs.id}`)).status).toBe(200);
+    expect((await call(null, 'GET', `/api/v1/trips/${api.id}`)).status).toBe(200);
+    expect(store.checkRoomKey(room.id, room.key)).toBe(1);
+    // The space is free again.
+    expect((await save('ada', trip())).status).toBe(201);
+    // Again, with nothing there, is no error.
+    await call('ada', 'DELETE', '/api/account');
+    expect((await call('ada', 'DELETE', '/api/account')).status).toBe(204);
+  });
+
+  it('refuses to delete for another origin, nobody or someone else', async () => {
+    const { call, save, list } = setUp();
+    await save('ada', trip());
+    const remove = async (who: Who, headers: Record<string, string> = {}) =>
+      code(await call(who, 'DELETE', '/api/account', undefined, headers));
+    expect(await remove('ada', OTHER)).toEqual([403, 'origin-not-allowed']);
+    expect(await remove(null)).toEqual([401, 'signed-out']);
+    expect(await remove('ada', { 'X-Roadtrip-User': publicId('ben') })).toEqual([
+      409,
+      'user-changed',
+    ]);
+    expect(await list('ada')).toHaveLength(1);
+  });
+
+  it('limits how often', async () => {
+    const { call } = setUp({ RATE_LIMIT_WRITE: '2' });
+    await call('ada', 'DELETE', '/api/account');
+    await call('ada', 'DELETE', '/api/account');
+    expect((await call('ada', 'DELETE', '/api/account')).status).toBe(429);
+  });
+});
 
 describe('account trips', () => {
   it('saves, lists, returns, updates and deletes a trip', async () => {

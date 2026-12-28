@@ -3,9 +3,11 @@ import {
   TripDataError,
   createStop,
   createTrip,
+  parseBackupFile,
   parseTrip,
   parseTripFile,
   serializeTripFile,
+  serializeTripsFile,
 } from '@roadtrip/core';
 
 const trip = createTrip({
@@ -101,5 +103,22 @@ describe('trip file', () => {
       createStop({ name: 'A', location: { lng: 0, lat: 0 } }),
     );
     expect(parseTripFile(serializeTripFile({ ...trip, stops }, now)).stops).toHaveLength(2000);
+  });
+});
+
+describe('a file of several trips', () => {
+  const other = { ...trip, id: 'other', name: 'Coast' };
+
+  it('round-trips, and also reads the file of one trip', () => {
+    expect(parseBackupFile(serializeTripsFile([trip, other], now))).toEqual([trip, other]);
+    expect(parseBackupFile(serializeTripFile(trip, now))).toEqual([trip]);
+    expect(parseBackupFile(serializeTripsFile([], now))).toEqual([]);
+  });
+
+  it('is refused whole when one trip in it is not valid', () => {
+    const file = JSON.parse(serializeTripsFile([trip, other], now));
+    file.trips[1] = { name: 'broken' };
+    expect(() => parseBackupFile(JSON.stringify(file))).toThrow(TripDataError);
+    expect(() => parseBackupFile(JSON.stringify({ ...file, version: 2 }))).toThrow('not supported');
   });
 });

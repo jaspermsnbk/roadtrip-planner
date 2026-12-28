@@ -172,3 +172,59 @@ test('deletes no version of the account copy that the dialog did not show', asyn
   await expect(page.getByRole('list', { name: 'Saved trips' })).toContainText('Lakes');
   expect((await call(`/${trips[0].id}`)).status).toBe(200);
 });
+
+test('manages account data: lists, downloads, imports again and deletes', async ({
+  page,
+  browser,
+}, { project }) => {
+  test.slow();
+  const who = { name: `di-${project.name}-${Date.now()}` };
+  await deploy(page, who);
+  await page.goto('/trips');
+  await rename(page, 'Untitled trip', 'Lakes');
+  await page.getByRole('button', { name: 'Save to account: Lakes' }).click();
+  await expect(page.getByText('Saved to your account.')).toBeVisible();
+  const phone = { ...who };
+  const { context, other } = await device(browser, page, phone);
+  await other.getByRole('button', { name: 'Add to this browser: Lakes' }).click();
+  await expect(other.getByText('Saved to your account.')).toBeVisible();
+
+  await page.getByRole('link', { name: 'Account', exact: true }).click();
+  const list = page.getByRole('list', { name: 'Trips in your account' });
+  await expect(list.getByRole('heading', { name: 'Lakes' })).toBeVisible();
+  await expect(page.getByText(/Storage used: 1 kB of 10\.0 MB/)).toBeVisible();
+  await expectNoAxeViolations(page);
+  await fits(page);
+
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download all trips' }).click();
+  const file = await (await download).path();
+
+  await page.getByRole('button', { name: 'Delete Lakes from your account' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('“Lakes” will be deleted from your account.');
+  await expect(dialog).toContainText('The copy in this browser stays');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+
+  await page.getByRole('button', { name: 'Delete all account data' }).click();
+  await expect(dialog).toContainText('Lakes');
+  await expect(dialog).toContainText('keep working for anyone with their token or key');
+  await expect(dialog).toContainText('is not deleted');
+  await expectNoAxeViolations(page);
+  await fits(page);
+  await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(page.getByText('Deleted all your account data.')).toBeVisible();
+  await expect(page.getByText('There are no trips in your account.')).toBeVisible();
+
+  // The second device keeps its copy and does not put it back.
+  await other.reload();
+  await expect(other.getByText('was removed from your account elsewhere')).toBeVisible();
+  await expect(other.getByRole('button', { name: 'Save to account: Lakes' })).toBeVisible();
+  await context.close();
+
+  await page.getByRole('link', { name: 'Trips' }).click();
+  await expect(page.getByRole('button', { name: 'Save to account: Lakes' })).toBeVisible();
+  await page.getByLabel('Import a trip file').setInputFiles(file);
+  await expect(page.getByText('Imported Lakes.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Lakes (2)', level: 2 })).toBeVisible();
+});
