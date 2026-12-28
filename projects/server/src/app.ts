@@ -37,13 +37,17 @@ export function createApp({
   const app = new Hono();
   const planner = new Planner(config, upstream);
 
+  /** Who is asking, as far as limits go. */
+  const client = (context: Context): string => {
+    const forwarded = config.trustProxy
+      ? context.req.header('X-Forwarded-For')?.split(',').at(-1)?.trim()
+      : undefined;
+    return clientKey(forwarded || remoteAddress(context) || 'unknown');
+  };
   const limit = (perMinute: number): MiddlewareHandler => {
     const limiter = new RateLimiter(perMinute, () => now().getTime());
     return async (context, next) => {
-      const forwarded = config.trustProxy
-        ? context.req.header('X-Forwarded-For')?.split(',').at(-1)?.trim()
-        : undefined;
-      const wait = limiter.take(clientKey(forwarded || remoteAddress(context) || 'unknown'));
+      const wait = limiter.take(client(context));
       if (wait) throw new ApiError(429, 'rate-limited', 'Too many requests.', wait);
       await next();
     };
@@ -138,6 +142,7 @@ export function createApp({
     guard,
     now,
     owner,
+    client,
     maxRoomBytes: config.maxRoomBytes,
     limits: { create: writes, end: writes, sync: limit(config.rateLimits.sync) },
     body: bodyLimit({

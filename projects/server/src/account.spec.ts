@@ -30,7 +30,10 @@ function setUp(env: Record<string, string> = {}, path = ':memory:') {
     config,
     store,
     upstream: new Upstream('test'),
-    guard: { check: async () => undefined } as unknown as MergeGuard,
+    guard: {
+      turn: (_: string, work: (trial: () => Promise<void>) => unknown) =>
+        work(async () => undefined),
+    } as unknown as MergeGuard,
     remoteAddress: () => '203.0.113.7',
     now: () => new Date(NOW),
   });
