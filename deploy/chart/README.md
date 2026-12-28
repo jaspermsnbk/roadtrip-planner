@@ -21,6 +21,10 @@ Valhalla builds its tiles and Photon downloads its database when their volumes a
 
 If Valhalla is stopped in the middle of its first build, it may start on the partial tiles afterwards. Delete its volume and let it start again.
 
+With `valhalla.prebuilt`, the web pod also serves the outline of the covered area that
+[`build-maps.sh`](../maps/README.md#coverage-outline) publishes, and the app draws it on the map.
+Tiles built in the cluster from `valhalla.tileUrls` have no outline.
+
 ## Exposing it
 
 The server does no sign-in of its own, and stored trips never expire: limit who can reach the ingress, for example with [sign-in at the proxy](#signing-in). See [Exposing it](../../projects/server/README.md#exposing-it). Serve it over HTTPS, at the root of its host; browsers install a web app only that way.

@@ -1,10 +1,10 @@
 # Map builds
 
 `build-maps.sh` builds the Valhalla routing tiles on a machine with more memory than the cluster's
-nodes, then copies them into the cluster. Photon downloads its own ready-made database, and the chart
+nodes, then copies them into the cluster, with an outline of the area they cover. Photon downloads its own ready-made database, and the chart
 cuts the basemap, so neither is built here.
 
-It needs Docker, curl, flock and, to publish, kubectl.
+It needs Docker, curl, flock, jq (for the coverage outline) and, to publish, kubectl.
 
 ```bash
 cp deploy/maps/maps.env.example deploy/maps/maps.env   # then edit it
@@ -39,6 +39,23 @@ in `maps.env`.
 
 An update needs room in the volume for the old and new tiles at once. Routing is briefly down while
 the pod restarts.
+
+## Coverage outline
+
+The app draws the area routing covers on the planner's map. Each build writes
+`MAPS_DIR/current/coverage.geojson`: one feature per entry in `REGIONS`, from Geofabrik's
+[`index-v1.json`](https://download.geofabrik.de/index-v1.json). These are the simplified outlines
+of the extracts, not official borders.
+
+For a local `.pbf` entry, put its outline beside it before the build, as a GeoJSON polygon in a
+file of the same name (`home.geojson` or `home.osm.geojson` for `home.osm.pbf`). If any entry has
+no outline, there is no file and the app shows none, so that the map never understates the area.
+
+Publishing puts the file in the `<release>-roadtrip-planner-coverage` ConfigMap, after the Valhalla
+pod runs the new tiles; the web pod serves it at `coverage/coverage.geojson` (the app's
+`coverageUrl`). If the tiles cannot be published, the old outline stays. An outline that could not be
+fetched or published is tried again on the next run; with a chart from before this feature it waits
+for the upgrade. It reaches the web pod within a few minutes, without a restart.
 
 ## Regions
 

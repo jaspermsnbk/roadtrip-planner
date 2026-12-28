@@ -106,7 +106,7 @@ With a share server set (Share → "Share server (optional)", or `shareServerUrl
 
 ## Routing and place search
 
-Both service URLs are set in `config.json` (`routingUrl`, `geocodingUrl`).
+Both service URLs are set in `config.json` (`routingUrl`, `geocodingUrl`). The optional `coverageUrl` is a GeoJSON file of polygons outlining where routing works, drawn on the planner's map ([map builds](deploy/maps/README.md#coverage-outline) publish one).
 
 **Routing (Valhalla).** The default is `http://localhost:8002`. For development, run your own with a regional extract, for example:
 
