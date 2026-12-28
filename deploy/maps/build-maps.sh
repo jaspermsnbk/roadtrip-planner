@@ -159,7 +159,7 @@ build() {
     mv "$downloads/${pbfs[0]}" "$work/region.osm.pbf"
   else
     step "2/4 merging ${#pbfs[@]} extracts"
-    quietly docker run --rm -v "$downloads:/in:ro" -v "$work:/out" debian:trixie-slim sh -c '
+    quietly docker run --rm --network host -v "$downloads:/in:ro" -v "$work:/out" debian:trixie-slim sh -c '
       set -e
       apt-get update -qq
       apt-get install -qq -y --no-install-recommends osmium-tool >/dev/null
@@ -168,7 +168,7 @@ build() {
   fi
 
   step "3/4 building tiles from $(size "$work/region.osm.pbf") (threads: $BUILD_THREADS, memory cap: $BUILD_MEMORY)"
-  quietly docker run --rm --user "$(id -u):$(id -g)" \
+  quietly docker run --rm --network host --user "$(id -u):$(id -g)" \
     --memory "$BUILD_MEMORY" \
     -e server_threads="$BUILD_THREADS" -e serve_tiles=False -e tile_urls= \
     -e build_admins=True -e build_time_zones=True -e build_elevation=False \
