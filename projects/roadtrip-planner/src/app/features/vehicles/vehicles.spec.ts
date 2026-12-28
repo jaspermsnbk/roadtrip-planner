@@ -2,6 +2,7 @@ import type { Provider } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { ROUTING_PROVIDER } from '../../providers/routing.provider';
 import { DENVER, MOAB, VEGAS, setUp } from '../route-builder/test-setup.spec-helper';
+import { TripStore } from '../trips/trip-store';
 import { VehiclePanel } from './vehicle-panel';
 import { VEHICLES_KEY, VehicleStore } from './vehicle-store';
 
@@ -40,7 +41,10 @@ describe('vehicles', () => {
     return { ...context, fixture, host, text, press, type, add };
   }
 
-  afterEach(() => document.body.replaceChildren());
+  afterEach(() => {
+    document.body.replaceChildren();
+    vi.unstubAllGlobals();
+  });
 
   it('saves several vehicles, remembers them and applies the chosen mpg to costs', async () => {
     const { store, host, text, add, press, fixture } = await render();
@@ -69,6 +73,30 @@ describe('vehicles', () => {
     expect(TestBed.inject(VehicleStore).selected()).toBeNull();
     expect(text()).toContain('Choose a vehicle');
     expect(document.activeElement!.textContent!.trim()).toBe('Add vehicle');
+  });
+
+  it('leaves a shared trip’s mpg alone until asked to change it', async () => {
+    vi.stubGlobal('fetch', async () => new Response(null, { status: 204 }));
+    const { store, host, text, add, press, fixture } = await render(() => {
+      const link = { server: 'https://share.example', room: 'r'.repeat(22), key: 'k'.repeat(43) };
+      const id = TestBed.inject(TripStore).trip()!.id;
+      localStorage.setItem('roadtrip:rooms', JSON.stringify({ [id]: link }));
+    });
+
+    await add('Wagon', '30', '12');
+    await add('Van', '18', '25');
+    expect(store.trip()!.settings.mpg).toBe(25);
+
+    const select = host.querySelector('select')!;
+    select.value = [...select.options].find((o) => o.label === 'Wagon')!.value;
+    select.dispatchEvent(new Event('change'));
+    await fixture.whenStable();
+    expect(store.trip()!.settings.mpg).toBe(25);
+    expect(text()).toContain('changes the estimate for everyone editing');
+
+    await press('Use 30 mpg for costs');
+    expect(store.trip()!.settings.mpg).toBe(30);
+    expect(text()).not.toContain('everyone editing');
   });
 
   it('rejects a vehicle with missing or impossible values', async () => {
