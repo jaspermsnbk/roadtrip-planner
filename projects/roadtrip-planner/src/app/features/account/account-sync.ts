@@ -30,6 +30,8 @@ import { Session, SignInRequiredError } from './session';
 /** Edits are gathered this long before being sent: the server takes 20 writes a minute. */
 export const SAVE_DELAY_MS = 5_000;
 export const CHECK_MS = 60_000;
+/** Trip bodies fetched in one pass. */
+const PULL_PER_PASS = 20;
 /** Longer than `Session.fetch` allows by itself: a large trip on a slow connection needs it. */
 const TRANSFER_MS = 60_000;
 const LOCK = 'roadtrip:account-sync';
@@ -125,6 +127,8 @@ export class AccountSync {
   private known: ReadonlySet<string> | null = null;
   /** Those of them with nothing in them: the first trip of a new browser, until it is used. */
   private empty: ReadonlySet<string> = new Set();
+  /** Trips made before the signed-in user was known. */
+  private readonly waiting = new Set<string>();
   private readonly loaded = signal(false);
 
   /** The signed-in user's account, or null while it is not known. */
@@ -538,15 +542,25 @@ export class AccountSync {
     this.known = new Set(trips.map(({ id }) => id));
     this.empty = new Set(trips.filter(({ stopCount }) => stopCount === 0).map(({ id }) => id));
     const user = this.userId();
-    if (!user) return;
+    const fresh = (id: string, stopCount: number) =>
+      (!!known && !known.has(id)) || (stopCount > 0 && empty.has(id));
+    if (!user) {
+      // Who is signed in is not known yet, or the server cannot be reached: what is made now is
+      // saved once it is, not asked about.
+      if (this.session.status() === 'unknown') {
+        for (const { id, stopCount } of trips) if (fresh(id, stopCount)) this.waiting.add(id);
+      }
+      return;
+    }
     const state = this.stored();
     let links = state.links;
     for (const { id, stopCount } of trips) {
       // Joined from a share link or room: they keep their own access.
       if (links[id] || this.coEditing?.roleIn(id)) continue;
-      if (!(known && !known.has(id)) && !(stopCount > 0 && empty.has(id))) continue;
+      if (!fresh(id, stopCount) && !this.waiting.has(id)) continue;
       links = { ...links, [id]: { user, revision: null, base: null, at: null, sent: null } };
     }
+    this.waiting.clear();
     if (links !== state.links && this.write({ ...state, links })) this.soon(0);
   }
 
@@ -621,7 +635,7 @@ export class AccountSync {
           this.problem(tripId, { state: 'failed', message: describeProblem(error) });
         }
       }
-      await this.pull(user, trips);
+      if (await this.pull(user, trips)) next = 0;
     } catch (error) {
       if (error instanceof Halt) {
         this.offline.set(error.offline);
@@ -637,9 +651,12 @@ export class AccountSync {
 
   /**
    * Brings in the account's trips that this browser does not have, one at a time once the list is
-   * known, so that a large account does not hold up what is already here.
+   * known, so that a large account does not hold up what is already here. True when some are left
+   * for the next pass.
    */
-  private async pull(user: string, trips: readonly AccountTrip[]): Promise<void> {
+  private async pull(user: string, trips: readonly AccountTrip[]): Promise<boolean> {
+    this.pruneOff(user, trips);
+    let fetched = 0;
     for (const { id: tripId } of trips) {
       this.check(user);
       const state = this.stored();
@@ -654,6 +671,8 @@ export class AccountSync {
       }
       // A trip this browser still shares, deleted here: the sharing has to end first.
       if (this.coEditing!.roleIn(tripId) === 'owner') continue;
+      // The rest on the next pass, so that what the user asks for need not wait for all of them.
+      if (fetched++ >= PULL_PER_PASS) return true;
       try {
         const response = await this.send(user, `${PATH}/${encodeURIComponent(tripId)}`);
         if (response.status === 404) continue;
@@ -677,6 +696,19 @@ export class AccountSync {
         console.error(error);
       }
     }
+    return false;
+  }
+
+  /** Forgets trips removed from this device that the account no longer holds either. */
+  private pruneOff(user: string, trips: readonly AccountTrip[]): void {
+    const state = this.stored();
+    const gone = Object.entries(state.off).filter(
+      ([id, who]) => who === user && !trips.some((trip) => trip.id === id),
+    );
+    if (!gone.length) return;
+    const off = { ...state.off };
+    for (const [id] of gone) delete off[id];
+    this.write({ ...state, off });
   }
 
   private async list(user: string): Promise<readonly AccountTrip[]> {

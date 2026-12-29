@@ -412,6 +412,63 @@ describe('AccountSync', () => {
     expect(server.of('ada').size).toBe(0);
   });
 
+  it('saves a trip made before the session is known, without asking', async () => {
+    signIn(null);
+    status.set('unknown');
+    await start();
+    server.online = false;
+    await store.createTrip('Coast');
+    const id = open().id;
+    add('Moab');
+    TestBed.tick();
+
+    server.online = true;
+    signIn(ada);
+    TestBed.tick();
+    await sync.refresh();
+    expect(sync.toAsk()).toEqual([]);
+    expect(stops(server.stored('ada', id))).toEqual(['Moab']);
+  });
+
+  it('brings in a large account a part at a time, so that actions need not wait', async () => {
+    await start();
+    for (let n = 0; n < 25; n++)
+      server.put('ada', {
+        ...createTrip({ now: new Date().toISOString(), name: `Trip ${n}` }),
+        id: `t${n}`,
+      });
+    await sync.refresh();
+    expect(store.trips().length).toBeGreaterThan(5);
+    expect(store.trips().length).toBeLessThan(26);
+    await sync.refresh();
+    expect(store.trips()).toHaveLength(26);
+  });
+
+  it('forgets a device-only removal once the account no longer holds the trip', async () => {
+    const id = await linked();
+    await sync.delete(id, () => store.deleteTrip(id));
+    expect(readAccountState(window).off[id]).toBe('ada');
+    server.of('ada').delete(id);
+    await sync.refresh();
+    expect(readAccountState(window).off).toEqual({});
+  });
+
+  it('does not overwrite a local trip with unsent edits when pulling', async () => {
+    const id = await linked();
+    const theirs = server.stored('ada', id)!;
+    server.put('ada', { ...theirs, name: 'Elsewhere' });
+    server.put('ada', {
+      ...createTrip({ now: new Date().toISOString(), name: 'Other' }),
+      id: 'other',
+    });
+    add('Ouray');
+    await sync.refresh();
+    expect(store.trips().map((trip) => trip.id)).toContain('other');
+    const all = await Promise.all(store.trips().map((trip) => store.readTrip(trip.id)));
+    expect(all.some((trip) => stops(trip ?? undefined)?.join() === 'Moab,Ouray')).toBe(true);
+    expect(sync.notices()[0].text).toContain('both versions are kept');
+  });
+
   it('keeps a new trip here when the account is full, and the others syncing', async () => {
     await start();
     server.refuse = { status: 507, code: 'account-full' };
