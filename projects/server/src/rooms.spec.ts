@@ -6,6 +6,7 @@ import {
   type Activity,
   type SyncResponse,
 } from '../../roadtrip-planner/src/app/features/coediting/protocol';
+import { inspectUpdates } from '../../roadtrip-planner/src/app/features/coediting/inspect-update';
 import {
   SyncSession,
   type SyncStatus,
@@ -291,6 +292,8 @@ type Crafted = {
   /** `gc` is the length of a struct that stands for collected values. */
   items: readonly {
     origin?: [number, number];
+    /** The id of the map written to, instead of a root's name. */
+    parent?: [number, number];
     map?: string;
     key?: string;
     gc?: number;
@@ -316,7 +319,8 @@ function craft(sections: readonly Crafted[]): string {
     uint(items.length);
     uint(client);
     uint(clock);
-    for (const { origin, map = 'meta', key = 'name', gc, values = 1, deleted } of items) {
+    for (const item of items) {
+      const { origin, parent, map = 'meta', key = 'name', gc, values = 1, deleted } = item;
       if (gc !== undefined) {
         out.push(0);
         uint(gc);
@@ -327,8 +331,13 @@ function craft(sections: readonly Crafted[]): string {
       out.push((deleted ? 1 : 8) | (origin ? 0x80 : 0x20));
       if (origin) origin.forEach(uint);
       else {
-        uint(1);
-        text(map);
+        if (parent) {
+          uint(0);
+          parent.forEach(uint);
+        } else {
+          uint(1);
+          text(map);
+        }
         text(key);
       }
       if (deleted) {
@@ -416,6 +425,24 @@ describe('updates made to be slow to merge', () => {
     await refused(craft([section, { client: 8, items: [{ key: 'k' }] }, section]));
     // No structs; client 9 deletes clocks 0 to 4 twice.
     await refused(toBase64(new Uint8Array([0, 1, 9, 2, 0, 5, 0, 5])));
+  });
+
+  it('many clients waiting on the last of many values, each of which waits in turn', async () => {
+    const [waiters, links] = [5000, 4998];
+    const firsts = many(links, (i) => ({ client: 100_000 + i, items: [{ key: `w${i}` }] }));
+    const chain = {
+      client: 1,
+      items: many(links, (i) => ({ parent: [100_000 + i, 0] as [number, number], key: `y${i}` })),
+    };
+    const waiting = many(waiters, (i) => ({
+      client: 10 + i,
+      items: [{ parent: [1, links - 1] as [number, number], key: `x${i}` }],
+    }));
+    // In the order that has all of them waiting before the chain gets anywhere.
+    const update = fromBase64(craft([...firsts.reverse(), ...waiting, chain]));
+    const started = performance.now();
+    inspectUpdates([update]);
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 
   it.each([
@@ -593,6 +620,34 @@ describe('the merge guard', () => {
     const answers = await Promise.all(updates.map((update) => server.sync(room, { update })));
     expect(answers.map(({ status }) => status)).toEqual([200, 200, 200, 200, 200]);
     expect((await server.pull(room)).trip.stops).toHaveLength(6);
+  });
+
+  it.each([
+    ['the connection', {}, '203.0.113.7'],
+    ['what a trusted proxy says', { TRUST_PROXY: '1' }, '198.51.100.2'],
+  ])('counts a client by %s', async (_, env, expected) => {
+    const clients: string[] = [];
+    const guard = {
+      turn: (client: string, work: (trial: () => Promise<void>) => unknown) => {
+        clients.push(client);
+        return work(async () => undefined);
+      },
+    } as unknown as MergeGuard;
+    const server = setUp(env, guard);
+    const headers = {
+      'Content-Type': 'application/json',
+      'X-Forwarded-For': '192.0.2.1, 198.51.100.2',
+    };
+    const post = (path: string, body: object, key = '') =>
+      server.app.request(path, {
+        method: 'POST',
+        headers: { ...headers, ...(key ? { Authorization: `Bearer ${key}` } : {}) },
+        body: JSON.stringify(body),
+      });
+    const update = encoded(docOf(trip()));
+    const room = (await (await post('/api/rooms', { update })).json()) as Room;
+    await post(`/api/rooms/${room.id}/sync`, { sv: 'AA==', update }, room.key);
+    expect(clients).toEqual([expected, expected]);
   });
 
   it.each<[string, Parameters<typeof craft>[0]]>([

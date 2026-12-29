@@ -72,7 +72,8 @@ function checkLengths(structs: readonly { readonly length: number }[]): void {
  * `updates` in the order they will be applied, the document's own state first. Throws
  * `TripDataError` for what is not an acceptable change to a trip, `IncompleteUpdateError` for one
  * that would have to wait for other changes, and any error for what is not an update at all. A state
- * given with changes to it is not itself checked for waiting. No update may repeat what an earlier one holds: see `newPartOf`.
+ * given with changes to it is not itself checked for waiting. No update may repeat what an earlier
+ * one holds: see `newPartOf`.
  */
 export function inspectUpdates(updates: readonly Uint8Array[]): void {
   const clients = collect(updates);
@@ -98,8 +99,11 @@ function checkNothingWaits(
   const held = state ? Y.parseUpdateMeta(state).to : new Map<number, number>();
   /** The clock each client's values have been placed up to. */
   const placed = new Map<number, number>();
-  /** Clients held up until another one gets further. */
-  const blocked = new Map<number, number[]>();
+  /**
+   * Clients held up, by the value each needs placed. Each is woken only by that one: waking on any
+   * progress of its client would look at the same waiters over and over, in quadratic time.
+   */
+  const blocked = new Map<Entry, number[]>();
   const next = new Map<number, number>();
   const ready = [...clients.keys()];
   while (ready.length) {
@@ -107,24 +111,27 @@ function checkNothingWaits(
     const list = clients.get(client)!;
     let i = next.get(client) ?? 0;
     for (; i < list.length; i++) {
-      const { clock, length, item } = list[i];
+      const entry = list[i];
+      const { clock, length, item } = entry;
       // The state's own values are taken as they are.
       if (clock >= (held.get(client) ?? 0)) {
         // A gap before it.
         if (clock > (placed.get(client) ?? 0)) break;
         const needed = item && unplaced(item, client, placed);
-        if (needed !== null) {
-          const waiting = blocked.get(needed);
-          if (waiting) waiting.push(client);
-          else blocked.set(needed, [client]);
+        if (needed) {
+          // One that nothing holds is never placed, so there is nothing to be woken by.
+          const value = find(clients, needed.client, needed.clock);
+          if (value) {
+            const waiting = blocked.get(value);
+            if (waiting) waiting.push(client);
+            else blocked.set(value, [client]);
+          }
           break;
         }
       }
       placed.set(client, clock + length);
-    }
-    if (i !== next.get(client)) {
-      for (const other of blocked.get(client) ?? []) ready.push(other);
-      blocked.delete(client);
+      for (const other of blocked.get(entry) ?? []) ready.push(other);
+      blocked.delete(entry);
     }
     next.set(client, i);
   }
@@ -138,13 +145,13 @@ function checkNothingWaits(
   }
 }
 
-/** The client of a value that `item` builds on and that has not been placed, if any. */
-function unplaced(item: Y.Item, client: number, placed: Map<number, number>): number | null {
+/** A value that `item` builds on and that has not been placed, if any. */
+function unplaced(item: Y.Item, client: number, placed: Map<number, number>): Y.ID | null {
   // As decoded: the parent is a root's name, an item's id, or null.
   const parent = item.parent as Y.ID | string | null;
   for (const id of [item.origin, typeof parent === 'string' ? null : parent]) {
     // Its own earlier values are placed, or it would not have been reached.
-    if (id && id.client !== client && id.clock >= (placed.get(id.client) ?? 0)) return id.client;
+    if (id && id.client !== client && id.clock >= (placed.get(id.client) ?? 0)) return id;
   }
   return null;
 }
@@ -232,7 +239,11 @@ function checkDeletions(clients: Map<number, { clock: number; len: number }[]>):
   }
 }
 
-function find(clients: Map<number, Entry[]>, client: number, clock: number): Entry | undefined {
+function find(
+  clients: ReadonlyMap<number, Entry[]>,
+  client: number,
+  clock: number,
+): Entry | undefined {
   const list = clients.get(client);
   if (!list) return undefined;
   let low = 0;
