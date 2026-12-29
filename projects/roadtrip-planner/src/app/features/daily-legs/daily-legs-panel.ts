@@ -10,6 +10,8 @@ import { OVERNIGHT_GRACE_SECONDS, type Day } from '@roadtrip/core';
 import { Panel } from '../../ui/panel';
 import { formatDistance, formatDuration } from '../route-builder/format';
 import { RouteState } from '../route-builder/route-state';
+import { TrafficSettings } from '../traffic/traffic-settings';
+import { TrafficState } from '../traffic/traffic-state';
 import { TripStore } from '../trips/trip-store';
 import { DaySettings } from './day-settings';
 import { formatClock, formatDate } from './format';
@@ -18,7 +20,7 @@ import { ScheduleState } from './schedule-state';
 /** Planner slot: the trip day by day, with each night's controls. */
 @Component({
   selector: 'app-daily-legs-panel',
-  imports: [DaySettings, Panel],
+  imports: [DaySettings, Panel, TrafficSettings],
   host: { '(focusin)': 'focused($event)' },
   template: `
     <app-panel heading="Days">
@@ -32,6 +34,9 @@ import { ScheduleState } from './schedule-state';
                   <h3 class="font-semibold">{{ day.title }}</h3>
                   <p>{{ day.totals }}</p>
                   <p>{{ day.times }}</p>
+                  @if (day.traffic) {
+                    <p>{{ day.traffic }}</p>
+                  }
                   @if (day.over) {
                     <p class="font-medium text-amber-800">{{ day.over }}</p>
                   }
@@ -90,6 +95,7 @@ import { ScheduleState } from './schedule-state';
             <p class="text-muted-color text-sm">{{ empty() }}</p>
           }
           <p aria-live="polite" class="text-muted-color text-xs">{{ state.announcement() }}</p>
+          <app-traffic-settings />
         </div>
       } @else {
         <p class="text-muted-color text-sm">
@@ -103,6 +109,7 @@ export class DailyLegsPanel {
   protected readonly store = inject(TripStore);
   protected readonly state = inject(ScheduleState);
   private readonly route = inject(RouteState);
+  private readonly traffic = inject(TrafficState);
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   private readonly document = inject(DOCUMENT);
   /** The last control focused here, and the day it belongs to. */
@@ -161,6 +168,7 @@ export class DailyLegsPanel {
       over: overLimitSeconds
         ? `${formatDuration(overLimitSeconds)} over your daily driving limit`
         : '',
+      traffic: this.trafficText(day),
       night: night && {
         text: this.nightText(day),
         chosen: night.chosen,
@@ -169,6 +177,16 @@ export class DailyLegsPanel {
         later: !stale && this.state.canMoveLater(day),
       },
     };
+  }
+
+  /** Night placement and stop times stay on the router's figures; this is shown beside them. */
+  private trafficText({ number, driveSeconds, arrivalMinutes, dayOffset }: Day): string {
+    const traffic = this.traffic.traffic();
+    const seconds = traffic?.daySeconds.get(number);
+    if (seconds === undefined) return '';
+    const source = this.traffic.fromTomTom() ? 'TomTom' : 'rule of thumb';
+    const arrives = formatClock(arrivalMinutes + (seconds - driveSeconds) / 60, dayOffset);
+    return `With typical traffic: ${formatDuration(seconds)} driving, arrive ${arrives} (estimated, ${source})`;
   }
 
   private nightText({ night }: Day): string {

@@ -143,6 +143,13 @@ A leg is priced where it starts. The default fuel economy of 25 mpg is an unsour
 
 **Tolls.** 10.6 cents per mile: the Ohio Turnpike's 2026 cash/card rate for passenger cars, from the [Ohio Turnpike](https://www.ohioturnpike.org/) news release of 2026-12-16 (retrieved 2026-12-19), which also announces 10.9 cents from 2027-01-01. It is one road's rate, not an average (no sourced average was found). It is applied to the tolled distance the router reports, which can be far too long, so treat the figure as a rough estimate.
 
+## Typical traffic
+
+The day list shows each day's driving adjusted for typical traffic at its departure times, always labeled "estimated" with its source. Night placement and stop times stay on the router's figures. No live traffic is used.
+
+- **Without a key** (and offline, or when TomTom fails): a rule of thumb, fixed multipliers by weekday and hour (`projects/core/src/traffic/rule-of-thumb.ts`). They are an unsourced assumption, not traffic data. A trip without a departure date is taken to set off on a Tuesday.
+- **With your own [TomTom](https://developer.tomtom.com/) key** and a departure date: TomTom's historic speeds (Routing API, `traffic=false`). The browser calls TomTom directly, sending the route and departure times, one request per drive between stops and nights, each time they change. TomTom's [terms](https://docs.tomtom.com/legal/terms-and-conditions) apply to your account. The key is kept in this browser's `localStorage` only; anyone with access to the browser profile, or a script on the app's origin, can read it. A reverse proxy that adds a `Content-Security-Policy` must allow `connect-src https://api.tomtom.com`.
+
 ## Vehicle range
 
 Save a vehicle (mpg and tank size) under "Vehicle and range" to flag legs longer than its range and get points to fill up at. It assumes you start full and fill up only at stops you tick and at those points, suggested at 90% of range. A stop reached nearly empty is marked as the place to fill up; other points are on the route, not known gas stations. Vehicles are saved in this browser only, and are not part of trip files or share links. Choosing or saving a gas vehicle also sets the trip's mpg, except on a co-edited trip: there it changes only when you press "Use … mpg for costs", because everyone editing shares it.

@@ -10,7 +10,8 @@ import { InputText as OptimusInputText } from '@openng/optimus-ui/inputtext';
     <label [for]="inputId" class="text-sm font-medium">{{ label() }}</label>
     <input
       pInputText
-      type="text"
+      [type]="secret() ? 'password' : 'text'"
+      [attr.autocomplete]="secret() ? 'off' : null"
       class="w-full"
       [id]="inputId"
       [value]="value()"
@@ -32,6 +33,8 @@ export class InputText {
   readonly error = input<string | null>(null);
   readonly maxLength = input<number>();
   readonly disabled = input(false, { transform: booleanAttribute });
+  /** Hides what is typed, as for a password or an API key. */
+  readonly secret = input(false, { transform: booleanAttribute });
   protected readonly inputId = `input-text-${nextId++}`;
 
   protected onInput(event: Event): void {

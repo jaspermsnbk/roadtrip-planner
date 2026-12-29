@@ -1,4 +1,10 @@
-import { haversineMeters, fromPosition, type LngLat, type Position } from '../model/geo';
+import {
+  haversineMeters,
+  fromPosition,
+  toPosition,
+  type LngLat,
+  type Position,
+} from '../model/geo';
 import type { RouteLeg } from '../model/route';
 
 /** A place on the route, by leg and by the driving done to get there. */
@@ -54,6 +60,23 @@ export function pointAlongLeg(leg: RouteLeg, fraction: number): LngLat {
   if (low >= line.length) return fromPosition(line[line.length - 1]);
   const from = cumulative[low - 1];
   return between(line[low - 1], line[low], (target - from) / (cumulative[low] - from));
+}
+
+/** The part of a leg between two shares of the way, `from` < `to`, taking its speed as even. */
+export function sliceLeg(leg: RouteLeg, from: number, to: number): RouteLeg {
+  if (from <= 0 && to >= 1) return leg;
+  const cumulative = distances(leg.geometry);
+  const total = cumulative.at(-1) ?? 0;
+  const inside = leg.geometry.filter(
+    (_, i) => cumulative[i] > total * from && cumulative[i] < total * to,
+  );
+  const share = to - from;
+  return {
+    distanceMeters: leg.distanceMeters * share,
+    durationSeconds: leg.durationSeconds * share,
+    geometry: [toPosition(pointAlongLeg(leg, from)), ...inside, toPosition(pointAlongLeg(leg, to))],
+    hasTolls: leg.hasTolls,
+  };
 }
 
 /** The point reached after this much driving, clamped to the route. `legs` must not be empty. */

@@ -42,8 +42,8 @@ describe('fake providers', () => {
     const route = await routing.route({ waypoints });
     expect((await new FakeTollProvider().estimate(route)).amount).toBe(10);
     const traffic = await new FakeTrafficProvider(2).adjust({
-      route,
-      departureTime: '2026-01-01T09:00',
+      legs: route.legs,
+      departures: route.legs.map(() => ({ date: '2026-01-01', time: '09:00' })),
     });
     expect(traffic.legDurationsSeconds[0]).toBe(route.legs[0].durationSeconds * 2);
   });

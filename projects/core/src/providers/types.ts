@@ -1,5 +1,6 @@
 import type { LngLat, Position } from '../model/geo';
-import type { RouteResult } from '../model/route';
+import type { RouteLeg, RouteResult } from '../model/route';
+import type { ProviderErrorCode } from './provider-error';
 
 export interface RequestOptions {
   /** Aborting rejects with `ProviderError('aborted')`. */
@@ -127,15 +128,26 @@ export interface TollProvider {
   estimate(route: RouteResult, options?: RequestOptions): Promise<TollEstimate | null>;
 }
 
+/** Local date and time at the place the drive starts. */
+export interface Departure {
+  /** `YYYY-MM-DD`; null when the trip has no date. */
+  readonly date: string | null;
+  /** `HH:MM` 24-hour. */
+  readonly time: string;
+}
+
 export interface TrafficRequest {
-  readonly route: RouteResult;
-  /** Local date and time, `YYYY-MM-DDTHH:MM`. */
-  readonly departureTime: string;
+  /** The drives to adjust, each made without a long break. Their totals are not used. */
+  readonly legs: readonly RouteLeg[];
+  /** When each of `legs` sets off: one per leg. */
+  readonly departures: readonly Departure[];
 }
 
 export interface TrafficEstimate extends Sourced {
-  /** One entry per route leg. */
+  /** One entry per requested leg. */
   readonly legDurationsSeconds: readonly number[];
+  /** Why this is a fallback figure; absent when the preferred source gave it, or there is none. */
+  readonly fallback?: ProviderErrorCode;
 }
 
 /** Typical traffic only, never live. */

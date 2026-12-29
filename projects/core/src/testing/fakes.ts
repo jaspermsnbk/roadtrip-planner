@@ -138,10 +138,10 @@ export class FakeTollProvider implements TollProvider {
 export class FakeTrafficProvider implements TrafficProvider {
   constructor(private readonly factor = 1.2) {}
 
-  async adjust({ route }: Parameters<TrafficProvider['adjust']>[0], options?: RequestOptions) {
+  async adjust({ legs }: Parameters<TrafficProvider['adjust']>[0], options?: RequestOptions) {
     throwIfAborted(options);
     return {
-      legDurationsSeconds: route.legs.map((leg) => leg.durationSeconds * this.factor),
+      legDurationsSeconds: legs.map((leg) => leg.durationSeconds * this.factor),
       ...FAKE_SOURCE,
     };
   }
