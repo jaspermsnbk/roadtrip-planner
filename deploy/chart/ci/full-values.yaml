@@ -18,3 +18,8 @@ ingress:
       hosts: [roadtrip.example.com]
 networkPolicy:
   enabled: true
+server:
+  backup:
+    enabled: true
+    destination:
+      nfs: { server: nas.example.com, path: /volume1/roadtrip }

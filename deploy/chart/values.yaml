@@ -74,6 +74,8 @@ web:
 # ---------------------------------------------------------------------------
 server:
   enabled: true
+  # Runs no server and suspends backups, to work on its database: see "Restoring" in README.md.
+  stopped: false
   image:
     repository: ghcr.io/jaspermsnbk/roadtrip-planner-server
     tag: main
@@ -132,6 +134,27 @@ server:
       memory: 128Mi
     limits:
       memory: 512Mi
+
+  # A daily copy of the database, taken while the server runs. Off until you name a destination.
+  # Read "Backups" in README.md first.
+  backup:
+    enabled: false
+    # In the cluster's time zone, usually UTC.
+    schedule: "17 3 * * *"
+    # Newest copies kept; older ones are deleted.
+    keep: 14
+    # A Kubernetes volume source, on storage that does not share a disk with the data volume. It
+    # must be writable by uid 1000. For example:
+    #   nfs: { server: nas.example.com, path: /volume1/roadtrip }
+    # or
+    #   persistentVolumeClaim: { claimName: roadtrip-backups }
+    destination: {}
+    resources:
+      requests:
+        cpu: 10m
+        memory: 64Mi
+      limits:
+        memory: 256Mi
 
   podAnnotations: {}
   nodeSelector: {}
