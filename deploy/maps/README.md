@@ -50,3 +50,17 @@ get newer map data; a newer modification time triggers a rebuild.
 
 Photon and the basemap are set separately, in the chart's
 `photon.dbUrl` and `pmtiles.source.bbox`.
+
+## Measured
+
+One build of all of North America (a local 19.6 GB `.osm.pbf`, Valhalla 3.9.3), on 2026-12-28:
+
+- Machine: x86_64, 20 threads, 30 GiB of RAM; `BUILD_THREADS=8`, `BUILD_MEMORY=20g`.
+- Time: 1 h 18 min, without any download or merge.
+- Result: 25.2 GB in `MAPS_DIR/current`, of which `valhalla_tiles.tar` is 25.1 GB. An update holds
+  two copies in the volume, about 50 GB.
+- Memory: it finished within the cap (Docker also lets a capped container swap). The peak was not
+  recorded, nor was the peak disk use.
+- Serving: published to a 100Gi volume and served on an arm64 node with a 4Gi limit. About 16 hours
+  later the pod had not restarted and used 712 MiB at idle, and a 230 km route from Seattle to
+  Vancouver took 1.3 s through `kubectl port-forward`.
