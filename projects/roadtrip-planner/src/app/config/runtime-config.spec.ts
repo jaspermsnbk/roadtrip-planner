@@ -41,7 +41,16 @@ describe('runtime config', () => {
       mapStyleUrl: 'https://host.example/app/styles/a.json?key=1',
       shareServerUrl: '',
       signOutUrl: '',
+      coverageUrl: '',
     });
+  });
+
+  it('takes an optional coverage outline address', async () => {
+    expect(parseRuntimeConfig({ coverageUrl: '' }).coverageUrl).toBe('');
+    expect(parseRuntimeConfig({ coverageUrl: 'javascript:alert(1)' }).coverageUrl).toBe('');
+    const fetchFn = async () => Response.json({ coverageUrl: 'coverage/coverage.geojson' });
+    const config = await loadRuntimeConfig('https://host.example/app/', fetchFn);
+    expect(config.coverageUrl).toBe('https://host.example/app/coverage/coverage.geojson');
   });
 
   it('takes a sign-out address that is safe to link to, or none', async () => {

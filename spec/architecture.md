@@ -186,6 +186,8 @@ MapLibre's stylesheet is not in the initial styles: it is built as `maplibre.css
 
 ## Runtime configuration
 
+`coverageUrl` (empty by default) is the outline of the routed area: `map/coverage.ts` loads it and `features/planner/coverage-map-layers.ts` draws it; `deploy/maps/build-maps.sh` writes the file.
+
 `public/config.json` is read at startup; edit the deployed copy, no rebuild. Keys and defaults are in `app/config/runtime-config.ts`. Invalid values, or a file that does not load within 5 seconds, fall back to the defaults. Relative URLs resolve against the app's base URL. Service URLs are base URLs with no trailing slash (one is stripped on load), so adapters append `/path`. The service worker fetches it from the network first: see "Installing and updates".
 
 The default `mapStyleUrl` is a local style drawing public OSM raster tiles, **for development only** (see "Basemap" in `README.md`; the tile usage policy also rules out prefetching or offline caching). Point it at any MapLibre style JSON. `pmtiles://` sources also need the `pmtiles` protocol registered, which is not done. Routing and geocoding endpoints and their usage terms are in `README.md`. The Overpass default is the public server, for light use only (`README.md`).
