@@ -4,12 +4,21 @@ import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } fro
 import { filter } from 'rxjs';
 import { AccountBar } from './features/account/account-bar';
 import { Session } from './features/account/session';
+import { VersionButton } from './features/about/version-button';
 import { Help } from './features/tutorial/help';
 import { UpdatePrompt } from './pwa/update-prompt';
 
 @Component({
   selector: 'app-root',
-  imports: [AccountBar, Help, RouterLink, RouterLinkActive, RouterOutlet, UpdatePrompt],
+  imports: [
+    AccountBar,
+    Help,
+    RouterLink,
+    RouterLinkActive,
+    RouterOutlet,
+    UpdatePrompt,
+    VersionButton,
+  ],
   host: { class: 'flex h-dvh flex-col' },
   template: `
     <a
@@ -22,7 +31,10 @@ import { UpdatePrompt } from './pwa/update-prompt';
     <header
       class="border-surface flex items-center justify-between gap-2 border-b px-3 py-2 sm:gap-4 sm:px-4"
     >
-      <span class="text-primary font-semibold">Road Trip Planner</span>
+      <div>
+        <span class="text-primary font-semibold">Road Trip Planner</span>
+        <app-version-button />
+      </div>
       <nav class="ml-auto" aria-label="Main">
         <ul class="flex gap-3 sm:gap-4">
           <li>

@@ -105,7 +105,7 @@ export function createApp({
     return user?.id ?? null;
   };
 
-  app.get('/health', (context) => context.json({ ok: true }));
+  app.get('/health', (context) => context.json({ ok: true, version: config.version }));
 
   app.get('/api/me', reads, (context) => {
     const user = readUser(context.req.raw.headers, config.authHeaders);

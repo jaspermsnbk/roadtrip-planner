@@ -269,6 +269,15 @@ describe('share service', () => {
   });
 });
 
+describe('health', () => {
+  it('reports the build version', async () => {
+    const dev = await setUp().request('/health');
+    expect(await dev.json()).toEqual({ ok: true, version: 'dev' });
+    const built = await setUp({ APP_VERSION: 'sha-abc1234' }).request('/health');
+    expect(await built.json()).toEqual({ ok: true, version: 'sha-abc1234' });
+  });
+});
+
 describe('public API', () => {
   const input = {
     name: 'West',

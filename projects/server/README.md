@@ -197,7 +197,7 @@ A room holds one trip as a Yjs document. Creating it returns `id`, `key` and `ow
 
 ## API
 
-Bodies are JSON. Errors are `{ "error": { "code", "message" } }`; a 429 or 503 may carry `Retry-After`. Ids are 128 random bits, and whoever has one can read that item. Creating returns a `token` once; deleting needs it as `Authorization: Bearer <token>`. `GET /health` answers `{ "ok": true }`.
+Bodies are JSON. Errors are `{ "error": { "code", "message" } }`; a 429 or 503 may carry `Retry-After`. Ids are 128 random bits, and whoever has one can read that item. Creating returns a `token` once; deleting needs it as `Authorization: Bearer <token>`. `GET /health` answers `{ "ok": true, "version": "<build>" }`; the version is `APP_VERSION`, set by the image build (`sha-<short commit>`), and `dev` otherwise.
 
 ### Share service
 

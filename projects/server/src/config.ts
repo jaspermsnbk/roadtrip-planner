@@ -39,6 +39,8 @@ export interface ServerConfig {
   readonly maxRoomBytes: number;
   /** Sent upstream; public services ask to be able to tell who is calling. */
   readonly userAgent: string;
+  /** Which build this is, as `GET /health` reports it. `dev` outside a release image. */
+  readonly version: string;
 }
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -110,5 +112,6 @@ export function readConfig(env: Env): ServerConfig {
     },
     maxRoomBytes: integer(env, 'MAX_ROOM_BYTES', 1_000_000),
     userAgent: env['USER_AGENT']?.trim() || 'roadtrip-planner-server',
+    version: env['APP_VERSION']?.trim() || 'dev',
   };
 }
