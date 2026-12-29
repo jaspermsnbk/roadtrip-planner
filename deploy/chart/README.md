@@ -215,7 +215,7 @@ The restore checks the file first and saves the current database as `/data/befor
 With a damaged database the server crash-loops, so there is nothing to `exec` into. Stop it and restore from a pod of its own.
 
 1. Set `server.stopped: true` and upgrade. With Argo CD, commit it to your values file and sync: a `kubectl scale` would be undone by self-heal.
-2. Start a pod on the data volume, with the server's image and release (`kubectl -n roadtrip get pvc` lists the claim):
+2. Start a pod on the data volume (`kubectl -n roadtrip get pvc` lists the claim). Its image must contain `backup.mjs`: use the release that added this section or a later one, even if your server ran an older one. If your server needs `tolerations` to reach its node, or `imagePullSecrets` for its image, add them to the pod too:
 
    ```bash
    kubectl -n roadtrip apply -f - <<'EOF'
@@ -225,11 +225,20 @@ With a damaged database the server crash-loops, so there is nothing to `exec` in
      name: roadtrip-restore
    spec:
      restartPolicy: Never
-     securityContext: { runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000 }
+     automountServiceAccountToken: false
+     securityContext:
+       runAsNonRoot: true
+       runAsUser: 1000
+       runAsGroup: 1000
+       fsGroup: 1000
+       seccompProfile: { type: RuntimeDefault }
      containers:
        - name: restore
          image: ghcr.io/jaspermsnbk/roadtrip-planner-server:X.Y.Z
          command: [sleep, '3600']
+         securityContext:
+           allowPrivilegeEscalation: false
+           capabilities: { drop: [ALL] }
          volumeMounts: [{ name: data, mountPath: /data }]
      volumes:
        - name: data
@@ -242,7 +251,7 @@ With a damaged database the server crash-loops, so there is nothing to `exec` in
 
    ```bash
    kubectl -n roadtrip exec -i roadtrip-restore -- sh -c 'cat > /tmp/restore.sqlite' < roadtrip-YYYYMMDDTHHMMSSZ.sqlite
-   kubectl -n roadtrip exec roadtrip-restore -- sh -c 'd=/data/damaged-$(date +%s) && mkdir $d && mv /data/roadtrip.sqlite* $d/'
+   kubectl -n roadtrip exec roadtrip-restore -- sh -c 'd=/data/damaged-$(date +%s) && mkdir $d && (mv /data/roadtrip.sqlite* $d/ 2>/dev/null || true)'
    kubectl -n roadtrip exec roadtrip-restore -- node backup.mjs restore /tmp/restore.sqlite
    kubectl -n roadtrip delete pod roadtrip-restore
    ```

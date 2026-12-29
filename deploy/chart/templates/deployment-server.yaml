@@ -8,7 +8,7 @@ metadata:
     {{- include "roadtrip.labels" (list . "server") | nindent 4 }}
 spec:
   # One process per database.
-  replicas: {{ ternary 0 1 .Values.server.stopped }}
+  replicas: {{ if .Values.server.stopped }}0{{ else }}1{{ end }}
   strategy:
     type: Recreate
   selector:

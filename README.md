@@ -78,11 +78,11 @@ docker compose -f deploy/compose.yaml exec server node backup.mjs restore /tmp/r
 docker compose -f deploy/compose.yaml restart server
 ```
 
-If the server does not start because its database is damaged, stop it and do the whole restore in one new container. The damaged files are kept in the volume:
+If the server does not start because its database is damaged, stop it and do the whole restore in one new container. The damaged files are kept in the volume, and the command can be run again if it fails:
 
 ```bash
 docker compose -f deploy/compose.yaml stop server
-docker compose -f deploy/compose.yaml run --rm --no-deps -T server sh -c 'cat > /tmp/restore.sqlite && d=/data/damaged-$(date +%s) && mkdir $d && mv /data/roadtrip.sqlite* $d/ && node backup.mjs restore /tmp/restore.sqlite' < roadtrip-YYYYMMDDTHHMMSSZ.sqlite
+docker compose -f deploy/compose.yaml run --rm --no-deps -T server sh -c 'cat > /tmp/restore.sqlite && d=/data/damaged-$(date +%s) && mkdir $d && (mv /data/roadtrip.sqlite* $d/ 2>/dev/null || true) && node backup.mjs restore /tmp/restore.sqlite' < roadtrip-YYYYMMDDTHHMMSSZ.sqlite
 docker compose -f deploy/compose.yaml start server
 ```
 
