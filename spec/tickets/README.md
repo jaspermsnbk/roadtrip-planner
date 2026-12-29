@@ -60,3 +60,4 @@ Not ticketed: F13 (cut), F15 (cut), F17 (parked).
 | T38 | Account page | F19 | T34, T35 | todo |
 | T39 | Sign in with Google or a passkey, and merge duplicate accounts | F19, F20 | T38, T40 | todo |
 | T40 | Turn accounts on in production | F19, F20 | T28, T35, T36 | todo |
+| T41 | Trips save to your account and load on every visit | F19 | T35, T38 | todo |
