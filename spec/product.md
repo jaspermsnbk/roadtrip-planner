@@ -83,7 +83,10 @@ As a traveler, I want to plan on my laptop and check the trip on my phone, so I 
 As a casual user, I want to start planning immediately and keep my trips without signing up.
 - Trips save in the browser automatically
 - Export and import a trip file as a backup
-- Optional account later for syncing between devices
+- Optional account for syncing between devices. Signed in, every trip is saved to the account automatically and every account trip is on the device when the app opens; no link step
+- Trips already in the browser when someone first signs in are sent only after one confirmation that names the count, because a browser may be shared
+- Deleting a trip asks whether to delete it everywhere or only remove it from this device
+- Signed out, or with no server, nothing leaves the browser
 
 ### F20. Free and open source (Modified)
 As a user, I want every core feature free and the code public, so I never hit a paywall and anyone can run it themselves.

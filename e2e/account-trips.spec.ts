@@ -1,4 +1,4 @@
-/** Trips saved to an account (T35), against the real server. The proxy's part is played here. */
+/** Trips saved to an account (T35, T42), against the real server. The proxy's part is played here. */
 import type { Browser, Page } from '@playwright/test';
 import { expect, expectNoAxeViolations, test } from './fixtures';
 import { startShareServer } from './share-server';
@@ -46,6 +46,21 @@ async function rename(page: Page, from: string, to: string): Promise<void> {
   await page.getByRole('button', { name: 'Save', exact: true }).click();
 }
 
+/** Opens the trips page once the app knows who is signed in. */
+async function openTrips(page: Page): Promise<void> {
+  const known = page.waitForResponse((response) => response.url().includes('/api/me'));
+  await page.goto('/trips');
+  await known;
+}
+
+/** Makes a trip while signed in, which is saved to the account without being asked. */
+async function makeTrip(page: Page, name: string): Promise<void> {
+  // The browser's first trip is empty and was here before sign-in: it stays local.
+  await page.getByRole('button', { name: 'New trip', exact: true }).click();
+  await page.getByRole('link', { name: 'Trips' }).click();
+  await rename(page, 'Untitled trip', name);
+}
+
 const fits = async (page: Page) =>
   expect(
     await page.evaluate(() => document.body.scrollWidth - window.innerWidth),
@@ -58,17 +73,19 @@ test('saves a trip to the account, syncs it between devices and keeps both on a 
   test.slow();
   const who = { name: `ada-${project.name}-${Date.now()}` };
   await deploy(page, who);
-  await page.goto('/trips');
-  await rename(page, 'Untitled trip', 'Utah');
-  await page.getByRole('button', { name: 'Save to account: Utah' }).click();
-  await expect(page.getByText('Saved to your account.')).toBeVisible();
+  await openTrips(page);
+  await rename(page, 'Untitled trip', 'Scratch');
+  await makeTrip(page, 'Utah');
+  await expect(page.getByText('Saved to your account.')).toBeVisible({ timeout: 15_000 });
   await expectNoAxeViolations(page);
   await fits(page);
 
   const phone = { ...who };
   const { context, other } = await device(browser, page, phone);
-  await other.getByRole('button', { name: 'Add to this browser: Utah' }).click();
-  await expect(other.getByRole('heading', { name: 'Utah', level: 2 })).toBeVisible();
+  // Brought here without asking.
+  await expect(other.getByRole('heading', { name: 'Utah', level: 2 })).toBeVisible({
+    timeout: 15_000,
+  });
   await expect(other.getByText('Saved to your account.')).toBeVisible();
 
   // The second device goes offline and both change the trip.
@@ -97,18 +114,21 @@ test('saves a trip to the account, syncs it between devices and keeps both on a 
   // Someone else on the first device sees none of it, and nothing goes to their account.
   who.name = `ben-${project.name}-${Date.now()}`;
   await page.reload();
-  await expect(page.getByText('Linked to a different account.')).toBeVisible();
+  await expect(page.getByText('Saved to a different account.')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'In your account' })).toHaveCount(0);
 });
 
-test('says what is removed where when unlinking and deleting', async ({ page }, { project }) => {
+test('asks whether to delete everywhere or only from this device', async ({ page }, {
+  project,
+}) => {
+  test.slow();
   await stubServices(page);
   const who = { name: `cy-${project.name}-${Date.now()}` };
   await deploy(page, who);
-  await page.goto('/trips');
-  await rename(page, 'Untitled trip', 'Coast');
-  await page.getByRole('button', { name: 'Save to account: Coast' }).click();
-  await expect(page.getByText('Saved to your account.')).toBeVisible();
+  await openTrips(page);
+  await rename(page, 'Untitled trip', 'Scratch');
+  await makeTrip(page, 'Coast');
+  await expect(page.getByText('Saved to your account.')).toBeVisible({ timeout: 15_000 });
 
   // The planner says where the open trip stands.
   await page.getByRole('link', { name: 'Planner' }).click();
@@ -119,21 +139,25 @@ test('says what is removed where when unlinking and deleting', async ({ page }, 
 
   await page.getByRole('button', { name: 'Delete Coast', exact: true }).click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog).toContainText('from this browser');
-  await expect(dialog).toContainText('The copy in the account stays.');
+  await expect(dialog).toContainText('Delete it everywhere, or remove it from this device only?');
   await expectNoAxeViolations(page);
   await fits(page);
-  await dialog.getByRole('button', { name: 'Delete trip' }).click();
+  await dialog.getByRole('button', { name: 'Remove from this device' }).click();
 
+  // Not brought back by the next look at the account, even after a reload.
   const elsewhere = page.getByRole('list', { name: 'Account trips not in this browser' });
+  await expect(elsewhere.getByRole('heading', { name: 'Coast' })).toBeVisible();
+  await page.reload();
+  await expect(elsewhere.getByRole('heading', { name: 'Coast' })).toBeVisible();
+  await expect(page.getByRole('list', { name: 'Saved trips' })).not.toContainText('Coast');
+
   await elsewhere.getByRole('button', { name: 'Add to this browser: Coast' }).click();
-  await page.getByRole('button', { name: 'Unlink Coast from the account' }).click();
-  await dialog.getByLabel('Also remove it from your account').check();
-  await expectNoAxeViolations(page);
-  await dialog.getByRole('button', { name: 'Unlink trip' }).click();
-  await expect(page.getByText('Coast was removed from your account.')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Save to account: Coast' })).toBeVisible();
+  await page.getByRole('button', { name: 'Delete Coast', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Delete everywhere' }).click();
+  await expect(page.getByText('Deleted Coast.')).toBeVisible();
   await expect(elsewhere).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole('list', { name: 'Saved trips' })).not.toContainText('Coast');
 });
 
 test('deletes no version of the account copy that the dialog did not show', async ({ page }, {
@@ -141,13 +165,12 @@ test('deletes no version of the account copy that the dialog did not show', asyn
 }) => {
   const who = { name: `di-${project.name}-${Date.now()}` };
   await deploy(page, who);
-  await page.goto('/trips');
-  await rename(page, 'Untitled trip', 'Lakes');
-  await page.getByRole('button', { name: 'Save to account: Lakes' }).click();
-  await expect(page.getByText('Saved to your account.')).toBeVisible();
+  await openTrips(page);
+  await rename(page, 'Untitled trip', 'Scratch');
+  await makeTrip(page, 'Lakes');
+  await expect(page.getByText('Saved to your account.')).toBeVisible({ timeout: 15_000 });
   await page.getByRole('button', { name: 'Delete Lakes', exact: true }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByLabel('Also delete it from your account').check();
 
   // Another device changes the account's copy while the dialog is open.
   const call = (path: string, init: RequestInit = {}) =>
@@ -167,7 +190,7 @@ test('deletes no version of the account copy that the dialog did not show', asyn
   });
   expect(changed.status).toBe(200);
 
-  await dialog.getByRole('button', { name: 'Delete trip' }).click();
+  await dialog.getByRole('button', { name: 'Delete everywhere' }).click();
   await expect(page.getByRole('alert')).toContainText('nothing was removed or deleted');
   await expect(page.getByRole('list', { name: 'Saved trips' })).toContainText('Lakes');
   expect((await call(`/${trips[0].id}`)).status).toBe(200);
@@ -182,13 +205,15 @@ test('manages account data: lists, downloads, imports again and deletes', async 
   test.slow();
   const who = { name: `di-${project.name}-${Date.now()}` };
   await deploy(page, who);
-  await page.goto('/trips');
-  await rename(page, 'Untitled trip', 'Lakes');
-  await page.getByRole('button', { name: 'Save to account: Lakes' }).click();
-  await expect(page.getByText('Saved to your account.')).toBeVisible();
+  await openTrips(page);
+  await rename(page, 'Untitled trip', 'Scratch');
+  await makeTrip(page, 'Lakes');
+  await expect(page.getByText('Saved to your account.')).toBeVisible({ timeout: 15_000 });
   const phone = { ...who };
   const { context, other } = await device(browser, page, phone);
-  await other.getByRole('button', { name: 'Add to this browser: Lakes' }).click();
+  await expect(other.getByRole('heading', { name: 'Lakes', level: 2 })).toBeVisible({
+    timeout: 15_000,
+  });
   await expect(other.getByText('Saved to your account.')).toBeVisible();
 
   await page.getByRole('link', { name: 'Account', exact: true }).click();
@@ -218,14 +243,15 @@ test('manages account data: lists, downloads, imports again and deletes', async 
   await expect(page.getByText('Deleted all your account data.')).toBeVisible();
   await expect(page.getByText('There are no trips in your account.')).toBeVisible();
 
-  // The second device keeps its copy and does not put it back.
+  // The second device, with no unsent changes, drops its copy and does not put it back.
   await other.reload();
-  await expect(other.getByText('was removed from your account elsewhere')).toBeVisible();
-  await expect(other.getByRole('button', { name: 'Save to account: Lakes' })).toBeVisible();
+  await expect(other.getByText('was deleted from your account on another device')).toBeVisible({
+    timeout: 15_000,
+  });
+  await expect(other.getByRole('list', { name: 'Saved trips' })).not.toContainText('Lakes');
   await context.close();
 
   await page.getByRole('link', { name: 'Trips' }).click();
-  await expect(page.getByRole('button', { name: 'Save to account: Lakes' })).toBeVisible();
   await page.getByLabel('Import a trip file').setInputFiles(file);
   await expect(page.getByText('Imported Lakes.')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Lakes (2)', level: 2 })).toBeVisible();
@@ -239,10 +265,10 @@ test('drops a delete confirmation when someone else signs in while it is open', 
   const ben = `flo-${project.name}-${Date.now()}`;
   const who = { name: ben };
   await deploy(page, who);
-  await page.goto('/trips');
-  await rename(page, 'Untitled trip', 'Bens');
-  await page.getByRole('button', { name: 'Save to account: Bens' }).click();
-  await expect(page.getByText('Saved to your account.')).toBeVisible();
+  await openTrips(page);
+  await rename(page, 'Untitled trip', 'Scratch');
+  await makeTrip(page, 'Bens');
+  await expect(page.getByText('Saved to your account.')).toBeVisible({ timeout: 15_000 });
 
   who.name = ada;
   await page.reload();

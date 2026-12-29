@@ -16,7 +16,6 @@ import {
   parseRouteFile,
 } from '@roadtrip/core';
 import { Button } from '../../ui/button';
-import { Checkbox } from '../../ui/checkbox';
 import { Dialog } from '../../ui/dialog';
 import { AccountNotices } from '../account/account-notices';
 import { AccountSync } from '../account/account-sync';
@@ -31,22 +30,15 @@ import { TripStore, type TripSummary } from './trip-store';
 /** Route owned by T02; T17 added GPX and KML import, T35 the account. */
 @Component({
   selector: 'app-trips-page',
-  imports: [
-    AccountNotices,
-    AccountTripControls,
-    AccountTrips,
-    Button,
-    Checkbox,
-    Dialog,
-    RenameTripDialog,
-  ],
+  imports: [AccountNotices, AccountTripControls, AccountTrips, Button, Dialog, RenameTripDialog],
   host: { class: 'mx-auto block max-w-2xl p-4' },
   template: `
     <h1 #heading tabindex="-1" class="mb-2 text-xl font-semibold">Trips</h1>
     <p class="text-muted-color mb-4 text-sm">
       Trips are saved in this browser automatically. Export a trip to keep a backup.
       @if (account.trips()) {
-        Only the trips you save to your account are uploaded.
+        Trips you make while signed in are also saved to your account, and your account's trips
+        appear here.
       }
     </p>
 
@@ -79,7 +71,7 @@ import { TripStore, type TripSummary } from './trip-store';
       @if (problem()) {
         <p role="alert" class="mb-2 text-sm text-red-700">{{ problem() }}</p>
       }
-      <app-account-notices />
+      <app-account-notices [offerLocal]="true" />
 
       <ul aria-label="Saved trips">
         @for (trip of store.trips(); track trip.id) {
@@ -153,21 +145,28 @@ import { TripStore, type TripSummary } from './trip-store';
     />
 
     <app-dialog header="Delete trip?" [(visible)]="deleting">
-      <p class="mb-3 break-words">
-        “{{ target()?.label }}” will be deleted{{ inAccount() ? ' from this browser' : '' }}. This
-        cannot be undone.
-      </p>
       @if (removable()) {
-        <app-checkbox
-          class="mb-3"
-          label="Also delete it from your account"
-          [(checked)]="removeToo"
-        />
-      }
-      @if (inAccount() && !removeToo()) {
-        <p class="mb-3">The copy in the account stays.</p>
+        <p class="mb-3 break-words">
+          “{{ target()?.label }}” is saved to your account. Delete it everywhere, or remove it from
+          this device only?
+        </p>
+        <p class="mb-3">
+          Everywhere also deletes the copy in your account, so your other devices lose it. This
+          cannot be undone. From this device only, the account keeps it and this device will not
+          bring it back until you add it again from the list below.
+        </p>
         @if (unsent()) {
-          <p class="mb-3 font-medium">It does not have your latest changes. They will be lost.</p>
+          <p class="mb-3 font-medium">
+            The account does not have your latest changes. Removing it from this device loses them.
+          </p>
+        }
+      } @else {
+        <p class="mb-3 break-words">
+          “{{ target()?.label }}” will be deleted{{ linked() ? ' from this browser' : '' }}. This
+          cannot be undone.
+        </p>
+        @if (linked()) {
+          <p class="mb-3">The copy in the account stays.</p>
         }
       }
       @if (role() === 'owner') {
@@ -178,9 +177,18 @@ import { TripStore, type TripSummary } from './trip-store';
       } @else if (role() === 'guest') {
         <p class="mb-3">You will stop editing it with the others. Their trip does not change.</p>
       }
-      <div class="flex justify-end gap-2">
+      <div class="flex flex-wrap justify-end gap-2">
         <app-button label="Cancel" variant="secondary" (pressed)="deleting.set(false)" />
-        <app-button label="Delete trip" (pressed)="delete()" />
+        @if (removable()) {
+          <app-button
+            label="Remove from this device"
+            variant="secondary"
+            (pressed)="delete(false)"
+          />
+          <app-button label="Delete everywhere" (pressed)="delete(true)" />
+        } @else {
+          <app-button label="Delete trip" (pressed)="delete(false)" />
+        }
       </div>
     </app-dialog>
   `,
@@ -201,7 +209,6 @@ export default class TripsPage {
   protected readonly renaming = signal(false);
   protected readonly deleting = signal(false);
 
-  protected readonly removeToo = signal(false);
   protected readonly unsent = signal(false);
   /** The account's copy as it was when the delete dialog opened. */
   private seenRevision: string | undefined;
@@ -213,11 +220,6 @@ export default class TripsPage {
     const target = this.target();
     return !!target && this.account.canRemove(target.id);
   });
-  protected readonly inAccount = computed(() => {
-    const target = this.target();
-    return !!target && (this.linked() || this.account.alsoInAccount(target.id));
-  });
-
   protected readonly role = computed(() => {
     const target = this.target();
     return target ? this.coEditing.roleIn(target.id) : null;
@@ -271,7 +273,6 @@ export default class TripsPage {
 
   protected startDelete(trip: TripSummary): void {
     this.target.set(trip);
-    this.removeToo.set(false);
     this.unsent.set(false);
     this.seenRevision = this.account.revisionOf(trip.id);
     this.deleting.set(true);
@@ -281,10 +282,10 @@ export default class TripsPage {
     );
   }
 
-  protected delete(): Promise<void> {
+  protected delete(everywhere: boolean): Promise<void> {
     const trip = this.target();
-    // Ticked is asked for, even if it can no longer be done: then nothing is deleted.
-    const remove = this.removeToo();
+    // Asked for, even if it can no longer be done: then nothing is deleted.
+    const remove = everywhere;
     const seen = this.seenRevision;
     this.deleting.set(false);
     if (!trip) return Promise.resolve();

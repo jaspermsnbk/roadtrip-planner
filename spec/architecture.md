@@ -211,15 +211,15 @@ The default `mapStyleUrl` is a local style drawing public OSM raster tiles, **fo
 
 ## Account trips
 
-`AccountSync` (`app/features/account/account-sync.ts`, lazy code only; injected by the trip switcher and the trips page) keeps the trips the user linked in step with `/api/account/trips`. Nothing is uploaded for a trip that is not linked.
+`AccountSync` (`app/features/account/account-sync.ts`, lazy code only; injected by the trip switcher and the trips page) keeps the trips of the signed-in user in step with `/api/account/trips` (T42). A trip made while signed in is linked at once. A trip that was already here (made signed out, or before first sign-in) is linked only after the user confirms (`toAsk`, `upload`, `decline`), and never when it is linked to another account or shared. Account trips not on the device are fetched after the list, one at a time, without opening them (`pull`), at most 20 a pass so that user actions are not held up; more follows at once while a pass adds trips, else after a minute, and a trip that cannot be read is not retried until a reload. A trip made before `/api/me` has answered (status `unknown`) is remembered in memory only and saved once a user is known; it is dropped if the session settles as signed out, and lost on reload, in which case it is asked about instead. Whoever the session resolves to in that window gets it.
 
-- `localStorage` `roadtrip:account` (`account-links.ts`) holds, per linked trip, the user's `id`, the server revision, a hash and the `updatedAt` of the trip when last in step (`base`, `at`), a hash of what was last sent, plus notices not yet dismissed. No trip content.
+- `localStorage` `roadtrip:account` (`account-links.ts`) holds, per linked trip, the user's `id`, the server revision, a hash and the `updatedAt` of the trip when last in step (`base`, `at`), a hash of what was last sent, plus notices not yet dismissed, the trips whose upload was declined (`declined`) and those removed from this device only, which are not pulled back (`off`). No trip content.
 - A pass lists the account and compares each of the signed-in user's links: only changed here, it is saved; only changed in the account, `TripStore.replaceTrip` writes what differs into the document; both, `TripStore.forkTrip` moves this browser's version to a new, linked trip and the account's takes the old id. A co-edited trip is never written to from the account: it shows a conflict, settled with `keepBoth`.
 - Passes and actions run one at a time, across tabs with the Web Locks API where there is one. They run after edits (5 s), every minute, when the app comes back into view or online, and when the user changes. Nothing syncs while the browser cannot store trips.
 - Every request sends `X-Roadtrip-User`; the server refuses it if the session now belongs to someone else.
 - Dialogs that remove the account copy remember its revision when they open, so only the version the user was shown is removed.
 - Known limitation: a note still waiting to be saved (being typed) is applied over a version that arrives from another device. After a fork in another tab, that tab's draft lands on the account's version, so it can replace the other device's note everywhere: no copy of it is kept.
-- A trip removed from the account elsewhere is unlinked, never re-created. Delete trips through the trips page, which also forgets the link.
+- A trip removed from the account elsewhere is deleted here too if it has no unsent changes; otherwise it is kept, unlinked, with a notice, and never re-created. Delete trips through the trips page, which also forgets the link.
 
 ## Hosting
 
