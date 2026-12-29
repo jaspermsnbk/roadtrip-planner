@@ -305,7 +305,9 @@ export class AccountVehicles {
     return result;
   }
 
-  /** `exclusive`, for what the signed-in user asked: refused if someone else is signed in by then. */
+  /**
+   * `exclusive`, for what the signed-in user asked: refused if someone else is signed in by then.
+   */
   private asUser(task: (user: string) => Promise<void>): Promise<void> {
     const user = this.userId();
     return this.exclusive(async () => {
@@ -351,6 +353,7 @@ export class AccountVehicles {
       this.state.set(readState(this.window));
       const listing = await this.list(user);
       this.offline.set(false);
+      this.check(user);
       this.dropOthers(user);
       await this.reconcileAll(user, listing);
     } catch (error) {
@@ -491,7 +494,8 @@ export class AccountVehicles {
       if (this.updateLink(id, inStep)) this.store.upsert(theirs.vehicle);
       return this.clearProblem(id);
     }
-    // Changed here and elsewhere: the account's becomes the vehicle, and this one a copy of its own.
+    // Changed here and elsewhere: the account's becomes the vehicle, and this one a copy of its
+    // own.
     const copy: Vehicle = {
       ...vehicle,
       id: createId(),
@@ -556,7 +560,9 @@ export class AccountVehicles {
     });
   }
 
-  /** A vehicle deleted here is deleted from the account, unless that changed elsewhere meanwhile. */
+  /**
+   * A vehicle deleted here is deleted from the account, unless that changed elsewhere meanwhile.
+   */
   private async deleteRemote(
     user: string,
     id: string,

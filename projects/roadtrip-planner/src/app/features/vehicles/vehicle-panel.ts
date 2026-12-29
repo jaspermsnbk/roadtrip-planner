@@ -437,7 +437,9 @@ export class VehiclePanel {
     this.focus('.add');
   }
 
-  /** The cost estimate follows the vehicle in use, except on a shared trip: there it is asked for. */
+  /**
+   * The cost estimate follows the vehicle in use, except on a shared trip: there it is asked for.
+   */
   private followMpg(mpg: number): void {
     if (!this.shared()) this.useMpg(mpg);
   }

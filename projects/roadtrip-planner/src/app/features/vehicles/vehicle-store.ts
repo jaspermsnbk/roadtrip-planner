@@ -8,7 +8,8 @@ interface Garage {
   readonly selectedId: string | null;
   /**
    * True once the traveler has chosen, a vehicle or none. Until then the account may pick one for
-   * them. Browsers from before this existed count as chosen if they had any vehicle: none was a choice.
+   * them. Browsers from before this existed count as chosen if they had any vehicle: none was a
+   * choice.
    */
   readonly chosen: boolean;
   /** Entries this version cannot read (from a newer one), written back untouched. */

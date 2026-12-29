@@ -3,7 +3,9 @@ import { Button } from '../../ui/button';
 import { Session } from '../account/session';
 import { AccountVehicles, type VehicleSaveStatus } from './account-vehicles';
 
-/** The selected vehicle's place in the account, and what the account did that the user must know. */
+/**
+ * The selected vehicle's place in the account, and what the account did that the user must know.
+ */
 @Component({
   selector: 'app-account-vehicle-controls',
   imports: [Button],
