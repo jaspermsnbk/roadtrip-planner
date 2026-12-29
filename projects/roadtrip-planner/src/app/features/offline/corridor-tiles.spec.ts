@@ -36,6 +36,32 @@ describe('corridorTiles', () => {
     expect(names.size).toBe(tiles.length);
   });
 
+  it('includes the tiles the line only clips', () => {
+    for (const [from, to] of [
+      [DENVER, MOAB],
+      [
+        [-122, 37],
+        [-118, 34],
+      ],
+    ] as [Position, Position][]) {
+      // No buffer to speak of, so that only the traversal is at work.
+      const { tiles, maxZoom } = corridorTiles([from, to], { ...options, bufferMeters: 1 });
+      const names = new Set(tiles.map(name));
+      const missed = new Set<string>();
+      for (let z = 0; z <= maxZoom!; z++) {
+        for (let i = 0; i <= 200_000; i++) {
+          const t = i / 200_000;
+          const on = name(
+            tileAt([from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t], z),
+          );
+          if (!names.has(on)) missed.add(on);
+        }
+      }
+      expect(maxZoom).toBeGreaterThanOrEqual(12);
+      expect([...missed]).toEqual([]);
+    }
+  }, 30_000);
+
   it('takes less detail for a long trip, never more tiles than allowed', () => {
     const long: Position[] = [
       [-122.4, 37.8],

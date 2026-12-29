@@ -34,6 +34,8 @@ let server: Server;
 let address: string;
 /** Stands for no network: every connection is dropped. */
 let down = false;
+/** Tiles send their headers and then no more. */
+let stall = false;
 /** Files served in place of the built ones. */
 const replaced = new Map<string, string>();
 /**
@@ -85,6 +87,11 @@ test.beforeAll(async () => {
     }
     if (turnedAway(request, response)) return;
     const { pathname } = new URL(request.url!, 'http://localhost');
+    if (stall && pathname.startsWith('/tiles/basemap/')) {
+      response.writeHead(200, { 'Content-Type': TYPES['.mvt'], 'Content-Length': '100' });
+      response.write('part');
+      return;
+    }
     if (pathname === '/server/api/me') {
       response.writeHead(200, { 'Content-Type': 'application/json' }).end(USER);
       return;
@@ -127,6 +134,7 @@ test.afterAll(() => {
 
 test.beforeEach(() => {
   down = false;
+  stall = false;
   forwardAuth = null;
   replaced.clear();
   refused.length = 0;
@@ -285,6 +293,38 @@ test('saves the map along the route, and shows the trip without a network', asyn
   const tiles = (await cached(page)).filter((url) => url.includes('/tiles/basemap/'));
   expect(tiles.length).toBeGreaterThan(100);
   expect(tiles.filter((url) => !url.startsWith(`${address}/tiles/`))).toEqual([]);
+
+  // An update without a network fails, and leaves the saved map as it was.
+  down = true;
+  await panel.getByRole('button', { name: 'Update offline map' }).click();
+  await expect(panel.getByRole('alert')).toBeVisible({ timeout: 30_000 });
+  await expect(panel).toContainText('Map saved for');
+  const kept = (await cached(page)).filter((url) => url.includes('/tiles/basemap/'));
+  expect(kept.sort()).toEqual([...tiles].sort());
+
+  // As does one that is cancelled part way.
+  down = false;
+  stall = true;
+  await panel.getByRole('button', { name: 'Update offline map' }).click();
+  await panel.getByRole('button', { name: 'Cancel' }).click();
+  await expect(panel.getByRole('button', { name: 'Update offline map' })).toBeVisible();
+  await expect
+    .poll(async () => (await cached(page)).filter((url) => url.includes('/tiles/basemap/')).length)
+    .toBe(tiles.length);
+
+  // A tile whose body stops short, or that a sign-in redirect answers, is taken from the copy.
+  const body = (url: string) =>
+    page.evaluate(async (url) => (await (await fetch(url)).text()).length, url);
+  expect(await body(tiles[0])).toBe(0);
+  stall = false;
+  forwardAuth = 'redirects';
+  replaced.set('server/login', 'sign in');
+  await context.clearCookies();
+  const proxy = signInAddress;
+  signInAddress = `${address}/server`;
+  expect(await body(tiles[0])).toBe(0);
+  forwardAuth = null;
+  signInAddress = proxy;
 
   down = true;
   await page.route('http://localhost:8002/**', (route) => route.abort());

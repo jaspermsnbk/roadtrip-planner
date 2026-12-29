@@ -99,9 +99,6 @@ export class OfflinePanel {
     const saved = this.map.saved();
     if (!saved || this.map.progress() !== null) return '';
     const name = saved.tripName || 'an unnamed trip';
-    if (!saved.complete) {
-      return `Saving the map for ${name} did not finish, so parts of it are missing.`;
-    }
     const megabytes = Math.max(1, Math.round(saved.bytes / (1024 * 1024)));
     const date = new Date(saved.savedAt).toLocaleDateString();
     let text = `Map saved for ${name} on ${date} (${megabytes} MB). ${detail(saved.maxZoom)}`;

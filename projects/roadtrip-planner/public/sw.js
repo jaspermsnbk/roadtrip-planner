@@ -24,17 +24,29 @@ self.fetch = async (input, init) => {
   return response;
 };
 
-const SAVED_TILES = `roadtrip-offline-map:${base}`;
+const SAVED_TILES = `roadtrip-offline-map:${base}#`;
 const TILE_TIMEOUT_MS = 3000;
 
+async function savedTile(request) {
+  for (const name of await caches.keys()) {
+    if (!name.startsWith(SAVED_TILES)) continue;
+    const found = await caches.match(request, { cacheName: name, ignoreVary: true });
+    if (found) return found;
+  }
+  return undefined;
+}
+
 async function tile(request) {
-  const saved = await caches
-    .match(request, { cacheName: SAVED_TILES, ignoreVary: true })
-    .catch(() => undefined);
+  const saved = await savedTile(request).catch(() => undefined);
   if (!saved) return network(request);
   try {
-    const response = await network(request, { signal: AbortSignal.timeout(TILE_TIMEOUT_MS) });
-    return response.ok ? response : saved;
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(TILE_TIMEOUT_MS)]);
+    const response = await network(request, { signal });
+    // A redirect is an authenticating proxy's sign-in page.
+    if (!response.ok || response.redirected) return saved;
+    // Read here, so that a body that stalls or breaks off falls back too.
+    const body = response.status === 204 ? null : await response.arrayBuffer();
+    return new Response(body, response);
   } catch {
     return saved;
   }
@@ -54,7 +66,9 @@ self.addEventListener('fetch', (event) => {
     origin === self.location.origin &&
     pathname.startsWith(`${base}tiles/`) &&
     event.request.method === 'GET' &&
-    event.request.mode !== 'navigate'
+    event.request.mode !== 'navigate' &&
+    // A download for offline use must come from the network.
+    !event.request.headers.has('X-Roadtrip-Offline-Download')
   ) {
     event.respondWith(tile(event.request));
   }

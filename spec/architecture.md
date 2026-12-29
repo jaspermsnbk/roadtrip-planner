@@ -237,9 +237,9 @@ Production builds are an installable PWA with `@angular/service-worker` (`ngsw-c
 `app/features/offline` (lazy code only). Trips and notes are in IndexedDB and the app is installed by the service worker, so they need nothing more; edits are sent by account sync and co-editing once online.
 
 - `SavedRoutes` keeps each trip's last route (10 trips) in Cache Storage. `RouteState` uses it when the router cannot be reached and the places are unchanged.
-- `OfflineMap` saves one map: the tiles within `CORRIDOR_METERS` of a route, whole zoom levels from the coarsest, at most `MAX_TILES` and `MAX_BYTES`. What is saved is described in `localStorage` `roadtrip:offline-map`.
+- `OfflineMap` saves one map: the tiles within `CORRIDOR_METERS` of a route, whole zoom levels from the coarsest, at most `MAX_TILES` and `MAX_BYTES`. What is saved is described in `localStorage` `roadtrip:offline-map`. A new one is downloaded into its own cache and replaces the old only on success. Deleting the trip removes it.
 - Only tiles under the app's own `tiles/`, named by a kept style (`map-style.json` or `deploy/map-style.json`), may be saved (`basemap.ts`). Any other basemap, the default OpenStreetMap raster one included, is never saved.
-- `public/sw.js` answers a `tiles/` request from the saved map only when the network does not (3 s), and adds nothing to it. Angular's worker never sees these requests.
+- `public/sw.js` answers a `tiles/` request from the saved map only when the network does not (3 s), and adds nothing to it. Downloads are marked with a header, so that they are never answered from a saved map. Angular's worker never sees these requests.
 - Glyphs are not saved: MapLibre draws the labels with a local font when they cannot be fetched.
 
 ## Tests

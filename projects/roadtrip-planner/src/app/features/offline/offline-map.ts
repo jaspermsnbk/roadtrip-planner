@@ -4,9 +4,15 @@ import { RUNTIME_CONFIG } from '../../config/runtime-config';
 import { findBasemap, type Basemap } from './basemap';
 import { corridorTiles } from './corridor-tiles';
 
-/** `public/sw.js` answers from the cache of this name when a tile cannot be fetched. */
+/** `public/sw.js` answers from caches so named when a tile cannot be fetched. */
 export const TILE_CACHE_PREFIX = 'roadtrip-offline-map:';
 export const SAVED_MAP_KEY = 'roadtrip:offline-map';
+/** `public/sw.js` never answers a request with this header from a saved map. */
+export const DOWNLOAD_HEADER = 'X-Roadtrip-Offline-Download';
+/** Held while a map is downloaded, across tabs. */
+const LOCK = 'roadtrip:offline-map';
+/** A download with more of its tiles missing than this has failed. */
+const MAX_MISSING = 0.01;
 export const CORRIDOR_METERS = 2000;
 /** Bounds on what one saved map may take. */
 export const MAX_TILES = 6000;
@@ -18,16 +24,17 @@ const GIVE_UP_AFTER = 20;
 
 /** What is saved on this device, kept in `localStorage`. */
 export interface SavedMap {
+  /** The name of the cache that holds it. */
+  readonly cache: string;
   readonly tripId: string;
   readonly tripName: string;
   readonly routeKey: string;
   readonly savedAt: string;
   readonly bytes: number;
-  /** Every level up to this is saved; null while saving, or if not even the first one is. */
+  /** Every level up to this is saved; null if not even the first one is. */
   readonly maxZoom: number | null;
   /** Parts that could not be fetched. */
   readonly missing: number;
-  readonly complete: boolean;
 }
 
 export interface SaveRequest {
@@ -42,7 +49,7 @@ export interface SaveRequest {
 export class OfflineMap {
   private readonly window = inject(DOCUMENT).defaultView!;
   private readonly styleUrl = inject(RUNTIME_CONFIG).mapStyleUrl;
-  private abort: AbortController | null = null;
+  private running: { readonly tripId: string; readonly abort: AbortController } | null = null;
 
   private readonly current = signal(this.read());
   readonly saved = this.current.asReadonly();
@@ -52,6 +59,10 @@ export class OfflineMap {
   private readonly failure = signal('');
   readonly error = this.failure.asReadonly();
 
+  constructor() {
+    void this.tidy().catch(() => undefined);
+  }
+
   /** Null when this deployment's map may not be saved. Rejects when that cannot be told. */
   basemap(): Promise<Basemap | null> {
     return findBasemap(this.styleUrl, this.window.document.baseURI, (input, init) =>
@@ -59,32 +70,46 @@ export class OfflineMap {
     );
   }
 
-  /** Replaces the saved map. Failures are reported in `error`. */
+  /**
+   * Saves a map in place of the one there is, which is kept until the new one is whole. Failures
+   * are reported in `error`.
+   */
   async save(request: SaveRequest): Promise<void> {
-    if (this.abort) return;
-    const abort = (this.abort = new AbortController());
+    if (this.running) return;
+    const abort = new AbortController();
+    this.running = { tripId: request.tripId, abort };
     this.failure.set('');
     this.fraction.set(0);
     try {
-      await this.download(request, abort.signal);
+      await this.locked(async (free) => {
+        if (!free) throw new OfflineError('Another tab is saving a map.');
+        await this.download(request, abort.signal);
+      });
     } catch (error) {
       if (!abort.signal.aborted) this.failure.set(describe(error));
     } finally {
-      this.abort = null;
+      this.running = null;
       this.fraction.set(null);
     }
   }
 
-  /** Stops saving and drops what was saved so far. */
-  cancel(): Promise<void> {
-    return this.remove();
+  /** Stops saving. The map saved before stays. */
+  cancel(): void {
+    this.running?.abort.abort();
   }
 
   async remove(): Promise<void> {
-    this.abort?.abort();
+    this.cancel();
     this.failure.set('');
     this.store(null);
-    await this.window.caches?.delete(this.cacheName());
+    await this.drop();
+  }
+
+  /** For a deleted trip: its map, name and places are not kept. */
+  async forget(tripId: string): Promise<void> {
+    if (this.running?.tripId === tripId) this.cancel();
+    // Another tab may have saved since this one looked.
+    if (this.read()?.tripId === tripId) await this.remove().catch(() => undefined);
   }
 
   private async download(
@@ -94,76 +119,98 @@ export class OfflineMap {
     if (!this.window.navigator.serviceWorker?.controller) {
       throw new OfflineError('The app is not ready to work offline yet. Reload, then try again.');
     }
-    // Read before anything is dropped: without a network, the old map stays.
     const basemap = await this.basemap();
     if (!basemap) throw new OfflineError("This site's map cannot be saved.");
     const descriptions = await Promise.all(
       basemap.descriptions.map(async (url) => [url, await this.fetch(url, signal)] as const),
     );
-
     const { urls, maxZoom, levels } = plan(basemap, geometry);
     signal.throwIfAborted();
-    await this.window.caches.delete(this.cacheName());
-    const cache = await this.window.caches.open(this.cacheName());
-    // Or a map cancelled just now would be listed again.
-    signal.throwIfAborted();
-    // Asks the browser not to evict it when space runs short.
-    void this.window.navigator.storage?.persist?.();
-    let saved: SavedMap = {
-      tripId,
-      tripName,
-      routeKey,
-      savedAt: new Date().toISOString(),
-      bytes: 0,
-      maxZoom: null,
-      missing: 0,
-      complete: false,
-    };
-    // Written at once, so that a map left half saved by a closed tab can be removed.
-    this.store(saved);
-    for (const [url, { response }] of descriptions) await cache.put(url, response);
 
-    let next = 0;
-    let bytes = 0;
-    let missing = 0;
-    let inARow = 0;
-    let failed: unknown;
-    const worker = async () => {
-      while (next < urls.length && bytes < MAX_BYTES && !failed) {
-        const index = next++;
-        const url = urls[index];
-        try {
-          const { response, size } = await this.fetch(url, signal);
-          signal.throwIfAborted();
-          await cache.put(url, response);
-          bytes += size;
-          inARow = 0;
-        } catch (error) {
-          if (signal.aborted || isQuota(error)) failed = error;
-          else if (++inARow >= GIVE_UP_AFTER) failed = new OfflineError('The download stopped.');
-          missing++;
+    // Left by a download that a closed tab cut short.
+    await this.drop(this.read()?.cache);
+    const name = `${this.prefix()}${Date.now()}`;
+    let done = false;
+    try {
+      const cache = await this.window.caches.open(name);
+      // Asks the browser not to evict it when space runs short.
+      void this.window.navigator.storage?.persist?.();
+      for (const [url, { response }] of descriptions) await cache.put(url, response);
+
+      let next = 0;
+      let bytes = 0;
+      let missing = 0;
+      let inARow = 0;
+      let failed: unknown;
+      const worker = async () => {
+        while (next < urls.length && bytes < MAX_BYTES && !failed && !signal.aborted) {
+          const url = urls[next++];
+          try {
+            const { response, size } = await this.fetch(url, signal).catch(() =>
+              this.fetch(url, signal),
+            );
+            signal.throwIfAborted();
+            await cache.put(url, response);
+            bytes += size;
+            inARow = 0;
+          } catch (error) {
+            if (isQuota(error)) failed = error;
+            else if (++inARow >= GIVE_UP_AFTER) failed = new OfflineError('The download stopped.');
+            missing++;
+          }
+          this.fraction.set(next / urls.length);
         }
-        this.fraction.set(next / urls.length);
-      }
-    };
-    await Promise.all(Array.from({ length: CONCURRENCY }, worker));
+      };
+      await Promise.all(Array.from({ length: CONCURRENCY }, worker));
 
-    // Cancelled: `remove` may have run before the last tile was written.
-    if (signal.aborted) {
-      await this.window.caches.delete(this.cacheName());
-      return;
+      signal.throwIfAborted();
+      if (failed) throw failed;
+      if (missing > next * MAX_MISSING) throw new OfflineError('Too much could not be downloaded.');
+      // Removed in another tab while it was being saved.
+      if (!(await this.window.caches.has(name))) return;
+      // The levels are fetched in order, so those before the first tile not fetched are whole.
+      const whole = levels.filter(({ end }) => end <= next).at(-1)?.zoom ?? null;
+      this.store({
+        cache: name,
+        tripId,
+        tripName,
+        routeKey,
+        savedAt: new Date().toISOString(),
+        bytes,
+        missing,
+        maxZoom: next < urls.length ? whole : maxZoom,
+      });
+      done = true;
+      await this.drop(name);
+    } finally {
+      if (!done) await this.window.caches.delete(name);
     }
-    // The levels are fetched in order, so those before the first tile not fetched are whole.
-    const whole = levels.filter(({ end }) => end <= next).at(-1)?.zoom ?? null;
-    saved = {
-      ...saved,
-      bytes,
-      missing,
-      maxZoom: failed || next < urls.length ? whole : maxZoom,
-      complete: !failed,
-    };
-    this.store(saved);
-    if (failed) throw failed;
+  }
+
+  /** Drops what a cut-short download left, and forgets a map the browser has evicted. */
+  private async tidy(): Promise<void> {
+    if (!this.window.caches) return;
+    await this.locked(async (free) => {
+      if (!free) return;
+      const saved = this.read();
+      if (saved && !(await this.window.caches.has(saved.cache))) this.store(null);
+      await this.drop(saved?.cache);
+    });
+  }
+
+  /** Deletes this app's map caches, all or all but one. */
+  private async drop(keep?: string): Promise<void> {
+    const names = (await this.window.caches?.keys()) ?? [];
+    for (const name of names) {
+      if (name.startsWith(this.prefix()) && name !== keep) await this.window.caches.delete(name);
+    }
+  }
+
+  /** Runs `task`, telling it whether no other tab is downloading. */
+  private async locked(task: (free: boolean) => Promise<void>): Promise<void> {
+    const locks = this.window.navigator.locks;
+    if (!locks) return task(true);
+    await locks.request(LOCK, { ifAvailable: true }, (lock) => task(!!lock));
   }
 
   /** A response to keep, with its size. Rejects for anything that is not the file asked for. */
@@ -171,6 +218,8 @@ export class OfflineMap {
     const response = await this.window.fetch(url, {
       // Never the browser's HTTP cache, which may hold an older basemap.
       cache: 'no-cache',
+      // Or a saved copy could pass for a download when there is no network.
+      headers: { [DOWNLOAD_HEADER]: '1' },
       signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]),
     });
     // A redirect is an authenticating proxy's sign-in page.
@@ -182,8 +231,9 @@ export class OfflineMap {
     };
   }
 
-  private cacheName(): string {
-    return TILE_CACHE_PREFIX + new URL('./', this.window.document.baseURI).pathname;
+  private prefix(): string {
+    // A path cannot hold `#`, so no other deployment on this origin shares the prefix.
+    return `${TILE_CACHE_PREFIX}${new URL('./', this.window.document.baseURI).pathname}#`;
   }
 
   private read(): SavedMap | null {
@@ -237,7 +287,9 @@ class OfflineError extends Error {}
 const isQuota = (error: unknown) => (error as Error | null)?.name === 'QuotaExceededError';
 
 function describe(error: unknown): string {
-  if (isQuota(error)) return 'There is not enough space on this device for the map.';
+  if (isQuota(error)) {
+    return 'There is not enough space on this device for the map. Removing a saved map makes room.';
+  }
   if (error instanceof OfflineError) return error.message;
   return 'The map could not be downloaded. Check your connection and try again.';
 }

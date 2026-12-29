@@ -20,6 +20,7 @@ import {
   type TripSettings,
 } from '@roadtrip/core';
 import * as Y from 'yjs';
+import { OfflineMap } from '../offline/offline-map';
 import { SavedRoutes } from '../offline/saved-routes';
 import * as tripDoc from './trip-doc';
 import { StorageError, TripStorage, fromOtherTab, type StoredDoc } from './trip-storage';
@@ -83,6 +84,7 @@ function summarize({ name, createdAt, updatedAt, stops }: Trip): Summary {
 @Service()
 export class TripStore {
   private readonly savedRoutes = inject(SavedRoutes);
+  private readonly offlineMap = inject(OfflineMap);
   private readonly storage = new TripStorage(
     (name) => this.onDeletedElsewhere(name),
     (unsaved) => this.unsavedState.set(unsaved),
@@ -172,6 +174,7 @@ export class TripStore {
       );
       await this.storage.delete(tripDb(id));
       await this.savedRoutes.forget(id);
+      await this.offlineMap.forget(id);
       // Try again with the space just freed. Failing that, it is retried, and a listed trip
       // without a database is dropped on the next start.
       if (!recorded) await index.flush().catch(() => undefined);

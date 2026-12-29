@@ -18,6 +18,8 @@ export interface CorridorOptions {
 const OVERVIEW_ZOOM = 8;
 const EQUATOR_METERS = 40_075_017;
 const MAX_LATITUDE = 85.0511;
+/** Samples are at most this far apart, in tiles. */
+const STEP = 0.25;
 
 /** Where a position falls on the Web Mercator grid of a zoom level, in tiles. */
 function project([lng, lat]: Position, size: number): [number, number] {
@@ -38,7 +40,8 @@ function level(
   const tiles = new Map<number, Tile>();
   const around = ([px, py]: [number, number], latitude: number) => {
     const tileMeters = (EQUATOR_METERS * Math.cos((latitude * Math.PI) / 180)) / size;
-    const radius = Math.max(bufferMeters / tileMeters, z <= OVERVIEW_ZOOM ? 1 : 0);
+    // At least a step, so that no tile the line only clips falls between two samples.
+    const radius = Math.max(bufferMeters / tileMeters, z <= OVERVIEW_ZOOM ? 1 : STEP);
     const bottom = Math.min(size - 1, Math.floor(py + radius));
     for (let y = Math.max(0, Math.floor(py - radius)); y <= bottom; y++) {
       for (let column = Math.floor(px - radius); column <= Math.floor(px + radius); column++) {
@@ -56,8 +59,8 @@ function level(
     const north = path[i][1] - lat;
     const [ax, ay] = project(path[i - 1], size);
     const [bx, by] = project([lng + east, path[i][1]], size);
-    // Sampled every half tile, along the line as drawn in degrees.
-    const steps = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) * 2));
+    // Sampled along the line as drawn in degrees.
+    const steps = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / STEP));
     for (let step = 1; step <= steps; step++) {
       const t = step / steps;
       around(project([lng + east * t, lat + north * t], size), lat + north * t);
