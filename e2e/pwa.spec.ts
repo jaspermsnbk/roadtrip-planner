@@ -159,7 +159,7 @@ async function install(page: Page): Promise<void> {
   await page.goto(address);
   await mapReady(page);
   await waitForApp(page);
-  // Once more under its control, which keeps the settings files.
+  // Once more, loaded through it from the start.
   await page.reload();
   await mapReady(page);
 }
@@ -181,10 +181,13 @@ test('can be installed', async ({ page, context }) => {
   expect(installabilityErrors.filter(({ errorId }) => errorId !== 'in-incognito')).toEqual([]);
 });
 
-test('opens without a network, map included', async ({ page }) => {
+test('opens without a network after one visit, map included', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  await install(page);
+  await page.goto(address);
+  await mapReady(page);
+  // No reload: the worker takes over the first page, which then has it keep the settings files.
+  await waitForApp(page, ['/config.json', '/map-style.json']);
 
   down = true;
   await page.reload();
@@ -276,6 +279,13 @@ test('offers a new version and takes it on reload', async ({ page }) => {
 });
 
 test('keeps the settings files as good as for ever', async () => {
+  // A leading slash would miss them on a subpath deployment.
+  const source = JSON.parse(
+    await readFile('projects/roadtrip-planner/ngsw-config.json', 'utf8'),
+  ) as { dataGroups: { urls: string[] }[] };
+  expect(
+    source.dataGroups.flatMap(({ urls }) => urls).filter((url) => url.startsWith('/')),
+  ).toEqual([]);
   const { dataGroups } = JSON.parse(
     await readFile(join(directory, 'browser', 'ngsw.json'), 'utf8'),
   ) as { dataGroups: { name: string; maxAge: number }[] };

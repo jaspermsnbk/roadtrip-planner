@@ -24,7 +24,7 @@
   "dataGroups": [
     {
       "name": "deployment-settings",
-      "urls": ["/config.json", "/map-style.json", "/deploy/map-style.json"],
+      "urls": ["config.json", "map-style.json", "deploy/map-style.json"],
       "cacheConfig": {
         "strategy": "freshness",
         "maxSize": 3,

@@ -500,8 +500,9 @@ export class TripStore {
   }
 
   /**
-   * Unlists trips whose database is gone: deleted when the list could not be updated. No tombstone:
-   * if the browser's list of databases was wrong, saving the trip again lists it again.
+   * Unlists trips whose database is gone: deleted when the list could not be updated. If the
+   * browser's list of databases was wrong, a later start does not list the trip again, though its
+   * database stays. No tombstone, so joining it or adding it from the account still can.
    */
   private async dropMissing(): Promise<void> {
     if (typeof indexedDB.databases !== 'function') return;
