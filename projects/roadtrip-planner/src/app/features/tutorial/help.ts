@@ -3,6 +3,9 @@ import { Router } from '@angular/router';
 import { Tutorial } from './tutorial';
 
 export const TUTORIAL_SEEN_KEY = 'roadtrip:tutorial-seen';
+/** Also kept as a cookie for a year, so a browser that drops local storage between sessions still remembers. */
+export const TUTORIAL_SEEN_COOKIE = 'roadtrip-tutorial-seen';
+const COOKIE_MAX_AGE = 60 * 60 * 24 * 365;
 
 /** Pages for reading or paper, and invitations, which get no tutorial and no button for it. */
 const WITHOUT_TUTORIAL = ['/share', '/print', '/join'];
@@ -61,8 +64,10 @@ export class Help {
   }
 
   private seen(): boolean {
+    const document = this.document;
+    if (document.cookie.split('; ').includes(`${TUTORIAL_SEEN_COOKIE}=1`)) return true;
     try {
-      return !!this.document.defaultView?.localStorage.getItem(TUTORIAL_SEEN_KEY);
+      return !!document.defaultView?.localStorage.getItem(TUTORIAL_SEEN_KEY);
     } catch {
       // Storage is blocked.
       return false;
@@ -70,10 +75,13 @@ export class Help {
   }
 
   private markSeen(): void {
+    const secure = this.document.defaultView?.location.protocol === 'https:' ? '; Secure' : '';
+    // Stays in the browser: nothing is sent to a server that does not read it.
+    this.document.cookie = `${TUTORIAL_SEEN_COOKIE}=1; Max-Age=${COOKIE_MAX_AGE}; Path=/; SameSite=Lax${secure}`;
     try {
       this.document.defaultView?.localStorage.setItem(TUTORIAL_SEEN_KEY, '1');
     } catch {
-      // Storage is blocked or full: the tutorial shows again next time.
+      // Storage is blocked or full: the cookie still remembers.
     }
   }
 }

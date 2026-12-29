@@ -1,7 +1,7 @@
 import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
-import { Help, TUTORIAL_SEEN_KEY } from './help';
+import { Help, TUTORIAL_SEEN_COOKIE, TUTORIAL_SEEN_KEY } from './help';
 import { TUTORIAL_STEPS } from './tutorial';
 
 @Component({ template: '' })
@@ -21,6 +21,7 @@ describe('Help', () => {
 
   beforeEach(() => {
     localStorage.clear();
+    document.cookie = `${TUTORIAL_SEEN_COOKIE}=; Max-Age=0; Path=/`;
     TestBed.configureTestingModule({
       providers: [
         provideRouter(
@@ -60,6 +61,17 @@ describe('Help', () => {
     const second = await setup('/trips');
     expect(second.open()).toBe(false);
     expect(second.find('button')?.textContent).toContain('Help');
+  });
+
+  it('remembers the first visit in a cookie, for when local storage is lost', async () => {
+    const first = await setup('/');
+    await vi.waitFor(() => expect(first.open()).toBe(true));
+    expect(document.cookie).toContain(`${TUTORIAL_SEEN_COOKIE}=1`);
+    first.fixture.destroy();
+
+    localStorage.clear();
+    const later = await setup('/trips');
+    expect(later.open()).toBe(false);
   });
 
   it('steps through, closes, and starts over when asked again', async () => {
