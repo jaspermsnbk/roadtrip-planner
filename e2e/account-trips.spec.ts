@@ -171,6 +171,8 @@ test('deletes no version of the account copy that the dialog did not show', asyn
   await expect(page.getByRole('alert')).toContainText('nothing was removed or deleted');
   await expect(page.getByRole('list', { name: 'Saved trips' })).toContainText('Lakes');
   expect((await call(`/${trips[0].id}`)).status).toBe(200);
+  // A request still on its way through `deploy` must not fail the test as it ends.
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
 test('manages account data: lists, downloads, imports again and deletes', async ({
@@ -227,4 +229,46 @@ test('manages account data: lists, downloads, imports again and deletes', async 
   await page.getByLabel('Import a trip file').setInputFiles(file);
   await expect(page.getByText('Imported Lakes.')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Lakes (2)', level: 2 })).toBeVisible();
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+test('drops a delete confirmation when someone else signs in while it is open', async ({ page }, {
+  project,
+}) => {
+  const ada = `ed-${project.name}-${Date.now()}`;
+  const ben = `flo-${project.name}-${Date.now()}`;
+  const who = { name: ben };
+  await deploy(page, who);
+  await page.goto('/trips');
+  await rename(page, 'Untitled trip', 'Bens');
+  await page.getByRole('button', { name: 'Save to account: Bens' }).click();
+  await expect(page.getByText('Saved to your account.')).toBeVisible();
+
+  who.name = ada;
+  await page.reload();
+  await page.getByRole('link', { name: 'Account', exact: true }).click();
+  await expect(page.getByText('There are no trips in your account.')).toBeVisible();
+  await page.getByRole('button', { name: 'Delete all account data' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+
+  // Another tab switches account, and this one hears of it on coming back into view.
+  who.name = ben;
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(dialog).toBeHidden();
+  const list = page.getByRole('list', { name: 'Trips in your account' });
+  await expect(list.getByRole('heading', { name: 'Bens' })).toBeVisible();
+
+  // The same for one trip's confirmation.
+  await page.getByRole('button', { name: 'Delete Bens from your account' }).click();
+  await expect(dialog).toBeVisible();
+  who.name = ada;
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText('There are no trips in your account.')).toBeVisible();
+
+  who.name = ben;
+  await page.reload();
+  await expect(list.getByRole('heading', { name: 'Bens' })).toBeVisible();
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });

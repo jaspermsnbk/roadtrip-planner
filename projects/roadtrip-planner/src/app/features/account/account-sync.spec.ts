@@ -288,7 +288,7 @@ describe('AccountSync', () => {
     signIn(ada);
     await sync.refresh();
 
-    await sync.removeAll();
+    await sync.removeAll('ada');
     expect(server.of('ada').size).toBe(0);
     expect(server.of('ben').size).toBe(1);
     expect(sync.status(id).state).toBe('none');
@@ -297,6 +297,17 @@ describe('AccountSync', () => {
     expect(sync.trips()).toEqual([]);
     await sync.refresh();
     expect(server.of('ada').size).toBe(0);
+  });
+
+  it('deletes nothing for a user who is no longer the one signed in', async () => {
+    await linked();
+    signIn(ben);
+    await store.createTrip('Bens');
+    await sync.link(open().id);
+
+    await expect(sync.removeAll('ada')).rejects.toThrow('no longer signed in as before');
+    expect(server.of('ada').size).toBe(1);
+    expect(server.of('ben').size).toBe(1);
   });
 
   it('does not upload again, on another device, what was deleted with the account', async () => {

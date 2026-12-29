@@ -6,16 +6,21 @@ import {
   inject,
   signal,
   viewChild,
+  effect,
+  untracked,
 } from '@angular/core';
 import { Button } from '../../ui/button';
 import { Dialog } from '../../ui/dialog';
 import { describeProblem } from '../trips/messages';
 import { TripStore } from '../trips/trip-store';
+import { AccountError } from './account-links';
 import { AccountSync, type AccountTrip } from './account-sync';
 import { Session } from './session';
 
 /** What a confirmation is about: one account trip, or everything. */
-type Deletion = { readonly trip: AccountTrip } | { readonly all: readonly AccountTrip[] };
+type Choice = { readonly trip: AccountTrip } | { readonly all: readonly AccountTrip[] };
+/** And whose: only that user's data may be deleted by it. */
+type Deletion = Choice & { readonly user: string };
 
 /** Who is signed in, switching account, and the data the server holds for them (T38). */
 @Component({
@@ -153,7 +158,10 @@ type Deletion = { readonly trip: AccountTrip } | { readonly all: readonly Accoun
               }
             </ul>
           }
-          <p class="mb-3">Copies in this browser and on other devices stay, no longer linked.</p>
+          <p class="mb-3">
+            Copies in this browser and on other devices stay. A trip that another device was asked
+            to save but has not sent yet will still be uploaded when that device reconnects.
+          </p>
           <p class="mb-3">
             Share links, API trips and trips edited together stop being tied to you, but keep
             working for anyone with their token or key.
@@ -188,6 +196,17 @@ export default class AccountPage {
   protected readonly here = computed(() => new Set(this.store.trips().map(({ id }) => id)));
 
   constructor() {
+    const userId = computed(() => this.session.user()?.id);
+    // What was asked, and answered, for one user is nothing to the next.
+    effect(() => {
+      userId();
+      untracked(() => {
+        this.deleting.set(false);
+        this.target.set(null);
+        this.message.set('');
+        this.problem.set('');
+      });
+    });
     void this.account.refresh();
   }
 
@@ -202,8 +221,10 @@ export default class AccountPage {
     if (!this.offline()) this.session.signIn();
   }
 
-  protected confirm(target: Deletion): void {
-    this.target.set(target);
+  protected confirm(choice: Choice): void {
+    const user = this.session.user()?.id;
+    if (!user) return;
+    this.target.set({ ...choice, user });
     this.deleting.set(true);
   }
 
@@ -212,12 +233,16 @@ export default class AccountPage {
     this.deleting.set(false);
     if (!target) return Promise.resolve();
     return this.attempt(async () => {
+      // Should the user have changed before the dialog could close.
+      if (target.user !== this.session.user()?.id) {
+        throw new AccountError('You are no longer signed in as before. Nothing was changed.');
+      }
       if ('trip' in target) {
         // The version the list showed when the dialog opened.
         await this.account.removeFromAccount(target.trip.id, target.trip.revision);
         this.message.set(`Deleted ${target.trip.name} from your account.`);
       } else {
-        await this.account.removeAll();
+        await this.account.removeAll(target.user);
         this.message.set('Deleted all your account data.');
       }
       // The storage used has changed.

@@ -332,11 +332,14 @@ export class AccountSync {
   }
 
   /**
-   * Deletes everything the server holds for the signed-in user. Trips in this browser stay, no
-   * longer linked.
+   * Deletes everything the server holds for `user`. Trips in this browser stay, no longer linked.
+   * `user` is whose data was asked to be deleted: refused unless they are the one signed in.
    */
-  removeAll(): Promise<void> {
-    return this.asUser(async (user) => {
+  removeAll(user: string): Promise<void> {
+    return this.exclusive(async () => {
+      if (user !== this.userId()) {
+        throw new AccountError('You are no longer signed in as before. Nothing was changed.');
+      }
       let response: Response;
       try {
         response = await this.send(user, ACCOUNT_PATH, { method: 'DELETE' });
