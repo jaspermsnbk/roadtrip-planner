@@ -157,6 +157,7 @@ An electric vehicle takes a range, battery size, peak charging power and connect
 - Such a link cannot be revoked (one stored on a share server can), and it does not follow later changes to the trip.
 - Long trips make long links, and some chat and mail apps cut those off. Export a backup from Trips instead.
 - The host must serve `index.html` for `/share`.
+- A link holds at most 2 MB of trip data, counted before compression. A share server has its own limit on top: `MAX_BODY_BYTES` (1 MB by default).
 
 ## Importing from other maps
 

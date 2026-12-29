@@ -60,7 +60,6 @@ export class Session {
       this.window.removeEventListener('online', check);
     });
     void this.refresh();
-    this.keepSettings();
   }
 
   /** Asks the server again. Never rejects: without an answer, what was known stays. */
@@ -107,29 +106,6 @@ export class Session {
     } catch {
       // Offline, not such a server, or expired, which `fetch` has recorded.
     }
-  }
-
-  /**
-   * Has the service worker keep the settings files as soon as it is in charge: a first visit asked
-   * for them before that. Without a copy, an ended session would leave the app with the defaults,
-   * not knowing of a server to sign in to.
-   */
-  private keepSettings(): void {
-    const worker = this.window.navigator?.serviceWorker;
-    if (!worker) return;
-    const keep = () => {
-      const config = new URL('config.json', this.window.document.baseURI).href;
-      for (const url of [config, this.config.mapStyleUrl]) {
-        if (!this.sameOrigin(url)) continue;
-        // The answer is for the service worker; without one, the next visit tries again.
-        this.window
-          .fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(TIMEOUT_MS) })
-          .catch(() => undefined);
-      }
-    };
-    worker.addEventListener('controllerchange', keep);
-    this.destroyRef.onDestroy(() => worker.removeEventListener('controllerchange', keep));
-    if (worker.controller) keep();
   }
 
   private set(status: SessionStatus, user: Account | null): void {
