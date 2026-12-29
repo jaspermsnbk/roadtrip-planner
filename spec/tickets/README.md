@@ -39,7 +39,7 @@ Tickets are mirrored to GitHub issues: after adding a ticket or changing a statu
 | T19 | Offline access (v2) | F16 | T12 | todo |
 | T21 | Rename a trip from the planning page | F19 | T02 | done |
 | T22 | Self-hosting follow-ups | F20 | T13 | in progress |
-| T23 | PWA and offline follow-ups | F18 | T12 | todo |
+| T23 | PWA and offline follow-ups | F18 | T12 | in progress |
 | T24 | Co-editing follow-ups | F11 | T16 | in progress |
 | T25 | Choosing a vehicle changes the shared fuel estimate | F7, F11 | T14, T16 | in progress |
 | T26 | Container images and CI | F20 | T13 | done |
