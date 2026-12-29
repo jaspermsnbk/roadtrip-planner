@@ -46,7 +46,7 @@ Tickets are mirrored to GitHub issues: after adding a ticket or changing a statu
 | T27 | Helm chart templates | F20 | T13 | done |
 | T28 | Argo CD application and first deploy | F20 | T26, T27 | done |
 | T29 | Self-hosted map region | F20 | T28 | done |
-| T30 | Backups and operations | F20 | T28 | todo |
+| T30 | Backups and operations | F20 | T28 | in progress |
 
 Not ticketed: F13 (cut), F15 (cut), F17 (parked).
 | T31 | Off-cluster map builds | F20 | T27 | in progress |
