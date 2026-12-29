@@ -38,10 +38,10 @@ Tickets are mirrored to GitHub issues: after adding a ticket or changing a statu
 | T18 | Typical traffic (v2, tier unconfirmed) | F14 | T05, T11 | in progress |
 | T19 | Offline access (v2) | F16 | T12 | in progress |
 | T21 | Rename a trip from the planning page | F19 | T02 | done |
-| T22 | Self-hosting follow-ups | F20 | T13 | in progress |
-| T23 | PWA and offline follow-ups | F18 | T12 | in progress |
-| T24 | Co-editing follow-ups | F11 | T16 | in progress |
-| T25 | Choosing a vehicle changes the shared fuel estimate | F7, F11 | T14, T16 | in progress |
+| T22 | Self-hosting follow-ups | F20 | T13 | done |
+| T23 | PWA and offline follow-ups | F18 | T12 | done |
+| T24 | Co-editing follow-ups | F11 | T16 | done |
+| T25 | Choosing a vehicle changes the shared fuel estimate | F7, F11 | T14, T16 | done |
 | T26 | Container images and CI | F20 | T13 | done |
 | T27 | Helm chart templates | F20 | T13 | done |
 | T28 | Argo CD application and first deploy | F20 | T26, T27 | done |
@@ -55,8 +55,8 @@ Not ticketed: F13 (cut), F15 (cut), F17 (parked).
 | T34 | Web app: signed-in user | F19 | T32 | done |
 | T35 | Web app: trips linked to your account | F19 | T33, T34 | done |
 | T36 | Helm chart: protect the identity headers | F19, F20 | T27, T32 | done |
-| T37 | Show routing coverage on the map | F20 | T31 | in progress |
-| T38 | Account page | F19 | T34, T35 | in progress |
+| T37 | Show routing coverage on the map | F20 | T31 | done |
+| T38 | Account page | F19 | T34, T35 | done |
 | T39 | Sign in with Google or a passkey, and merge duplicate accounts | F19, F20 | T38, T40 | todo |
 | T40 | Turn accounts on in production | F19, F20 | T28, T35, T36 | in progress |
 | T41 | Keep vehicles in your account | F7, F19 | T33, T35 | done |
