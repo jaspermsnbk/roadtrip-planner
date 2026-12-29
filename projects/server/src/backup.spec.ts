@@ -1,7 +1,16 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { Store } from './store';
 
@@ -74,6 +83,53 @@ describe('backup.mjs', () => {
       'roadtrip-20000103T000000Z.sqlite',
       expect.stringMatching(/^roadtrip-2\d{7}T\d{6}Z\.sqlite$/),
     ]);
+  });
+
+  it('keeps the new backup when others are dated later, and clears old partial files', () => {
+    mkdirSync(backups);
+    for (const day of ['01', '02']) {
+      writeFileSync(join(backups, `roadtrip-299901${day}T000000Z.sqlite`), '');
+    }
+    const stale = '.roadtrip-20000101T000000Z.sqlite.partial';
+    const fresh = '.roadtrip-20000102T000000Z.sqlite.partial';
+    for (const name of [stale, fresh]) writeFileSync(join(backups, name), '');
+    utimesSync(join(backups, stale), new Date(0), new Date(0));
+    run('backup', backups, '--keep', '2');
+    expect(list()).toEqual([
+      fresh,
+      expect.stringMatching(/^roadtrip-20\d{6}T\d{6}Z\.sqlite$/),
+      'roadtrip-29990102T000000Z.sqlite',
+    ]);
+  });
+
+  it('restores a database from before there were accounts', () => {
+    // As releases up to v0.3.0 made it: no account_trips table and no user_id columns.
+    const old = join(dir, 'old.sqlite');
+    const db = new DatabaseSync(old);
+    db.exec(`
+      CREATE TABLE items (kind TEXT NOT NULL, id TEXT NOT NULL, token_hash BLOB NOT NULL,
+        data TEXT NOT NULL, bytes INTEGER NOT NULL, created_at TEXT NOT NULL,
+        PRIMARY KEY (kind, id)) STRICT;
+      CREATE TABLE rooms (id TEXT PRIMARY KEY, key_hash BLOB NOT NULL, owner_hash BLOB NOT NULL,
+        state BLOB NOT NULL, activity TEXT NOT NULL, revision INTEGER NOT NULL,
+        bytes INTEGER NOT NULL, updated_at TEXT NOT NULL) STRICT;
+    `);
+    const id = 'a'.repeat(22);
+    db.prepare('INSERT INTO items VALUES (?, ?, ?, ?, ?, ?)').run(
+      'share',
+      id,
+      new Uint8Array(32),
+      'old',
+      3,
+      now,
+    );
+    db.close();
+
+    run('restore', old);
+    store.close();
+    store = new Store(dbPath, 1_000_000);
+    expect(store.get('share', id)).toBe('old');
+    expect(store.listTrips('someone')).toEqual([]);
   });
 
   it('refuses to restore a file that is not a sound backup', () => {

@@ -18,14 +18,17 @@ import {
   readdirSync,
   renameSync,
   rmSync,
+  statSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { backup, DatabaseSync } from 'node:sqlite';
 import { parseArgs } from 'node:util';
 
 const BACKUP_NAME = /^roadtrip-\d{8}T\d{6}Z\.sqlite$/;
-const TABLES = ['account_trips', 'items', 'rooms'];
+const PARTIAL_NAME = /^\.roadtrip-\d{8}T\d{6}Z\.sqlite\.partial$/;
+/** In every release's database. The server adds any others when it starts. */
+const TABLES = ['items', 'rooms'];
 
 /** Throws unless the file is a sound database of this server's. */
 function verify(path) {
@@ -80,12 +83,22 @@ function snapshot(dbPath, directory, name) {
 
 const stamp = () => new Date().toISOString().replace(/\.\d+|[-:]/g, '');
 
-/** Removes all but the newest `keep` backups, and only files this script names. */
-function prune(directory, keep) {
-  const names = readdirSync(directory)
-    .filter((name) => BACKUP_NAME.test(name))
-    .sort();
-  for (const name of names.slice(0, -keep)) rmSync(join(directory, name));
+/**
+ * Keeps `made`, just written, and the last `keep - 1` others by name, so that a file dated in the
+ * future cannot push it out. Also removes what an interrupted run left, once no run can still be
+ * writing it. Only files this script names are touched.
+ */
+function prune(directory, keep, made) {
+  const all = readdirSync(directory);
+  const others = all.filter((name) => BACKUP_NAME.test(name) && name !== made).sort();
+  for (const name of others.slice(0, Math.max(0, others.length - keep + 1))) {
+    rmSync(join(directory, name));
+  }
+  for (const name of all.filter((name) => PARTIAL_NAME.test(name))) {
+    const path = join(directory, name);
+    const age = Date.now() - (statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? Date.now());
+    if (age > 60 * 60 * 1000) rmSync(path, { force: true });
+  }
 }
 
 async function restore(file, dbPath) {
@@ -118,7 +131,7 @@ if (command === 'backup') {
   if (!directory) throw new Error('Name a directory, or set BACKUP_DIR');
   if (!Number.isInteger(keep) || keep < 1) throw new Error('Keep at least one backup');
   const target = snapshot(dbPath, resolve(directory), `roadtrip-${stamp()}.sqlite`);
-  prune(resolve(directory), keep);
+  prune(resolve(directory), keep, basename(target));
   console.log(`Backed up to ${target}`);
 } else if (command === 'restore' && argument) {
   await restore(resolve(argument), dbPath);

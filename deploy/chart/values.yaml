@@ -74,6 +74,8 @@ web:
 # ---------------------------------------------------------------------------
 server:
   enabled: true
+  # Runs no server and suspends backups, to work on its database: see "Restoring" in README.md.
+  stopped: false
   image:
     repository: ghcr.io/jaspermsnbk/roadtrip-planner-server
     tag: main

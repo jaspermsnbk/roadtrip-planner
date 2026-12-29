@@ -191,7 +191,7 @@ kubectl -n roadtrip exec $server -- sh -c 'cat /tmp/backup/*.sqlite' > roadtrip.
 A server older than `backup.mjs` can make the same copy with:
 
 ```bash
-kubectl -n roadtrip exec $server -- node -e "const { DatabaseSync } = require('node:sqlite'); new DatabaseSync('/data/roadtrip.sqlite', { readOnly: true }).prepare('VACUUM INTO ?').run('/tmp/roadtrip.sqlite')"
+kubectl -n roadtrip exec $server -- node -e "const { DatabaseSync } = require('node:sqlite'); require('node:fs').rmSync('/tmp/roadtrip.sqlite', { force: true }); new DatabaseSync('/data/roadtrip.sqlite', { readOnly: true }).prepare('VACUUM INTO ?').run('/tmp/roadtrip.sqlite')"
 kubectl -n roadtrip exec $server -- cat /tmp/roadtrip.sqlite > roadtrip.sqlite
 ```
 
@@ -206,9 +206,48 @@ kubectl -n roadtrip exec $pod -- node backup.mjs restore /tmp/restore.sqlite
 kubectl -n roadtrip delete $pod
 ```
 
-The restore checks the file first and saves the current database as `/data/before-restore-<time>.sqlite`; delete that once you are satisfied. The server keeps running until the last command restarts it, so there is nothing to scale down (Argo CD's self-heal would undo that). A new, empty volume is restored the same way.
+The restore checks the file first and saves the current database as `/data/before-restore-<time>.sqlite`; delete that once you are satisfied. The server keeps running until the last command restarts it.
 
-If the current database is too damaged to be saved, the restore stops. Copy `/data` elsewhere, delete `/data/roadtrip.sqlite`, `-wal` and `-shm`, and run it again.
+**A new, empty volume** looks healthy: the server creates an empty database, and the CronJob backs that up as a valid backup. After `keep` runs, only empty backups are left. Set `server.stopped: true`, which also suspends the CronJob, and restore as below.
+
+### If the server does not start
+
+With a damaged database the server crash-loops, so there is nothing to `exec` into. Stop it and restore from a pod of its own.
+
+1. Set `server.stopped: true` and upgrade. With Argo CD, commit it to your values file and sync: a `kubectl scale` would be undone by self-heal.
+2. Start a pod on the data volume, with the server's image and release (`kubectl -n roadtrip get pvc` lists the claim):
+
+   ```bash
+   kubectl -n roadtrip apply -f - <<'EOF'
+   apiVersion: v1
+   kind: Pod
+   metadata:
+     name: roadtrip-restore
+   spec:
+     restartPolicy: Never
+     securityContext: { runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000 }
+     containers:
+       - name: restore
+         image: ghcr.io/jaspermsnbk/roadtrip-planner-server:X.Y.Z
+         command: [sleep, '3600']
+         volumeMounts: [{ name: data, mountPath: /data }]
+     volumes:
+       - name: data
+         persistentVolumeClaim: { claimName: roadtrip-roadtrip-planner-server }
+   EOF
+   kubectl -n roadtrip wait --for=condition=Ready pod/roadtrip-restore --timeout=5m
+   ```
+
+3. Move the damaged files aside (skip this on an empty or sound database), and restore:
+
+   ```bash
+   kubectl -n roadtrip exec -i roadtrip-restore -- sh -c 'cat > /tmp/restore.sqlite' < roadtrip-YYYYMMDDTHHMMSSZ.sqlite
+   kubectl -n roadtrip exec roadtrip-restore -- sh -c 'd=/data/damaged-$(date +%s) && mkdir $d && mv /data/roadtrip.sqlite* $d/'
+   kubectl -n roadtrip exec roadtrip-restore -- node backup.mjs restore /tmp/restore.sqlite
+   kubectl -n roadtrip delete pod roadtrip-restore
+   ```
+
+4. Once the restore has said `Restored`, set `server.stopped: false` again.
 
 ## Checking the chart
 

@@ -10,6 +10,7 @@ metadata:
 spec:
   schedule: {{ $backup.schedule | quote }}
   concurrencyPolicy: Forbid
+  suspend: {{ .Values.server.stopped }}
   startingDeadlineSeconds: 3600
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3

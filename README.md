@@ -78,6 +78,16 @@ docker compose -f deploy/compose.yaml exec server node backup.mjs restore /tmp/r
 docker compose -f deploy/compose.yaml restart server
 ```
 
+If the server does not start because its database is damaged, stop it and do the whole restore in one new container. The damaged files are kept in the volume:
+
+```bash
+docker compose -f deploy/compose.yaml stop server
+docker compose -f deploy/compose.yaml run --rm --no-deps -T server sh -c 'cat > /tmp/restore.sqlite && d=/data/damaged-$(date +%s) && mkdir $d && mv /data/roadtrip.sqlite* $d/ && node backup.mjs restore /tmp/restore.sqlite' < roadtrip-YYYYMMDDTHHMMSSZ.sqlite
+docker compose -f deploy/compose.yaml start server
+```
+
+Run the last command only once the restore has said `Restored`. A new, empty volume looks healthy and backs up as a valid, empty database: restore it before such copies replace your good ones.
+
 To upgrade, back up, check out a release tag and run `docker compose -f deploy/compose.yaml up -d --build`. On Kubernetes, see the [chart's README](deploy/chart/README.md#backups).
 
 ### Opening it to others
