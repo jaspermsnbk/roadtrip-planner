@@ -1,8 +1,8 @@
 import {
   ApplicationConfig,
   isDevMode,
-  provideBrowserGlobalErrorListeners,
   inject,
+  provideBrowserGlobalErrorListeners,
   provideEnvironmentInitializer,
 } from '@angular/core';
 import { UrlSerializer, provideRouter, withComponentInputBinding } from '@angular/router';

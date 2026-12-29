@@ -105,7 +105,9 @@ type Deletion = Choice & { readonly user: string };
         </div>
         @if (trips.length) {
           <p class="text-muted-color mt-2 text-sm">
-            Import the downloaded file on the Trips page to get the trips back.
+            Import the downloaded file on the Trips page to get the trips back. The file holds trips
+            only: vehicles saved to your account are not in it, and stay in the account and in the
+            browsers that have them.
           </p>
         }
       } @else {
@@ -147,7 +149,7 @@ type Deletion = Choice & { readonly user: string };
         } @else {
           <p class="mb-3">
             {{ target.all.length }} {{ target.all.length === 1 ? 'trip' : 'trips' }} will be deleted
-            from your account, and so are the vehicles saved to it. This cannot be undone.
+            from your account, along with the vehicles saved to it. This cannot be undone.
           </p>
           @if (target.all.length) {
             <ul class="mb-3 max-h-32 list-disc overflow-y-auto pl-5 break-words" tabindex="0">

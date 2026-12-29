@@ -8,7 +8,7 @@ interface Garage {
   readonly selectedId: string | null;
   /**
    * True once the traveler has chosen, a vehicle or none. Until then the account may pick one for
-   * them. Browsers from before this existed count as chosen if they had a vehicle selected.
+   * them. Browsers from before this existed count as chosen if they had any vehicle: none was a choice.
    */
   readonly chosen: boolean;
   /** Entries this version cannot read (from a newer one), written back untouched. */
@@ -38,7 +38,7 @@ function read(text: string | null): Garage {
   return {
     vehicles: known,
     selectedId: id,
-    chosen: typeof chosen === 'boolean' ? chosen : id !== null,
+    chosen: typeof chosen === 'boolean' ? chosen : id !== null || known.length > 0,
     unknown,
   };
 }
@@ -102,6 +102,15 @@ export class VehicleStore {
       vehicles: vehicles.some((v) => v.id === vehicle.id)
         ? vehicles.map((v) => (v.id === vehicle.id ? vehicle : v))
         : [...vehicles, vehicle],
+    }));
+  }
+
+  /** Removes vehicles that were brought in for someone else. A selection among them is undone. */
+  discard(ids: readonly string[]): void {
+    this.change(({ vehicles, selectedId, chosen }) => ({
+      vehicles: vehicles.filter(({ id }) => !ids.includes(id)),
+      selectedId: ids.includes(selectedId ?? '') ? null : selectedId,
+      chosen: chosen && !ids.includes(selectedId ?? ''),
     }));
   }
 

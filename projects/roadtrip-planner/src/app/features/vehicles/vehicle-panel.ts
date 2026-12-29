@@ -230,11 +230,20 @@ const percent = (share: number) => `${Math.round(share * 100)}%`;
       </div>
       <app-dialog header="Delete vehicle?" [(visible)]="deleting">
         <p class="mb-3 break-words">
-          “{{ pending()?.name }}” is saved to your account, so deleting it also removes it from your
-          account and your other devices.
+          “{{ pending()?.name }}”
+          {{
+            pendingOwner() === 'you'
+              ? 'is saved to your account, so deleting it also removes it from your account and your other devices.'
+              : 'is saved to another account. Deleting it here also removes it from that account, the next time its owner signs in on this browser.'
+          }}
         </p>
         <div class="flex justify-end gap-2">
-          <app-button label="Cancel" variant="secondary" (pressed)="deleting.set(false)" />
+          <app-button
+            data-autofocus
+            label="Cancel"
+            variant="secondary"
+            (pressed)="deleting.set(false)"
+          />
           <app-button label="Delete vehicle" (pressed)="confirmDelete()" />
         </div>
       </app-dialog>
@@ -254,6 +263,10 @@ export class VehiclePanel {
   /** Asks first about deleting a vehicle that is in the account. */
   protected readonly deleting = signal(false);
   protected readonly pending = signal<Vehicle | null>(null);
+  protected readonly pendingOwner = computed(() => {
+    const vehicle = this.pending();
+    return vehicle ? this.account.linkOwner(vehicle.id) : null;
+  });
   /** The open form, if any. */
   protected readonly editing = signal<{ readonly vehicle: Vehicle | null } | null>(null);
   /** Says that a stop was added, until the next choice here or another trip. */
@@ -406,7 +419,7 @@ export class VehiclePanel {
   }
 
   protected remove(vehicle: Vehicle): void {
-    if (this.account.inAccount(vehicle.id)) {
+    if (this.account.linkOwner(vehicle.id)) {
       this.pending.set(vehicle);
       this.deleting.set(true);
       return;

@@ -1,7 +1,7 @@
 import { Component, computed, inject, input, signal } from '@angular/core';
 import { Button } from '../../ui/button';
 import { Session } from '../account/session';
-import { AccountVehicles } from './account-vehicles';
+import { AccountVehicles, type VehicleSaveStatus } from './account-vehicles';
 
 /** The selected vehicle's place in the account, and what the account did that the user must know. */
 @Component({
@@ -15,14 +15,13 @@ import { AccountVehicles } from './account-vehicles';
         @for (notice of account.notices(); track notice.id) {
           <div class="border-surface-500 my-2 flex items-start gap-3 rounded border p-2 text-sm">
             <p class="min-w-0 flex-1 break-words">{{ notice.text }}</p>
-            <button
-              type="button"
-              class="border-surface-500 min-h-8 shrink-0 rounded border px-2"
-              [attr.aria-label]="'Dismiss: ' + notice.text"
-              (click)="account.dismiss(notice.id)"
-            >
-              Dismiss
-            </button>
+            <app-button
+              class="shrink-0"
+              label="Dismiss"
+              variant="secondary"
+              [ariaLabel]="'Dismiss: ' + notice.text"
+              (pressed)="account.dismiss(notice.id)"
+            />
           </div>
         }
         <p class="text-sm empty:hidden">{{ result() }}</p>
@@ -55,7 +54,7 @@ export class AccountVehicleControls {
   protected readonly account = inject(AccountVehicles);
   protected readonly session = inject(Session);
   protected readonly result = signal('');
-  protected readonly saving = computed(() => {
+  protected readonly saving = computed((): VehicleSaveStatus => {
     const vehicle = this.vehicle();
     return vehicle ? this.account.status(vehicle.id) : { state: 'none', message: '' };
   });

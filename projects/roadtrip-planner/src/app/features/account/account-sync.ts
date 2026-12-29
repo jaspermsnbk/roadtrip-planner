@@ -13,6 +13,7 @@ import { TRIP_LIMITS, createId, parseTrip, type Trip } from '@roadtrip/core';
 import { CoEditing } from '../coediting/co-editing';
 import { describeProblem } from '../trips/messages';
 import { TripStore } from '../trips/trip-store';
+import { AccountVehicles } from '../vehicles/account-vehicles';
 import {
   ACCOUNT_KEY,
   AccountError,
@@ -23,7 +24,6 @@ import {
   type AccountState,
   type TripLink,
 } from './account-links';
-import { AccountVehicles } from '../vehicles/account-vehicles';
 import { Session, SignInRequiredError } from './session';
 
 /** Edits are gathered this long before being sent: the server takes 20 writes a minute. */

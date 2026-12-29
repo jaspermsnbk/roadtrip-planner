@@ -1,6 +1,7 @@
 /**
- * Shared trips, API trips, co-edited trips, and account trips and vehicles in SQLite, through Node's own `node:sqlite`: no native module to build,
- * and the few statements here need nothing more.
+ * Shared trips, API trips, co-edited trips, and account trips and vehicles in SQLite, through
+ * Node's own `node:sqlite`: no native module to build, and the few statements here need nothing
+ * more.
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { mkdirSync } from 'node:fs';

@@ -42,6 +42,8 @@ export interface VehicleLink {
 interface VehicleAccountState {
   readonly links: Readonly<Record<string, VehicleLink>>;
   readonly notices: readonly AccountNotice[];
+  /** Vehicles the user stopped saving to an account, by whose: never brought back in from it. */
+  readonly unlinked: Readonly<Record<string, string>>;
 }
 
 /**
@@ -88,7 +90,7 @@ class Halt extends Error {
   }
 }
 
-const EMPTY: VehicleAccountState = { links: {}, notices: [] };
+const EMPTY: VehicleAccountState = { links: {}, notices: [], unlinked: {} };
 
 function readState(window: Window): VehicleAccountState {
   try {
@@ -101,7 +103,11 @@ function readState(window: Window): VehicleAccountState {
         typeof link?.user === 'string' && [link.revision, link.base, link.sent].every(text),
     );
     const notices = Array.isArray(value?.notices) ? (value.notices as AccountNotice[]) : [];
+    const unlinked = Object.entries((value?.unlinked ?? {}) as Record<string, unknown>).filter(
+      (entry): entry is [string, string] => typeof entry[1] === 'string',
+    );
     return {
+      unlinked: Object.fromEntries(unlinked),
       links: Object.fromEntries(links),
       notices: notices.filter((notice) =>
         [notice?.id, notice?.user, notice?.text].every((field) => typeof field === 'string'),
@@ -223,10 +229,13 @@ export class AccountVehicles {
       : say('saved', 'Saved to your account.');
   }
 
-  /** True when deleting the vehicle here also deletes it from the signed-in user's account. */
-  inAccount(vehicleId: string): boolean {
+  /**
+   * Whose account the vehicle is linked to, if any: deleting it here deletes it from that account,
+   * for the signed-in user ('you') or when they next sign in here ('other').
+   */
+  linkOwner(vehicleId: string): 'you' | 'other' | null {
     const link = this.state().links[vehicleId];
-    return !!link && link.user === this.userId();
+    return !link ? null : link.user === this.userId() ? 'you' : 'other';
   }
 
   /** Brings everything up to date. Never rejects. */
@@ -239,6 +248,8 @@ export class AccountVehicles {
     return this.asUser(async (user) => {
       if (this.stored().links[vehicleId]) return;
       if (!this.store.vehicles().some(({ id }) => id === vehicleId)) return;
+      const { [vehicleId]: _, ...unlinked } = this.stored().unlinked;
+      this.write({ ...this.stored(), unlinked });
       if (!this.setLink(vehicleId, { user, revision: null, base: null, sent: null })) {
         throw new AccountError(
           'This browser could not record that, so the vehicle was not linked.',
@@ -251,7 +262,14 @@ export class AccountVehicles {
   /** Stops saving a vehicle to the account. Both copies stay as they are. */
   unlink(vehicleId: string): Promise<void> {
     return this.exclusive(async () => {
+      const user = this.stored().links[vehicleId]?.user;
       this.forget(vehicleId);
+      // So that deleting it here later does not bring it back from the account.
+      if (user)
+        this.write({
+          ...this.stored(),
+          unlinked: { ...this.stored().unlinked, [vehicleId]: user },
+        });
       await this.pass();
     });
   }
@@ -264,6 +282,9 @@ export class AccountVehicles {
         Object.entries(state.links).filter(([, link]) => link.user !== user),
       ),
       notices: state.notices.filter((notice) => notice.user !== user),
+      unlinked: Object.fromEntries(
+        Object.entries(state.unlinked).filter(([, who]) => who !== user),
+      ),
     });
     this.problems.set({});
   }
@@ -330,6 +351,7 @@ export class AccountVehicles {
       this.state.set(readState(this.window));
       const listing = await this.list(user);
       this.offline.set(false);
+      this.dropOthers(user);
       await this.reconcileAll(user, listing);
     } catch (error) {
       if (error instanceof Halt) {
@@ -342,6 +364,22 @@ export class AccountVehicles {
     } finally {
       this.soon(next);
     }
+  }
+
+  /**
+   * Vehicles brought in from another user's account, with nothing of theirs unsent, are not shown
+   * to this user. They are still in that account and come back when that user signs in.
+   */
+  private dropOthers(user: string): void {
+    const gone: string[] = [];
+    for (const [id, link] of Object.entries(this.stored().links)) {
+      const vehicle = this.store.vehicles().find((v) => v.id === id);
+      if (link.user !== user && vehicle && link.base !== null && hashOf(vehicle) === link.base) {
+        gone.push(id);
+        this.forget(id);
+      }
+    }
+    if (gone.length) this.store.discard(gone);
   }
 
   private async list(user: string): Promise<Listing> {
@@ -398,7 +436,8 @@ export class AccountVehicles {
     for (const [id, remote] of known) {
       this.check(user);
       // One deleted just now is gone, or comes back with the next pass.
-      if (settled.has(id) || mine(id) || this.stored().links[id]) continue;
+      const stored = this.stored();
+      if (settled.has(id) || mine(id) || stored.links[id] || stored.unlinked[id] === user) continue;
       if (!this.setLink(id, { user, revision: remote.revision, base: remote.hash, sent: null })) {
         continue;
       }

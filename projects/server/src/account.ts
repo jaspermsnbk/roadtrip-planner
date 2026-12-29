@@ -1,6 +1,6 @@
 /**
- * Trips and vehicles kept in a signed-in user's account (F19). Every query is by the caller's id, so someone
- * else's is simply not there.
+ * Trips and vehicles kept in a signed-in user's account (F19). Every query is by the caller's id,
+ * so someone else's is simply not there.
  */
 import { parseTrip, parseVehicle, serializeTripsFile } from '@roadtrip/core';
 import type { Context, Hono, MiddlewareHandler } from 'hono';

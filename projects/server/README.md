@@ -139,7 +139,7 @@ Trips a signed-in user keeps on the server, to open on another device. Each user
 | `PUT /api/account/trips/:id`    | Body `{ trip, revision }`. `201 { revision }` when new to the account, otherwise `200`.                                                                                                               |
 | `DELETE /api/account/trips/:id` | `204`. With `?revision=`, only if that is still the revision.                                                                                                                                         |
 
-- Vehicles have their own routes, with the same identity, origin, `X-Roadtrip-User`, revision and rate limit rules. Only that user ever sees them. They are not part of trips, shares, rooms or the export.
+- Vehicles have their own routes, with the same identity, origin, `X-Roadtrip-User`, revision and rate limit rules. Only that user ever sees them. They are not part of trips, shares, rooms or `GET /api/account/export`: that file is the trips file format, which has no place for vehicles, so vehicles are not in the data download.
 
   | Request                            | Answer                                                                                                    |
   | ---------------------------------- | --------------------------------------------------------------------------------------------------------- |

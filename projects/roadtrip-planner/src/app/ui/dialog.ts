@@ -33,8 +33,14 @@ export class Dialog {
       if (dialog.open) dialog.close();
       else {
         dialog.showModal();
-        // Start in the first field. Optimus buttons all carry `autofocus`, which would win.
-        dialog.querySelector<HTMLElement>('input, select, textarea')?.focus();
+        // Start in the first field, or in what is marked `data-autofocus` (a field or a button).
+        // Optimus buttons all carry `autofocus`, which would win.
+        const marked = dialog.querySelector<HTMLElement>('[data-autofocus]');
+        const target = marked?.matches('button, input, select, textarea')
+          ? marked
+          : (marked?.querySelector<HTMLElement>('button, input, select, textarea') ??
+            dialog.querySelector<HTMLElement>('input, select, textarea'));
+        target?.focus();
       }
     });
   }

@@ -276,13 +276,15 @@ describe('AccountVehicles', () => {
 
   it('never uploads one user’s vehicles to another’s account', async () => {
     const id = await linked();
+    // An unsent edit keeps the vehicle here when someone else signs in.
+    vehicles.save({ ...wagon, mpg: 31 }, id);
     signIn(ben);
     await sync.refresh();
     expect(sync.status(id).state).toBe('other');
-    vehicles.save({ ...wagon, mpg: 31 }, id);
     await sync.refresh();
     expect(server.of('ben').size).toBe(0);
     expect(server.stored('ada', id)).toMatchObject({ mpg: 30 });
+    expect(server.writes).toHaveLength(1);
 
     // Signed out: nothing is sent either.
     signIn(null);
@@ -316,7 +318,7 @@ describe('AccountVehicles', () => {
 
   it('deletes a vehicle from the account with it, and retries while offline', async () => {
     const id = await linked();
-    expect(sync.inAccount(id)).toBe(true);
+    expect(sync.linkOwner(id)).toBe('you');
     server.online = false;
     vehicles.remove(id);
     await sync.refresh();
@@ -335,6 +337,40 @@ describe('AccountVehicles', () => {
     await sync.refresh();
     expect(names()).toEqual(['Elsewhere']);
     expect(sync.notices()[0].text).toContain('was kept in your account');
+  });
+
+  it('does not bring back an unlinked vehicle that was deleted here', async () => {
+    const id = await linked();
+    await sync.unlink(id);
+    expect(sync.linkOwner(id)).toBeNull();
+    vehicles.remove(id);
+    await sync.refresh();
+    expect(vehicles.vehicles()).toEqual([]);
+    expect(server.stored('ada', id)).toBeDefined();
+    expect(server.writes.filter(({ method }) => method === 'DELETE')).toEqual([]);
+  });
+
+  it('says whose account a vehicle is linked to', async () => {
+    const id = await linked();
+    signIn(ben);
+    expect(sync.linkOwner(id)).toBe('other');
+  });
+
+  it('does not show one user’s imported vehicles to the next user, but keeps unsent ones', async () => {
+    const id = await linked();
+    const mine = vehicles.save(van).id;
+    await sync.link(mine);
+    vehicles.save({ ...van, mpg: 20 }, mine);
+    server.put('ben', { id: 'b', ...ev });
+    signIn(ben);
+    await sync.refresh();
+    expect(names().sort()).toEqual(['Bolt', 'Van']);
+    expect(vehicles.vehicles().some((v) => v.id === id)).toBe(false);
+    expect(server.stored('ada', id)).toBeDefined();
+    // Back as the first user, they return.
+    signIn(ada);
+    await sync.refresh();
+    expect(vehicles.vehicles().some((v) => v.id === id)).toBe(true);
   });
 
   it('unlinks a vehicle, leaving both copies and not bringing it in again', async () => {

@@ -1,8 +1,10 @@
-import type { Provider } from '@angular/core';
+import { signal, type Provider } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { Session } from '../account/session';
 import { ROUTING_PROVIDER } from '../../providers/routing.provider';
 import { DENVER, MOAB, VEGAS, setUp } from '../route-builder/test-setup.spec-helper';
 import { TripStore } from '../trips/trip-store';
+import { AccountVehicles } from './account-vehicles';
 import { VehiclePanel } from './vehicle-panel';
 import { VEHICLES_KEY, VehicleStore } from './vehicle-store';
 
@@ -280,5 +282,60 @@ describe('vehicles', () => {
     await use(ev.id, 'No charging stop needed.');
     await use(car.id, '1 fuel stop suggested.');
     expect(box().checked).toBe(false);
+  });
+
+  it('counts a browser that had vehicles and none selected as having chosen none', async () => {
+    await render(() =>
+      localStorage.setItem(
+        VEHICLES_KEY,
+        JSON.stringify({
+          vehicles: [{ id: 'a', kind: 'fuel', name: 'Wagon', mpg: 30, tankGallons: 12 }],
+          selectedId: null,
+        }),
+      ),
+    );
+    const garage = TestBed.inject(VehicleStore);
+    expect(garage.selectDefault('a')).toBe(false);
+    expect(garage.selected()).toBeNull();
+  });
+
+  it('asks before deleting a vehicle linked to an account, starting on Cancel', async () => {
+    HTMLDialogElement.prototype.showModal = function () {
+      this.open = true;
+    };
+    HTMLDialogElement.prototype.close = function () {
+      this.open = false;
+      this.dispatchEvent(new Event('close'));
+    };
+    const removed: string[] = [];
+    const account = {
+      available: true,
+      notices: signal([]),
+      status: () => ({ state: 'saved', message: 'Saved to your account.' }),
+      linkOwner: () => 'you',
+    };
+    const { host, press, fixture, add } = await render(
+      undefined,
+      { provide: AccountVehicles, useValue: account },
+      { provide: Session, useValue: { user: signal({ id: 'ada' }) } },
+    );
+    await add('Wagon', '30', '12');
+    const store = TestBed.inject(VehicleStore);
+    const remove = store.remove.bind(store);
+    store.remove = (id: string) => {
+      removed.push(id);
+      remove(id);
+    };
+    await press('Delete Wagon');
+    const dialog = host.querySelector('dialog')!;
+    expect(dialog.open).toBe(true);
+    expect(dialog.textContent).toContain('also removes it from your account');
+    expect(removed).toEqual([]);
+    expect(document.activeElement?.textContent?.trim()).toBe('Cancel');
+
+    await press('Delete vehicle');
+    await fixture.whenStable();
+    expect(removed).toHaveLength(1);
+    expect(store.vehicles()).toEqual([]);
   });
 });
