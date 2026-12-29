@@ -5,6 +5,7 @@ import { CostsPanel } from '../costs/costs-panel';
 import { DailyLegsPanel } from '../daily-legs/daily-legs-panel';
 import { DiscoveryPanel } from '../discovery/discovery-panel';
 import { HandoffPanel } from '../handoff/handoff-panel';
+import { OfflinePanel } from '../offline/offline-panel';
 import { RoutePanel } from '../route-builder/route-panel';
 import { SharePanel } from '../share/share-panel';
 import { TripSwitcher } from '../trips/trip-switcher';
@@ -20,6 +21,7 @@ import { TripMap } from './trip-map';
     DailyLegsPanel,
     DiscoveryPanel,
     HandoffPanel,
+    OfflinePanel,
     RoutePanel,
     SharePanel,
     TripMap,
@@ -46,6 +48,7 @@ import { TripMap } from './trip-map';
       <app-vehicle-panel />
       <app-handoff-panel />
       <app-share-panel />
+      <app-offline-panel />
     </div>
     <app-trip-map class="h-[45%] md:h-auto md:flex-1" />
   `,

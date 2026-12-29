@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, expectNoAxeViolations, test } from './fixtures';
+import { stubServices } from './stubs';
 
 const TYPES: Record<string, string> = {
   '.css': 'text/css',
@@ -21,6 +22,7 @@ const TYPES: Record<string, string> = {
   '.js': 'text/javascript',
   '.json': 'application/json',
   '.mjs': 'text/javascript',
+  '.mvt': 'application/x-protobuf',
   '.png': 'image/png',
   '.svg': 'image/svg+xml',
   '.webmanifest': 'application/manifest+json',
@@ -32,6 +34,8 @@ let server: Server;
 let address: string;
 /** Stands for no network: every connection is dropped. */
 let down = false;
+/** Tiles send their headers and then no more. */
+let stall = false;
 /** Files served in place of the built ones. */
 const replaced = new Map<string, string>();
 /**
@@ -83,6 +87,11 @@ test.beforeAll(async () => {
     }
     if (turnedAway(request, response)) return;
     const { pathname } = new URL(request.url!, 'http://localhost');
+    if (stall && pathname.startsWith('/tiles/basemap/')) {
+      response.writeHead(200, { 'Content-Type': TYPES['.mvt'], 'Content-Length': '100' });
+      response.write('part');
+      return;
+    }
     if (pathname === '/server/api/me') {
       response.writeHead(200, { 'Content-Type': 'application/json' }).end(USER);
       return;
@@ -91,7 +100,12 @@ test.beforeAll(async () => {
     try {
       const body =
         replaced.get(file) ??
-        (file === 'map-style.json' ? BLANK_STYLE : await readFile(join(root, file)));
+        (file === 'map-style.json'
+          ? BLANK_STYLE
+          : // An empty tile is a valid one.
+            file.startsWith('tiles/basemap/')
+            ? ''
+            : await readFile(join(root, file)));
       response.writeHead(200, {
         'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream',
         'Cache-Control': 'no-cache',
@@ -120,6 +134,7 @@ test.afterAll(() => {
 
 test.beforeEach(() => {
   down = false;
+  stall = false;
   forwardAuth = null;
   replaced.clear();
   refused.length = 0;
@@ -243,6 +258,110 @@ test('leaves other origins, the server and tiles alone', async ({ page, context 
   expect(response!.fromServiceWorker()).toBe(false);
 });
 
+test('saves the map along the route, and shows the trip without a network', async ({
+  page,
+  context,
+}) => {
+  // As a deployment with its own PMTiles server does.
+  const template = `${address}/tiles/basemap/{z}/{x}/{y}.mvt`;
+  replaced.set('tiles/basemap.json', JSON.stringify({ tiles: [template], maxzoom: 14 }));
+  const style = {
+    version: 8,
+    sources: { basemap: { type: 'vector', url: `${address}/tiles/basemap.json` } },
+    layers: [{ id: 'water', type: 'fill', source: 'basemap', 'source-layer': 'water' }],
+  };
+  // Playwright's routes do reach the service worker's requests for the style: answer in place of
+  // the fixtures' blank one, and fail like the server once it is down.
+  await context.route('**/map-style.json', (route) =>
+    down ? route.abort() : route.fulfill({ json: style }),
+  );
+  await stubServices(page);
+  await install(page);
+  for (const name of ['Denver', 'Moab']) {
+    await page.getByRole('combobox', { name: 'Add a stop by name' }).fill(name);
+    await page.getByRole('option', { name }).click();
+  }
+  const panel = page.getByRole('region', { name: 'Offline' });
+  await expect(panel).toContainText('The map is not saved on this device.');
+  // Looking at the map keeps nothing by itself.
+  expect((await cached(page)).filter((url) => url.includes('/tiles/'))).toEqual([]);
+
+  await panel.getByRole('button', { name: 'Save map for offline' }).click();
+  await expect(panel).toContainText('Map saved for', { timeout: 60_000 });
+  await expect(panel).toContainText('It shows streets along the route.');
+  await expectNoAxeViolations(page);
+  const tiles = (await cached(page)).filter((url) => url.includes('/tiles/basemap/'));
+  expect(tiles.length).toBeGreaterThan(100);
+  expect(tiles.filter((url) => !url.startsWith(`${address}/tiles/`))).toEqual([]);
+
+  // An update without a network fails, and leaves the saved map as it was.
+  down = true;
+  await panel.getByRole('button', { name: 'Update offline map' }).click();
+  await expect(panel.getByRole('alert')).toBeVisible({ timeout: 30_000 });
+  await expect(panel).toContainText('Map saved for');
+  const kept = (await cached(page)).filter((url) => url.includes('/tiles/basemap/'));
+  expect(kept.sort()).toEqual([...tiles].sort());
+
+  // As does one that is cancelled part way.
+  down = false;
+  stall = true;
+  await panel.getByRole('button', { name: 'Update offline map' }).click();
+  await panel.getByRole('button', { name: 'Cancel' }).click();
+  await expect(panel.getByRole('button', { name: 'Update offline map' })).toBeVisible();
+  await expect
+    .poll(async () => (await cached(page)).filter((url) => url.includes('/tiles/basemap/')).length)
+    .toBe(tiles.length);
+
+  // A tile whose body stops short, or that a sign-in redirect answers, is taken from the copy.
+  const body = (url: string) =>
+    page.evaluate(async (url) => (await (await fetch(url)).text()).length, url);
+  expect(await body(tiles[0])).toBe(0);
+  stall = false;
+  forwardAuth = 'redirects';
+  replaced.set('server/login', 'sign in');
+  await context.clearCookies();
+  const proxy = signInAddress;
+  signInAddress = `${address}/server`;
+  expect(await body(tiles[0])).toBe(0);
+  forwardAuth = null;
+  signInAddress = proxy;
+
+  down = true;
+  await page.route('http://localhost:8002/**', (route) => route.abort());
+  // The map's own requests, from its web worker, are answered from what was saved.
+  const tile = page.waitForResponse(
+    (response) => response.url().includes('/tiles/basemap/') && response.ok(),
+  );
+  await page.reload();
+  expect((await tile).fromServiceWorker()).toBe(true);
+  await mapReady(page);
+  const trip = page.getByRole('region', { name: 'Trip details' });
+  await expect(trip.getByRole('list', { name: 'Stops' }).locator('li')).toHaveCount(2);
+  // The route kept from before stands in for the router.
+  await expect(trip).toContainText('Total: 100 mi, 1 h');
+  const answered = (url: string) =>
+    page.evaluate(
+      (url) =>
+        fetch(url).then(
+          (response) => response.ok,
+          () => false,
+        ),
+      url,
+    );
+  expect(await answered(tiles[0])).toBe(true);
+  // Far from the route: never saved.
+  expect(await answered(template.replace('{z}/{x}/{y}', '14/1/1'))).toBe(false);
+
+  await context.setOffline(true);
+  await expect(panel).toContainText('You are offline.');
+  await context.setOffline(false);
+
+  await panel.getByRole('button', { name: 'Remove offline map' }).click();
+  await expect(panel).toContainText('The map is not saved on this device.');
+  await expect
+    .poll(async () => (await cached(page)).filter((url) => url.includes('/tiles/')))
+    .toEqual([]);
+});
 /** The account page is what names the user. Ends on the planner. */
 async function expectSignedIn(page: Page): Promise<void> {
   await page.getByRole('link', { name: 'Account', exact: true }).click({ timeout: 20_000 });

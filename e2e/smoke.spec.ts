@@ -76,3 +76,11 @@ test('takes the map style URL from config.json without a rebuild', async ({ page
   await styleRequest;
   await expect(page.locator('app-trip-map')).toHaveAttribute('data-map-state', 'ready');
 });
+
+test('says what works offline when the basemap may not be saved', async ({ page }) => {
+  await page.goto('/');
+  const panel = page.getByRole('region', { name: 'Offline' });
+  await expect(panel).toContainText('read and edit your trips, stops and notes');
+  await expect(panel).toContainText('The map is not available offline');
+  await expect(panel.getByRole('button')).toHaveCount(0);
+});

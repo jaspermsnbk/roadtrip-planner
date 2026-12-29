@@ -2,6 +2,8 @@ import { computed, inject, linkedSignal, resource, Service, signal } from '@angu
 import { ProviderError, type LngLat, type RouteResult, type Trip } from '@roadtrip/core';
 import { delay } from '../../providers/delay';
 import { ROUTING_PROVIDER } from '../../providers/routing.provider';
+import { routeKey } from '../offline/route-key';
+import { SavedRoutes } from '../offline/saved-routes';
 import { TripStore } from '../trips/trip-store';
 
 /** Lets a burst of edits settle into one request. */
@@ -34,6 +36,7 @@ const sameRequest = (a: Request | null, b: Request | null) =>
 export class RouteState {
   private readonly store = inject(TripStore);
   private readonly routing = inject(ROUTING_PROVIDER);
+  private readonly savedRoutes = inject(SavedRoutes);
 
   /** The store's trip is briefly null while switching; keep the last one so nothing restarts. */
   private readonly trip = linkedSignal<Trip | null, Trip | null>({
@@ -57,9 +60,9 @@ export class RouteState {
 
   private readonly result = resource({
     params: () => this.request() ?? undefined,
-    loader: async ({ params: { waypoints, roundTrip }, abortSignal }) => {
+    loader: async ({ params, abortSignal }) => {
       await delay(ROUTE_DEBOUNCE_MS, abortSignal);
-      return this.routing.route({ waypoints, roundTrip }, { signal: abortSignal });
+      return this.load(params, abortSignal);
     },
   });
 
@@ -110,6 +113,26 @@ export class RouteState {
 
   retry(): void {
     this.result.reload();
+  }
+
+  /** Asks the router; when it cannot be reached, the route it gave for these places before. */
+  private async load(
+    { tripId, waypoints, roundTrip }: Request,
+    signal: AbortSignal,
+  ): Promise<RouteResult> {
+    const key = routeKey(waypoints, roundTrip);
+    try {
+      const route = await this.routing.route({ waypoints, roundTrip }, { signal });
+      void this.savedRoutes.save(tripId, key, route);
+      return route;
+    } catch (error) {
+      const unreachable =
+        error instanceof ProviderError &&
+        ['network', 'timeout', 'unavailable'].includes(error.code);
+      const saved = unreachable ? await this.savedRoutes.load(tripId, key) : null;
+      if (saved) return saved;
+      throw error;
+    }
   }
 }
 

@@ -93,6 +93,8 @@ The bundled `map-style.json` draws raster tiles from `tile.openstreetmap.org`. *
 
 The compose stack does this with [`deploy/map-style.json`](deploy/map-style.json), a plain style for the [Protomaps basemap](https://docs.protomaps.com/basemaps/layers). The tiles come from your own `pmtiles serve`, but the label fonts are still loaded from `protomaps.github.io`; copy them from [basemaps-assets](https://github.com/protomaps/basemaps-assets) and change `glyphs` to host them too.
 
+With tiles served from the app's own `tiles/` address, as here, people can save the map along a trip's route for use without a network. With any other basemap, only the trips and notes are available offline.
+
 The app cannot read a `.pmtiles` file directly: a style with a `pmtiles://` source needs the PMTiles protocol, which the app does not register yet. That is why the tiles go through `pmtiles serve`, which offers them as ordinary tile addresses.
 
 ## Optional server
