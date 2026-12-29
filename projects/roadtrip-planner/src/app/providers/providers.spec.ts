@@ -2,7 +2,6 @@ import { TestBed } from '@angular/core/testing';
 import { DEFAULT_RUNTIME_CONFIG, RUNTIME_CONFIG } from '../config/runtime-config';
 import { GEOCODING_PROVIDER, provideGeocoding } from './geocoding.provider';
 import { provideRouting, ROUTING_PROVIDER } from './routing.provider';
-import { provideTraffic, TRAFFIC_PROVIDER } from './traffic.provider';
 
 describe('providers', () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -36,21 +35,5 @@ describe('providers', () => {
       'https://router.test/route',
       'https://geo.test/reverse?lat=0&lon=0&limit=1',
     ]);
-  });
-
-  it('reject with a typed error until an adapter is wired', async () => {
-    TestBed.configureTestingModule({ providers: [provideTraffic()] });
-    await expect(
-      TestBed.inject(TRAFFIC_PROVIDER).adjust({
-        route: {
-          legs: [],
-          distanceMeters: 0,
-          durationSeconds: 0,
-          geometry: [],
-          hasTolls: false,
-        },
-        departureTime: '2030-01-01T09:00',
-      }),
-    ).rejects.toMatchObject({ name: 'ProviderError', code: 'not-configured' });
   });
 });

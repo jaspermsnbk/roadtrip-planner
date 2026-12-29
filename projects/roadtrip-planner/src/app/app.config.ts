@@ -9,7 +9,6 @@ import { provideGeocoding } from './providers/geocoding.provider';
 import { providePois } from './providers/poi.provider';
 import { provideRouting } from './providers/routing.provider';
 import { provideTolls } from './providers/toll.provider';
-import { provideTraffic } from './providers/traffic.provider';
 import { provideTheme } from './theme/theme';
 import { TolerantUrlSerializer } from './url-serializer';
 
@@ -34,7 +33,6 @@ export function createAppConfig(runtimeConfig: RuntimeConfig): ApplicationConfig
       providePois(),
       provideFuelPrices(),
       provideTolls(),
-      provideTraffic(),
     ],
   };
 }

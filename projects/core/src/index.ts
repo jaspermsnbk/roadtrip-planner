@@ -8,3 +8,4 @@ export * from './share';
 export * from './trip-file';
 export * from './import';
 export * from './vehicle';
+export * from './traffic';

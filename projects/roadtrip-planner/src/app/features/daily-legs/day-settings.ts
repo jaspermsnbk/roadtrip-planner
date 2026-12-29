@@ -1,4 +1,5 @@
 import { Component, computed, inject, linkedSignal } from '@angular/core';
+import { DateInput } from '../../ui/date-input';
 import { InputNumber } from '../../ui/input-number';
 import { TimeInput } from '../../ui/time-input';
 import { TripStore } from '../trips/trip-store';
@@ -6,7 +7,7 @@ import { TripStore } from '../trips/trip-store';
 /** How long to drive each day, and when to set off. Valid entries are saved at once. */
 @Component({
   selector: 'app-day-settings',
-  imports: [InputNumber, TimeInput],
+  imports: [DateInput, InputNumber, TimeInput],
   host: { class: 'grid grid-cols-2 items-start gap-3' },
   template: `
     <app-input-number
@@ -23,6 +24,7 @@ import { TripStore } from '../trips/trip-store';
       (valueChange)="setStartTime($event)"
       [error]="startTime() ? null : 'Enter a time.'"
     />
+    <app-date-input label="Departure date" [value]="date()" (valueChange)="setDate($event)" />
   `,
 })
 export class DaySettings {
@@ -47,6 +49,8 @@ export class DaySettings {
   });
   protected readonly startTime = linkedSignal(() => this.savedTime());
 
+  protected readonly date = linkedSignal(() => this.store.trip()?.settings.departureDate ?? '');
+
   protected readonly hoursError = computed(() =>
     isDayLength(this.hours()) ? null : 'Enter 1 to 24 hours.',
   );
@@ -61,6 +65,15 @@ export class DaySettings {
   protected setStartTime(time: string): void {
     this.startTime.set(time);
     if (time) this.store.updateSettings({ dayStartTime: time });
+  }
+
+  /** Optional: clearing it leaves the trip undated. */
+  protected setDate(date: string): void {
+    this.date.set(date);
+    // A date field lets a year run past four digits.
+    if (!date || /^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      this.store.updateSettings({ departureDate: date || null });
+    }
   }
 }
 

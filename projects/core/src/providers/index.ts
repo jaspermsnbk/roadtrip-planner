@@ -10,3 +10,4 @@ export {
   OverpassPoiProvider,
   overpassQuery,
 } from './overpass';
+export * from './tomtom';

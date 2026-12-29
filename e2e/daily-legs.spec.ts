@@ -84,3 +84,29 @@ test('drags an overnight on the map', async ({ page }) => {
   await expect(names(page)).toHaveCount(4);
   await expectNoAxeViolations(page);
 });
+
+test("shows typical-traffic times, from TomTom with the user's own key", async ({ page }) => {
+  // Never the live service: an answer in the shape TomTom documents.
+  await page.route('https://api.tomtom.com/**', (route) =>
+    route.fulfill({
+      json: { routes: [{ summary: { historicTrafficTravelTimeInSeconds: 4500 } }] },
+      headers: { 'Access-Control-Allow-Origin': '*' },
+    }),
+  );
+  await plan(page);
+  await expect(days(page).nth(0)).toContainText('(estimated, rule of thumb)');
+
+  await page.getByLabel('Departure date').fill('2030-05-07');
+  await page.getByText('Traffic data from TomTom').click();
+  await page.getByLabel('TomTom API key').fill('test-key');
+  await page.getByRole('button', { name: 'Save key' }).click();
+  await expect(days(page).nth(0)).toContainText('1 h 15 min driving, arrive 10:15 AM');
+  await expect(days(page).nth(0)).toContainText('(estimated, TomTom)');
+
+  await expectNoAxeViolations(page);
+  const overflow = await page.evaluate(() => document.body.scrollWidth - window.innerWidth);
+  expect(overflow).toBeLessThanOrEqual(0);
+
+  await page.getByRole('button', { name: 'Remove TomTom key' }).click();
+  await expect(days(page).nth(0)).toContainText('(estimated, rule of thumb)');
+});
