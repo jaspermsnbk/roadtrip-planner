@@ -200,7 +200,8 @@ build() {
 make_outline() {
   local region regions name index="" file candidate feature features="" tmp=$out/coverage.tmp
   command -v jq >/dev/null || { log "no coverage outline yet: install jq"; return 0; }
-  read -ra regions <"$out/regions"
+  # Every line: REGIONS may span several, and the build splits it on all whitespace.
+  regions=$(<"$out/regions")
   # Polygons of any GeoJSON document, rounded to about 10 m to keep the file small.
   local polygons='def polygons:
     if .type == "FeatureCollection" then .features[] | polygons
@@ -213,7 +214,7 @@ make_outline() {
     | if length == 0 then error("no polygons") else . end
     | {type: "Feature", properties: {name: $name}, geometry: {type: "MultiPolygon", coordinates: .}}'
 
-  for region in "${regions[@]}"; do
+  for region in $regions; do
     if [[ $region == *.pbf ]]; then
       name=${region##*/}
       name=${name%.pbf}
@@ -311,14 +312,21 @@ publish() {
 # Puts the outline of the published tiles where the web pod reads it. Only called once those tiles
 # are in place; whatever fails here is tried again on the next run.
 publish_outline() {
-  [[ -f $out/outline-done ]] || return 0
-  local want name deployment file=$out/coverage.geojson
-  if [[ -f $file ]]; then
-    want="$(cat "$out/built") $(sha256sum <"$file" | cut -d' ' -f1)"
+  local built marker want name deployment file=
+  built=$(cat "$out/built")
+  marker=$(cat "$MAPS_DIR/published-outline" 2>/dev/null) || marker=
+  if [[ -f $out/outline-done ]]; then
+    want="$built none"
+    if [[ -f $out/coverage.geojson ]]; then
+      file=$out/coverage.geojson
+      want="$built $(sha256sum <"$file" | cut -d' ' -f1)"
+    fi
+    [[ $want != "$marker" ]] || return 0
   else
-    want="$(cat "$out/built") none"
+    # No outline for these tiles yet: the one of an earlier build must not stay beside them.
+    [[ $marker != "$built "* ]] || return 0
+    want="$built pending"
   fi
-  [[ $want != "$(cat "$MAPS_DIR/published-outline" 2>/dev/null)" ]] || return 0
 
   step "publishing the coverage outline"
   # The chart names the ConfigMap; a chart without the volume has nowhere to show it.
@@ -328,14 +336,15 @@ publish_outline() {
     log "the web deployment has no coverage volume (older chart?): outline not published"
     return 0
   fi
-  # Wait until the server runs the new tiles.
-  deployment=$(kube get deployment -l app.kubernetes.io/component=valhalla -o name)
-  kube rollout status "$deployment" --timeout=10m
-  if [[ -f $file ]]; then
+  if [[ -n $file ]]; then
+    # Wait until the server runs the new tiles.
+    deployment=$(kube get deployment -l app.kubernetes.io/component=valhalla -o name)
+    kube rollout status "$deployment" --timeout=10m
     # Server-side: a client-side apply stores a copy in an annotation, limited to 256 KiB.
     kube create configmap "$name" --from-file=coverage.geojson="$file" --dry-run=client -o yaml |
       kube apply --server-side --force-conflicts --field-manager=build-maps -f -
   else
+    log "no outline for these tiles: removing the published one, if any"
     kube delete configmap "$name" --ignore-not-found
   fi
   echo "$want" >"$MAPS_DIR/published-outline"

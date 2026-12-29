@@ -50,12 +50,18 @@ of the extracts, not official borders.
 For a local `.pbf` entry, put its outline beside it before the build, as a GeoJSON polygon in a
 file of the same name (`home.geojson` or `home.osm.geojson` for `home.osm.pbf`). If any entry has
 no outline, there is no file and the app shows none, so that the map never understates the area.
+The outline is made once per build: after adding or changing a local GeoJSON file, rebuild with
+`--force`.
 
 Publishing puts the file in the `<release>-roadtrip-planner-coverage` ConfigMap, after the Valhalla
 pod runs the new tiles; the web pod serves it at `coverage/coverage.geojson` (the app's
-`coverageUrl`). If the tiles cannot be published, the old outline stays. An outline that could not be
-fetched or published is tried again on the next run; with a chart from before this feature it waits
-for the upgrade. It reaches the web pod within a few minutes, without a restart.
+`coverageUrl`). If the tiles cannot be published, the old outline stays with the old tiles.
+
+If new tiles are published but their outline cannot be made (no `jq`, or Geofabrik's index cannot be
+fetched), the old outline is removed and the map shows none until a later run makes it. If it is made
+but cannot be published (the ConfigMap cannot be written, or Valhalla is not ready within 10
+minutes), the old one stays until a later run succeeds. With a chart from before this feature, the
+outline waits for the upgrade. Changes reach the web pod within a few minutes, without a restart.
 
 ## Regions
 
