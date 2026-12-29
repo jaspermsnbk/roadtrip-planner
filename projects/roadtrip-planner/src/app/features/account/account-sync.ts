@@ -697,12 +697,18 @@ export class AccountSync {
           continue;
         }
         if (!response.ok) throw halt(response);
-        const { trip, revision } = await answered(response, tripId);
+        // A body that is cut off is tried again next pass; one that is not a trip never is.
+        const body = await response.json().catch((error: unknown) => {
+          if (error instanceof SyntaxError) return null;
+          throw new Halt(true);
+        });
+        const { trip, revision } = checked(body, tripId);
         this.check(user);
         const base = hashOf(trip);
         // A link first: should the tab close in between, it is dropped or matches.
+        // Not marked failed: the browser may only be short of room just now, and the next pass
+        // can try again.
         if (!this.setLink(tripId, { user, revision, base, at: trip.updatedAt, sent: null })) {
-          failed();
           continue;
         }
         try {
@@ -1043,7 +1049,11 @@ function labelled(name: string, from: string): string {
 
 /** The trip in an answer, checked like any from outside. Throws if it is not the one asked for. */
 async function answered(response: Response, id: string): Promise<{ trip: Trip; revision: string }> {
-  const body = (await response.json()) as { trip?: unknown; revision?: unknown };
+  return checked(await response.json(), id);
+}
+
+function checked(answer: unknown, id: string): { trip: Trip; revision: string } {
+  const body = (answer ?? {}) as { trip?: unknown; revision?: unknown };
   const trip = parseTrip(body.trip);
   if (trip.id !== id || typeof body.revision !== 'string') throw new Error('Not the trip');
   return { trip, revision: body.revision };

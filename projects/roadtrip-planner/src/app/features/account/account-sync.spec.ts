@@ -478,6 +478,26 @@ describe('AccountSync', () => {
     expect(store.trips()).toHaveLength(23);
   });
 
+  it('tries again a trip whose body was cut off', async () => {
+    await start();
+    server.put('ada', { ...createTrip({ now: new Date().toISOString(), name: 'Cut' }), id: 'cut' });
+    const handle = server.handle.bind(server);
+    let cut = true;
+    server.handle = (path, init) => {
+      const response = handle(path, init);
+      if (cut && path.endsWith('/cut')) {
+        const body = new ReadableStream({ pull: (c) => c.error(new TypeError('dropped')) });
+        return new Response(body, { status: 200 });
+      }
+      return response;
+    };
+    await sync.refresh();
+    expect(store.trips().map((trip) => trip.id)).not.toContain('cut');
+    cut = false;
+    await sync.refresh();
+    expect(store.trips().map((trip) => trip.id)).toContain('cut');
+  });
+
   it('does not give trips made before the session was known to a later user', async () => {
     signIn(null);
     status.set('unknown');
