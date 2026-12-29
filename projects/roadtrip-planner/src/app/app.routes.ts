@@ -12,6 +12,11 @@ export const routes: Routes = [
     loadComponent: () => import('./features/trips/trips-page'),
   },
   {
+    path: 'account',
+    title: 'Account – Road Trip Planner',
+    loadComponent: () => import('./features/account/account-page'),
+  },
+  {
     path: 'share',
     title: 'Shared trip – Road Trip Planner',
     loadComponent: () => import('./features/share/share-page'),

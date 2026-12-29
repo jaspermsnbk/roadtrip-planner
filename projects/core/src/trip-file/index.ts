@@ -59,3 +59,53 @@ export function parseTripFile(content: string): Trip {
     throw new TripDataError(`This trip file is not valid: ${error.message}.`);
   }
 }
+
+/** Marks a file holding several trips, such as everything in an account. */
+export const TRIPS_FILE_FORMAT = 'roadtrip-planner/trips';
+/** Largest file of several trips. A single trip's file stays within `MAX_TRIP_FILE_BYTES`. */
+export const MAX_BACKUP_FILE_BYTES = 50_000_000;
+
+/** Like `serializeTripFile`, for several trips in one file. */
+export function serializeTripsFile(trips: readonly unknown[], now: string): string {
+  const file = {
+    format: TRIPS_FILE_FORMAT,
+    version: TRIP_FILE_VERSION,
+    exportedAt: now,
+    trips: trips.map((trip) => parseTrip(trip)),
+  };
+  const content = JSON.stringify(file);
+  if (new TextEncoder().encode(content).length > MAX_BACKUP_FILE_BYTES) {
+    throw new TripDataError('These trips are too large for one file (the limit is 50 MB).');
+  }
+  return content;
+}
+
+/**
+ * Reads an untrusted file of one trip or several. All or nothing: throws `TripDataError` if any
+ * trip in it is not valid.
+ */
+export function parseBackupFile(content: string): Trip[] {
+  if (content.length > MAX_BACKUP_FILE_BYTES) {
+    throw new TripDataError('This file is too large to be a trip file (the limit is 50 MB).');
+  }
+  let file: unknown;
+  try {
+    file = JSON.parse(content);
+  } catch {
+    throw new TripDataError('This file is not a trip file: it is not valid JSON.');
+  }
+  const envelope = typeof file === 'object' && file !== null ? file : {};
+  const { format, version, trips } = envelope as Record<string, unknown>;
+  if (format !== TRIPS_FILE_FORMAT) return [parseTripFile(content)];
+  if (version !== TRIP_FILE_VERSION || !Array.isArray(trips)) {
+    throw new TripDataError(
+      'This trip file version is not supported. It may come from a newer version of this app.',
+    );
+  }
+  try {
+    return trips.map((trip) => parseTrip(trip));
+  } catch (error) {
+    if (!(error instanceof TripDataError)) throw error;
+    throw new TripDataError(`This trip file is not valid: ${error.message}.`);
+  }
+}

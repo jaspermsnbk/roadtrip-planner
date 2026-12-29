@@ -51,6 +51,11 @@ class FakeServer {
       return error(409, 'user-changed');
     }
     const trips = this.of(this.cookie);
+    if (url.pathname === '/api/account') {
+      this.writes.push({ user: this.cookie, method, id: '' });
+      trips.clear();
+      return new Response(null, { status: 204 });
+    }
     const id = url.pathname.split('/')[4];
     if (!id) {
       return Response.json({
@@ -272,6 +277,74 @@ describe('AccountSync', () => {
     expect(stops(open())).toEqual(['Moab', 'Ouray']);
     expect(sync.status(id).state).toBe('none');
     expect(sync.notices()[0].text).toContain('removed from your account');
+  });
+
+  it('deletes all account data, keeping this browser’s trips unlinked', async () => {
+    const id = await linked();
+    signIn(ben);
+    await store.createTrip('Bens');
+    const bens = open().id;
+    await sync.link(bens);
+    signIn(ada);
+    await sync.refresh();
+
+    await sync.removeAll('ada');
+    expect(server.of('ada').size).toBe(0);
+    expect(server.of('ben').size).toBe(1);
+    expect(sync.status(id).state).toBe('none');
+    expect(readAccountState(window).links[bens]?.user).toBe('ben');
+    expect(store.trips()).toHaveLength(2);
+    expect(sync.trips()).toEqual([]);
+    await sync.refresh();
+    expect(server.of('ada').size).toBe(0);
+  });
+
+  it('deletes nothing for a user who is no longer the one signed in', async () => {
+    await linked();
+    signIn(ben);
+    await store.createTrip('Bens');
+    await sync.link(open().id);
+
+    await expect(sync.removeAll('ada')).rejects.toThrow('no longer signed in as before');
+    expect(server.of('ada').size).toBe(1);
+    expect(server.of('ben').size).toBe(1);
+  });
+
+  it('does not upload again, on another device, what was deleted with the account', async () => {
+    const id = await linked();
+    // Another device deletes everything.
+    server.of('ada').clear();
+    await start();
+    add('Ouray');
+    await sync.refresh();
+    expect(server.of('ada').size).toBe(0);
+    expect(sync.status(id).state).toBe('none');
+    expect(sync.notices()[0].text).toContain('removed from your account');
+  });
+
+  it('asks before sending again what may have arrived and been deleted', async () => {
+    await start();
+    add('Moab');
+    server.loseAnswer = true;
+    await sync.link(open().id);
+    server.loseAnswer = false;
+    server.of('ada').clear();
+    await sync.refresh();
+    await sync.refresh();
+    expect(server.of('ada').size).toBe(0);
+    expect(sync.status(open().id).state).toBe('none');
+    expect(sync.notices()[0].text).toContain('Save to account');
+  });
+
+  it('tries a refused first save again by itself', async () => {
+    await start();
+    add('Moab');
+    server.refuse = { status: 507, code: 'account-full' };
+    await sync.link(open().id);
+    server.refuse = null;
+    await sync.refresh();
+    expect(server.of('ada').size).toBe(1);
+    expect(sync.status(open().id).state).toBe('saved');
   });
 
   it('uploads nothing for another user, or after signing out', async () => {

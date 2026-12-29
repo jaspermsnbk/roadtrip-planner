@@ -9,8 +9,8 @@ import {
 } from '@angular/core';
 import { Router } from '@angular/router';
 import {
+  MAX_BACKUP_FILE_BYTES,
   MAX_IMPORT_FILE_BYTES,
-  MAX_TRIP_FILE_BYTES,
   TripDataError,
   decodeRouteFile,
   parseRouteFile,
@@ -346,20 +346,23 @@ export default class TripsPage {
       }
       // Told apart by content too: phones do not always keep a file's extension.
       const start = (await file.slice(0, 100).text()).replace(/[\0\uFFFD]/g, '').trimStart();
-      const warnings =
-        /\.(gpx|kml)$/i.test(file.name) || start.startsWith('<')
-          ? await this.importRoute(file)
-          : await this.importBackup(file);
-      this.message.set([`Imported ${this.store.trip()?.name}.`, ...warnings].join(' '));
+      let count = 1;
+      let warnings: readonly string[] = [];
+      if (/\.(gpx|kml)$/i.test(file.name) || start.startsWith('<')) {
+        warnings = await this.importRoute(file);
+      } else {
+        count = await this.importBackup(file);
+      }
+      const what = count === 1 ? this.store.trip()?.name : `${count} trips`;
+      this.message.set([`Imported ${what}.`, ...warnings].join(' '));
     });
   }
 
-  private async importBackup(file: File): Promise<readonly string[]> {
-    if (file.size > MAX_TRIP_FILE_BYTES) {
-      throw new TripDataError('This file is too large to be a trip file (the limit is 10 MB).');
+  private async importBackup(file: File): Promise<number> {
+    if (file.size > MAX_BACKUP_FILE_BYTES) {
+      throw new TripDataError('This file is too large to be a trip file (the limit is 50 MB).');
     }
-    await this.store.importTrip(await file.text());
-    return [];
+    return (await this.store.importBackup(await file.text())).length;
   }
 
   private async importRoute(file: File): Promise<readonly string[]> {

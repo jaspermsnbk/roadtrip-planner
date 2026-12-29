@@ -140,7 +140,7 @@ describe('TripStore', () => {
     const original = store.trip()!;
     const content = await store.exportTrip(original.id);
 
-    const imported = await store.importTrip(content);
+    const [imported] = await store.importBackup(content);
     expect(imported).not.toBe(original.id);
     expect(store.trips()).toHaveLength(2);
     store = await reload();
@@ -150,7 +150,7 @@ describe('TripStore', () => {
   it('changes nothing when an imported file is invalid', async () => {
     const store = await load();
     const [trips, trip] = [store.trips(), store.trip()];
-    await expect(store.importTrip('{"format":"other"}')).rejects.toThrow(TripDataError);
+    await expect(store.importBackup('{"format":"other"}')).rejects.toThrow(TripDataError);
     expect(store.trips()).toBe(trips);
     expect(store.trip()).toBe(trip);
   });
@@ -216,7 +216,7 @@ describe('TripStore', () => {
     const failing = failWrites();
 
     await expect(store.createTrip('Lost')).rejects.toThrow(StorageError);
-    await expect(store.importTrip(content)).rejects.toThrow(StorageError);
+    await expect(store.importBackup(content)).rejects.toThrow(StorageError);
     expect(store.trips()).toEqual(before);
     expect(store.trip()!.id).toBe(before[0].id);
 

@@ -2,7 +2,7 @@
  * Trips kept in a signed-in user's account (F19). Every query is by the caller's id, so someone
  * else's trip is simply not there.
  */
-import { parseTrip } from '@roadtrip/core';
+import { parseTrip, serializeTripsFile } from '@roadtrip/core';
 import type { Context, Hono, MiddlewareHandler } from 'hono';
 import type { ServerConfig } from './config';
 import { ApiError } from './errors';
@@ -18,11 +18,12 @@ export interface AccountDependencies {
   readonly store: Store;
   readonly limits: { readonly reads: MiddlewareHandler; readonly writes: MiddlewareHandler };
   readonly body: MiddlewareHandler;
+  readonly now: () => Date;
 }
 
 export function addAccountRoutes(
   app: Hono,
-  { config, store, limits: { reads, writes }, body }: AccountDependencies,
+  { config, store, limits: { reads, writes }, body, now }: AccountDependencies,
 ): void {
   // Reads too: a proxy that knows people without cookies would let any allowed page read them. A
   // `*` in CORS_ORIGINS never matches here.
@@ -38,9 +39,22 @@ export function addAccountRoutes(
     return id;
   };
 
-  app.get('/api/account/trips', reads, (context) =>
-    context.json({ trips: store.listTrips(caller(context)) }),
-  );
+  app.get('/api/account/trips', reads, (context) => {
+    const userId = caller(context);
+    return context.json({ trips: store.listTrips(userId), ...store.usage(userId) });
+  });
+
+  // All the user's trips, as one file that the web app can import.
+  app.get('/api/account/export', reads, (context) => {
+    const trips = store.tripData(caller(context)).map((data) => JSON.parse(data) as unknown);
+    const file = serializeTripsFile(trips, now().toISOString());
+    return context.body(file, 200, { 'Content-Type': 'application/json' });
+  });
+
+  app.delete('/api/account', writes, (context) => {
+    store.deleteAccount(caller(context));
+    return context.body(null, 204);
+  });
 
   app.get('/api/account/trips/:id', reads, (context) => {
     const { data, revision } = store.getTrip(caller(context), context.req.param('id'));
