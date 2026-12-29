@@ -170,7 +170,9 @@ valhalla:
     storageClass: ""
     accessModes:
       - ReadWriteOnce
-    size: 2Gi # Much more for countries and continents
+    # Much more for countries and continents: prebuilt North America tiles are 25 GB, and an update
+    # holds two copies.
+    size: 2Gi
     annotations: {}
 
   resources:
