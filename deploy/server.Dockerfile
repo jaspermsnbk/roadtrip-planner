@@ -9,6 +9,9 @@ COPY projects ./projects
 RUN pnpm build:server
 
 FROM node:24-bookworm-slim
+# Which build this is, shown by `GET /health`. The image workflow passes `sha-<short commit>`.
+ARG APP_VERSION=dev
+ENV APP_VERSION=$APP_VERSION
 WORKDIR /app
 COPY --from=build /app/dist/server/main.mjs /app/dist/server/merge-worker.mjs ./
 # A new volume mounted here takes this owner.
