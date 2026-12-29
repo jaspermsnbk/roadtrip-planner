@@ -27,6 +27,13 @@ export interface AccountNotice {
 export interface AccountState {
   readonly links: Readonly<Record<string, TripLink>>;
   readonly notices: readonly AccountNotice[];
+  /** Local trips whose upload the user declined, by trip id: the `Account.id` they declined it for. */
+  readonly declined: Readonly<Record<string, string>>;
+  /**
+   * Trips the user removed from this device only, by trip id: the `Account.id` of whose account
+   * still holds them. They are not brought back until the user adds them again.
+   */
+  readonly off: Readonly<Record<string, string>>;
 }
 
 /** A failed action on the account, with a message fit to show the user. */
@@ -35,7 +42,7 @@ export class AccountError extends Error {
 }
 
 export const ACCOUNT_KEY = 'roadtrip:account';
-const EMPTY: AccountState = { links: {}, notices: [] };
+const EMPTY: AccountState = { links: {}, notices: [], declined: {}, off: {} };
 
 export function readAccountState(window: Window): AccountState {
   try {
@@ -49,7 +56,15 @@ export function readAccountState(window: Window): AccountState {
         [link.revision, link.base, link.at, link.sent].every(text),
     );
     const notices = Array.isArray(value?.notices) ? (value.notices as AccountNotice[]) : [];
+    const users = (field: unknown) =>
+      Object.fromEntries(
+        Object.entries(field && typeof field === 'object' ? field : {}).filter(
+          ([, user]) => typeof user === 'string',
+        ),
+      ) as Record<string, string>;
     return {
+      declined: users(value?.declined),
+      off: users(value?.off),
       links: Object.fromEntries(links),
       notices: notices.filter((notice) =>
         [notice?.id, notice?.user, notice?.text].every((field) => typeof field === 'string'),

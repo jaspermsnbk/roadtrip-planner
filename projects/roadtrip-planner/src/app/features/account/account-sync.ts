@@ -12,7 +12,8 @@ import {
 import { TRIP_LIMITS, createId, parseTrip, type Trip } from '@roadtrip/core';
 import { CoEditing } from '../coediting/co-editing';
 import { describeProblem } from '../trips/messages';
-import { TripStore } from '../trips/trip-store';
+import { StorageError } from '../trips/trip-storage';
+import { TripStore, type TripSummary } from '../trips/trip-store';
 import { AccountVehicles } from '../vehicles/account-vehicles';
 import {
   ACCOUNT_KEY,
@@ -69,11 +70,15 @@ export interface TripSaveStatus {
   readonly state: SaveState;
   /** Fit to show the user. */
   readonly message: string;
+  /** The trip is kept here because the account has no room: the account page says what to remove. */
+  readonly full?: boolean;
 }
 
 interface Problem {
   readonly state: 'conflict' | 'failed';
   readonly message: string;
+  /** The account's storage limit was reached. */
+  readonly full?: boolean;
   /** Set when sending the same content again cannot work. */
   readonly refused?: string;
 }
@@ -95,9 +100,11 @@ const hashOf = (trip: Trip) => contentHash(canonical(trip));
 const quoted = (name: string) => `“${name}”`;
 
 /**
- * Keeps the trips the user chose to save to their account in step with it (T35). The browser's copy
+ * Keeps the trips of a signed-in user in step with their account (T35, T42). Trips created while
+ * signed in are saved to it, and the account's trips are brought to this browser. The browser's copy
  * is the one worked on; this sends its changes, brings in those made on other devices, and when both
- * changed keeps both. One pass runs at a time, across tabs.
+ * changed keeps both. Trips that were here before the user signed in are sent only after they say
+ * so. One pass runs at a time, across tabs.
  */
 @Service()
 export class AccountSync {
@@ -114,6 +121,11 @@ export class AccountSync {
   private readonly offline = signal(false);
   private readonly listing = signal<Listing | null>(null);
   private readonly userId = computed(() => this.session.user()?.id ?? null);
+  /** Ids of the trips here when last looked at: one not among them is new. Null before they load. */
+  private known: ReadonlySet<string> | null = null;
+  /** Those of them with nothing in them: the first trip of a new browser, until it is used. */
+  private empty: ReadonlySet<string> = new Set();
+  private readonly loaded = signal(false);
 
   /** The signed-in user's account, or null while it is not known. */
   readonly trips = computed(() => {
@@ -129,6 +141,25 @@ export class AccountSync {
   readonly elsewhere = computed(() => {
     const here = new Set(this.store.trips().map(({ id }) => id));
     return (this.trips() ?? []).filter(({ id }) => !here.has(id));
+  });
+  /** Local trips never saved to any account, with some in them. */
+  private readonly unlinked = computed(() => {
+    const { links } = this.state();
+    return this.store
+      .trips()
+      .filter(({ id, stopCount }) => !links[id] && stopCount > 0 && !this.coEditing?.roleIn(id));
+  });
+  /** Local trips to ask the user about before sending them to the signed-in user's account. */
+  readonly toAsk = computed(() => {
+    const user = this.userId();
+    const { declined } = this.state();
+    return user ? this.unlinked().filter(({ id }) => declined[id] !== user) : [];
+  });
+  /** Local trips that the signed-in user chose not to send. */
+  readonly declined = computed(() => {
+    const user = this.userId();
+    const { declined } = this.state();
+    return user ? this.unlinked().filter(({ id }) => declined[id] === user) : [];
   });
   readonly notices = computed(() =>
     this.state().notices.filter(({ user }) => user === this.userId()),
@@ -152,6 +183,7 @@ export class AccountSync {
 
   constructor() {
     if (!this.available) return;
+    void this.store.ready.then(() => this.loaded.set(true));
     const document = this.window.document;
     const now = () => {
       if (document.visibilityState !== 'hidden') this.soon(0);
@@ -178,6 +210,13 @@ export class AccountSync {
         this.soon(0);
       });
     });
+    // A trip made while signed in is saved to the account without being asked about.
+    effect(() => {
+      if (!this.loaded()) return;
+      const trips = this.store.trips();
+      this.userId();
+      untracked(() => this.adopt(trips));
+    });
     // Every edit, rename and new trip.
     effect(() => {
       this.store.trip();
@@ -197,20 +236,26 @@ export class AccountSync {
         'signed-out',
         this.session.status() === 'unknown'
           ? 'Saved in this browser. Changes go to your account when the server can be reached.'
-          : 'Linked to an account. Sign in to save changes to it.',
+          : 'Saved to an account. Sign in to save changes to it.',
       );
     }
     if (link.user !== user) {
       return say(
         'other',
-        'Linked to a different account. Nothing is uploaded while you are signed in as you are.',
+        'Saved to a different account. Nothing is uploaded while you are signed in as you are.',
       );
     }
     if (this.store.unsaved()) {
       return say('failed', 'Not saving to your account while this browser cannot store changes.');
     }
     const problem = this.problems()[tripId];
-    if (problem) return say(problem.state, problem.message);
+    if (problem) {
+      return {
+        state: problem.state,
+        message: problem.message,
+        ...(problem.full && { full: true }),
+      };
+    }
     if (this.offline()) {
       return say(
         'offline',
@@ -226,11 +271,6 @@ export class AccountSync {
     return link.base === null || changed
       ? say('waiting', 'Waiting to save to your account.')
       : say('saved', 'Saved to your account.');
-  }
-
-  /** The account has a copy of this trip that the browser's is not linked to. */
-  alsoInAccount(tripId: string): boolean {
-    return !this.state().links[tripId] && !!this.trips()?.some(({ id }) => id === tripId);
   }
 
   /** True when the trip is in the signed-in user's account, as far as this browser knows. */
@@ -264,25 +304,35 @@ export class AccountSync {
     return this.exclusive(() => this.pass());
   }
 
-  /** Saves a trip of this browser to the signed-in user's account, from now on. */
-  link(tripId: string): Promise<void> {
+  /**
+   * Saves the local trips that `toAsk` lists to the signed-in user's account, from now on, and with
+   * `again` those they declined before.
+   */
+  upload(again = false): Promise<void> {
     return this.asUser(async (user) => {
-      const link = { user, revision: null, base: null, at: null, sent: null };
-      if (this.stored().links[tripId]) return;
-      if (!this.setLink(tripId, link)) {
-        throw new AccountError('This browser could not record that, so the trip was not linked.');
+      const chosen = [...this.toAsk(), ...(again ? this.declined() : [])];
+      const state = this.stored();
+      const links = { ...state.links };
+      const declined = { ...state.declined };
+      for (const { id } of chosen) {
+        if (!links[id]) links[id] = { user, revision: null, base: null, at: null, sent: null };
+        delete declined[id];
+      }
+      if (!this.write({ ...state, links, declined })) {
+        throw new AccountError('This browser could not record that, so nothing was sent.');
       }
       await this.pass();
     });
   }
 
-  /** Stops saving a trip to the account. Both copies stay as they are. */
-  unlink(tripId: string): Promise<void> {
-    return this.exclusive(async () => {
-      this.forget(tripId);
-      // So that the account's copy is shown as what it now is.
-      await this.pass();
-    });
+  /** Leaves the trips that `toAsk` lists in this browser, and asks again only about new ones. */
+  decline(): void {
+    const user = this.userId();
+    if (!user) return;
+    const state = this.stored();
+    const declined = { ...state.declined };
+    for (const { id } of this.toAsk()) declined[id] = user;
+    this.write({ ...state, declined });
   }
 
   /**
@@ -356,11 +406,16 @@ export class AccountSync {
       }
       if (!response.ok) throw await refusal(response);
       const state = this.stored();
+      const mine = Object.entries(state.links).filter(([, link]) => link.user === user);
       this.write({
+        ...state,
         links: Object.fromEntries(
           Object.entries(state.links).filter(([, link]) => link.user !== user),
         ),
         notices: state.notices.filter((notice) => notice.user !== user),
+        // Not offered again at once: they were in the account that was just emptied.
+        declined: { ...state.declined, ...Object.fromEntries(mine.map(([id]) => [id, user])) },
+        off: Object.fromEntries(Object.entries(state.off).filter(([, who]) => who !== user)),
       });
       this.problems.set({});
       this.injector.get(AccountVehicles).forgetUser(user);
@@ -375,7 +430,7 @@ export class AccountSync {
     });
   }
 
-  /** Saves an account trip in this browser, linked, and opens it. */
+  /** Saves an account trip in this browser, linked, and opens it. For one removed from here. */
   addToDevice(tripId: string): Promise<void> {
     return this.asUser(async (user) => {
       if (this.store.trips().some(({ id }) => id === tripId)) return;
@@ -398,6 +453,7 @@ export class AccountSync {
         this.forget(tripId);
         throw error;
       }
+      this.clearOff(tripId);
     });
   }
 
@@ -428,23 +484,70 @@ export class AccountSync {
     this.write({ ...state, notices: state.notices.filter(({ id }) => id !== noticeId) });
   }
 
-  /** Deletes a trip from this browser with `remove`, and forgets its link. */
+  /**
+   * Deletes a trip from this browser with `remove`, and forgets its link. If the account still has
+   * the trip, it is not brought back here until the user adds it again.
+   */
   delete<T>(tripId: string, remove: () => Promise<T>): Promise<T> {
     const run = async () => {
       const result = await remove();
-      this.forget(tripId);
+      const { [tripId]: link } = this.stored().links;
+      this.forget(tripId, link?.user);
       return result;
     };
     // A trip that was never linked need not wait for a pass, which a slow network can hold up.
     return this.stored().links[tripId] ? this.exclusive(run) : run();
   }
 
-  /** Drops what is remembered about a trip that is deleted or unlinked. */
-  private forget(tripId: string): void {
+  /**
+   * Drops what is remembered about a trip that is deleted or no longer saved. `off` is whose account
+   * keeps a trip that was removed from this device only.
+   */
+  private forget(tripId: string, off?: string): void {
     const state = this.stored();
     const { [tripId]: _, ...links } = state.links;
-    this.write({ ...state, links });
+    const { [tripId]: __, ...declined } = state.declined;
+    this.write({
+      ...state,
+      links,
+      declined,
+      off: off ? { ...state.off, [tripId]: off } : state.off,
+    });
     this.clearProblem(tripId);
+  }
+
+  private clearOff(tripId: string): void {
+    const state = this.stored();
+    const { [tripId]: _, ...off } = state.off;
+    this.write({ ...state, off });
+  }
+
+  /** A trip that is no longer saved to the account but stays here: not asked about again. */
+  private keepLocal(tripId: string, user: string): void {
+    this.forget(tripId);
+    const state = this.stored();
+    this.write({ ...state, declined: { ...state.declined, [tripId]: user } });
+  }
+
+  /**
+   * Saves what was made while signed in: new trips, and trips that were empty and are being filled.
+   * Trips that were here before, with stops, are asked about instead.
+   */
+  private adopt(trips: readonly TripSummary[]): void {
+    const { known, empty } = this;
+    this.known = new Set(trips.map(({ id }) => id));
+    this.empty = new Set(trips.filter(({ stopCount }) => stopCount === 0).map(({ id }) => id));
+    const user = this.userId();
+    if (!user) return;
+    const state = this.stored();
+    let links = state.links;
+    for (const { id, stopCount } of trips) {
+      // Joined from a share link or room: they keep their own access.
+      if (links[id] || this.coEditing?.roleIn(id)) continue;
+      if (!(known && !known.has(id)) && !(stopCount > 0 && empty.has(id))) continue;
+      links = { ...links, [id]: { user, revision: null, base: null, at: null, sent: null } };
+    }
+    if (links !== state.links && this.write({ ...state, links })) this.soon(0);
   }
 
   /** Runs `task` while no pass or other action does, in this tab or another. */
@@ -518,6 +621,7 @@ export class AccountSync {
           this.problem(tripId, { state: 'failed', message: describeProblem(error) });
         }
       }
+      await this.pull(user, trips);
     } catch (error) {
       if (error instanceof Halt) {
         this.offline.set(error.offline);
@@ -528,6 +632,50 @@ export class AccountSync {
       }
     } finally {
       this.soon(next);
+    }
+  }
+
+  /**
+   * Brings in the account's trips that this browser does not have, one at a time once the list is
+   * known, so that a large account does not hold up what is already here.
+   */
+  private async pull(user: string, trips: readonly AccountTrip[]): Promise<void> {
+    for (const { id: tripId } of trips) {
+      this.check(user);
+      const state = this.stored();
+      const here = this.store.trips().some(({ id }) => id === tripId);
+      if (
+        here ||
+        state.links[tripId] ||
+        state.off[tripId] === user ||
+        this.store.isDeleted(tripId)
+      ) {
+        continue;
+      }
+      // A trip this browser still shares, deleted here: the sharing has to end first.
+      if (this.coEditing!.roleIn(tripId) === 'owner') continue;
+      try {
+        const response = await this.send(user, `${PATH}/${encodeURIComponent(tripId)}`);
+        if (response.status === 404) continue;
+        if (!response.ok) throw halt(response);
+        const { trip, revision } = await answered(response, tripId);
+        this.check(user);
+        const base = hashOf(trip);
+        // A link first: should the tab close in between, it is dropped or matches.
+        if (!this.setLink(tripId, { user, revision, base, at: trip.updatedAt, sent: null }))
+          continue;
+        try {
+          await this.store.addAccountTrip(trip, false);
+        } catch (error) {
+          this.forget(tripId);
+          throw error;
+        }
+      } catch (error) {
+        // One trip that cannot be read must not keep the others out.
+        if (error instanceof Halt || error instanceof StorageError) throw error;
+        if (!(error instanceof Error)) throw error;
+        console.error(error);
+      }
     }
   }
 
@@ -594,7 +742,7 @@ export class AccountSync {
     const response = await this.send(user, `${PATH}/${encodeURIComponent(tripId)}`);
     // Not listed and not there: gone. Listed a moment ago: the next pass sees.
     if (response.status === 404) {
-      return remote ? undefined : this.removed(user, tripId, trip.name);
+      return remote ? undefined : this.removed(user, tripId, trip.name, hash !== link.base);
     }
     if (!response.ok) throw halt(response);
     let theirs: { trip: Trip; revision: string };
@@ -698,7 +846,7 @@ export class AccountSync {
     }
     if (response.status === 404 && link.revision !== null) {
       const name = (JSON.parse(content) as Trip).name;
-      return this.removed(user, tripId, name);
+      return this.removed(user, tripId, name, true);
     }
     // Changed since the list was read: look at what is there now, once. Else the next pass does.
     if (response.status === 409) {
@@ -709,6 +857,7 @@ export class AccountSync {
     this.problem(tripId, {
       state: 'failed',
       message,
+      ...(response.status === 507 && { full: true }),
       // Only a change to the trip can help these.
       ...([400, 413].includes(response.status) ? { refused: hash } : {}),
     });
@@ -716,7 +865,7 @@ export class AccountSync {
 
   private unconfirmed(user: string, tripId: string, name: string): void {
     if (!this.linkedTo(tripId, user)) return;
-    this.forget(tripId);
+    this.keepLocal(tripId, user);
     this.note(
       user,
       `It is not known whether ${quoted(name)} reached your account, or was deleted there ` +
@@ -724,13 +873,31 @@ export class AccountSync {
     );
   }
 
-  private removed(user: string, tripId: string, name: string): void {
+  /** The account no longer has a trip: it was deleted there, on another device. */
+  private async removed(
+    user: string,
+    tripId: string,
+    name: string,
+    unsent: boolean,
+  ): Promise<void> {
     if (!this.linkedTo(tripId, user)) return;
-    this.forget(tripId);
+    // A trip that is shared, or has changes the account never had, is not ours to drop.
+    if (!unsent && !this.coEditing!.roleIn(tripId)) {
+      await this.store.deleteTrip(tripId);
+      this.forget(tripId);
+      this.note(
+        user,
+        `${quoted(name)} was deleted from your account on another device, so it was removed here.`,
+      );
+      return;
+    }
+    this.keepLocal(tripId, user);
     this.note(
       user,
       `${quoted(name)} was removed from your account elsewhere. The copy in this browser is kept ` +
-        'and no longer saved to your account.',
+        'because ' +
+        (unsent ? 'it has changes that were not saved' : 'it is shared') +
+        ', and it is no longer saved to your account.',
     );
   }
 

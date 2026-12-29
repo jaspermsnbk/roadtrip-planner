@@ -54,6 +54,8 @@ import { TripStore } from './trip-store';
             {{ saving().message }}
             @if (saving().state === 'conflict') {
               <a routerLink="/trips" class="underline">Sort it out under Trips</a>
+            } @else if (saving().full) {
+              <a routerLink="/account" class="underline">See what your account holds</a>
             }
           </p>
         }

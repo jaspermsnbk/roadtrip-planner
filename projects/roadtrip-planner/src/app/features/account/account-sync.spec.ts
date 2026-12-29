@@ -123,6 +123,8 @@ describe('AccountSync', () => {
     await store.ready;
     sync = TestBed.inject(AccountSync);
     await sync.refresh();
+    // The trips that were here, which are not new.
+    TestBed.tick();
   }
 
   function newBrowser() {
@@ -152,29 +154,127 @@ describe('AccountSync', () => {
   async function linked(): Promise<string> {
     await start();
     add('Moab');
-    await sync.link(open().id);
+    await sync.upload();
     return open().id;
   }
 
-  it('uploads nothing until a trip is linked', async () => {
+  it('saves a trip made while signed in, without being asked', async () => {
     await start();
+    await store.createTrip('Coast');
+    const id = open().id;
+    TestBed.tick();
     add('Moab');
     await sync.refresh();
-    expect(server.writes).toEqual([]);
-    expect(sync.status(open().id).state).toBe('none');
+    expect(stops(server.stored('ada', id))).toEqual(['Moab']);
+    expect(sync.status(id).state).toBe('saved');
+    expect(sync.toAsk()).toEqual([]);
+  });
 
-    await sync.link(open().id);
-    expect(stops(server.stored('ada', open().id))).toEqual(['Moab']);
+  it('asks once before sending trips that were here before sign-in, and names the count', async () => {
+    signIn(null);
+    await start();
+    add('Moab');
+    await store.createTrip('Coast');
+    add('Ouray');
+    TestBed.tick();
+    signIn(ada);
+    await sync.refresh();
+    expect(server.writes).toEqual([]);
+    expect(sync.toAsk()).toHaveLength(2);
+
+    await sync.upload();
+    expect(server.of('ada').size).toBe(2);
+    expect(sync.toAsk()).toEqual([]);
     expect(sync.status(open().id).state).toBe('saved');
+  });
+
+  it('leaves declined trips here, and asks again only about new ones', async () => {
+    signIn(null);
+    await start();
+    add('Moab');
+    TestBed.tick();
+    signIn(ada);
+    await sync.refresh();
+    sync.decline();
+    await sync.refresh();
+    expect(sync.toAsk()).toEqual([]);
+    expect(sync.declined()).toHaveLength(1);
+    expect(server.writes).toEqual([]);
+
+    // Made while signed out again, so it is asked about.
+    signIn(null);
+    await store.createTrip('Coast');
+    add('Vail');
+    TestBed.tick();
+    signIn(ada);
+    await sync.refresh();
+    expect(sync.toAsk().map((trip) => trip.name)).toEqual(['Coast']);
+    expect(server.writes).toEqual([]);
+
+    // Changed their mind.
+    await sync.upload(true);
+    expect(server.of('ada').size).toBe(2);
+  });
+
+  it('does nothing different when signed out', async () => {
+    signIn(null);
+    await start();
+    add('Moab');
+    await store.createTrip('Coast');
+    TestBed.tick();
+    await sync.refresh();
+    expect(server.writes).toEqual([]);
+    expect(sync.toAsk()).toEqual([]);
+    expect(sync.status(open().id).state).toBe('none');
+  });
+
+  it('saves a trip made offline when the server can be reached again', async () => {
+    await start();
+    server.online = false;
+    await store.createTrip('Coast');
+    const id = open().id;
+    TestBed.tick();
+    add('Moab');
+    await sync.refresh();
+    expect(sync.status(id).state).toBe('offline');
+
+    server.online = true;
+    await sync.refresh();
+    expect(stops(server.stored('ada', id))).toEqual(['Moab']);
+    expect(sync.status(id).state).toBe('saved');
+  });
+
+  it('brings every account trip to a fresh device, without opening any', async () => {
+    const id = await linked();
+    await store.createTrip('Coast');
+    add('Ouray');
+    TestBed.tick();
+    await sync.refresh();
+    const second = open().id;
+    const writes = server.writes.length;
+    newBrowser();
+    await start();
+    await sync.refresh();
+    expect(new Set(store.trips().map((trip) => trip.id))).toEqual(new Set([id, second, open().id]));
+    expect(stops((await store.readTrip(id))!)).toEqual(['Moab']);
+    expect(sync.elsewhere()).toEqual([]);
+    expect(sync.status(id).state).toBe('saved');
+    expect(server.writes).toHaveLength(writes);
+    // The new browser's own first trip is not saved while it is empty.
+    expect(server.of('ada').size).toBe(2);
+    add('Vail');
+    TestBed.tick();
+    await sync.refresh();
+    expect(server.of('ada').size).toBe(3);
   });
 
   it('opens an account trip on a fresh device and saves its changes', async () => {
     const id = await linked();
     newBrowser();
     await start();
-    expect(sync.elsewhere().map((trip) => trip.id)).toEqual([id]);
-
-    await sync.addToDevice(id);
+    // Brought in already, and the user's copy of it changes the account.
+    expect(store.trips().map((trip) => trip.id)).toContain(id);
+    await store.openTrip(id);
     expect(open().id).toBe(id);
     expect(stops(open())).toEqual(['Moab']);
     expect(sync.status(id).state).toBe('saved');
@@ -244,15 +344,106 @@ describe('AccountSync', () => {
     expect(sync.notices()).toEqual([]);
   });
 
-  it('keeps both when linking a trip the account already has another version of', async () => {
-    const id = await linked();
-    await sync.unlink(id);
+  it('keeps both when a trip here has another version in the account', async () => {
+    await start();
+    add('Moab');
+    const id = open().id;
+    server.put('ada', { ...open(), stops: [] });
+    await sync.refresh();
     add('Ouray');
-    expect(sync.alsoInAccount(id)).toBe(true);
-    await sync.link(id);
+    await sync.upload();
     expect(stops(open())).toEqual(['Moab', 'Ouray']);
-    expect(stops(await store.readTrip(id).then((trip) => trip!))).toEqual(['Moab']);
-    expect(stops(server.stored('ada', id))).toEqual(['Moab']);
+    expect(stops(await store.readTrip(id).then((trip) => trip!))).toEqual([]);
+    expect(stops(server.stored('ada', id))).toEqual([]);
+  });
+
+  it('deletes everywhere, or only from this device, and does not bring back the second', async () => {
+    const id = await linked();
+    await store.createTrip('Coast');
+    add('Ouray');
+    TestBed.tick();
+    await sync.refresh();
+    const coast = open().id;
+
+    // Only here.
+    await sync.delete(id, () => store.deleteTrip(id));
+    expect(server.of('ada').has(id)).toBe(true);
+    await sync.refresh();
+    await sync.refresh();
+    expect(store.trips().map((trip) => trip.id)).not.toContain(id);
+    expect(sync.elsewhere().map((trip) => trip.id)).toEqual([id]);
+    await start();
+    expect(store.trips().map((trip) => trip.id)).not.toContain(id);
+
+    // Everywhere.
+    await sync.removeFromAccount(coast);
+    await sync.delete(coast, () => store.deleteTrip(coast));
+    await sync.refresh();
+    expect(server.of('ada').has(coast)).toBe(false);
+    expect(store.trips().map((trip) => trip.id)).not.toContain(coast);
+
+    // Added again on purpose, it stays.
+    await sync.addToDevice(id);
+    await sync.refresh();
+    expect(store.trips().map((trip) => trip.id)).toContain(id);
+    expect(sync.status(id).state).toBe('saved');
+  });
+
+  it('removes a trip deleted from the account elsewhere, if it has no unsent changes', async () => {
+    const id = await linked();
+    await store.createTrip('Coast');
+    TestBed.tick();
+    await sync.refresh();
+    server.of('ada').delete(id);
+    await sync.refresh();
+    expect(store.trips().map((trip) => trip.id)).not.toContain(id);
+    expect(sync.notices()[0].text).toContain('removed here');
+    expect(sync.toAsk()).toEqual([]);
+  });
+
+  it('keeps a trip deleted elsewhere that has unsent changes, and says why', async () => {
+    const id = await linked();
+    server.of('ada').delete(id);
+    add('Ouray');
+    await sync.refresh();
+    expect(store.trips().map((trip) => trip.id)).toEqual([id]);
+    expect(sync.notices()[0].text).toContain('changes that were not saved');
+    expect(sync.status(id).state).toBe('none');
+    expect(server.of('ada').size).toBe(0);
+  });
+
+  it('keeps a new trip here when the account is full, and the others syncing', async () => {
+    await start();
+    server.refuse = { status: 507, code: 'account-full' };
+    await store.createTrip('Coast');
+    const id = open().id;
+    TestBed.tick();
+    await sync.refresh();
+    expect(sync.status(id).state).toBe('failed');
+    expect(sync.status(id).full).toBe(true);
+    expect(store.trips().map((trip) => trip.id)).toContain(id);
+
+    server.refuse = null;
+    await sync.refresh();
+    expect(sync.status(id).state).toBe('saved');
+  });
+
+  it('sends nothing of one account to another, whoever signs in', async () => {
+    const id = await linked();
+    signIn(ben);
+    await sync.refresh();
+    expect(sync.toAsk()).toEqual([]);
+    expect(sync.status(id).state).toBe('other');
+    await sync.upload();
+    expect(server.of('ben').size).toBe(0);
+
+    await store.createTrip('Bens');
+    const bens = open().id;
+    TestBed.tick();
+    await sync.refresh();
+    expect(server.of('ben').has(bens)).toBe(true);
+    expect(server.of('ben').has(id)).toBe(false);
+    expect(server.of('ada').has(bens)).toBe(false);
   });
 
   it('knows its own save again when the answer was lost', async () => {
@@ -284,7 +475,8 @@ describe('AccountSync', () => {
     signIn(ben);
     await store.createTrip('Bens');
     const bens = open().id;
-    await sync.link(bens);
+    TestBed.tick();
+    await sync.refresh();
     signIn(ada);
     await sync.refresh();
 
@@ -303,7 +495,8 @@ describe('AccountSync', () => {
     await linked();
     signIn(ben);
     await store.createTrip('Bens');
-    await sync.link(open().id);
+    TestBed.tick();
+    await sync.refresh();
 
     await expect(sync.removeAll('ada')).rejects.toThrow('no longer signed in as before');
     expect(server.of('ada').size).toBe(1);
@@ -312,8 +505,11 @@ describe('AccountSync', () => {
 
   it('does not upload again, on another device, what was deleted with the account', async () => {
     const id = await linked();
+    server.online = false;
+    add('Ouray');
     // Another device deletes everything.
     server.of('ada').clear();
+    server.online = true;
     await start();
     add('Ouray');
     await sync.refresh();
@@ -326,7 +522,7 @@ describe('AccountSync', () => {
     await start();
     add('Moab');
     server.loseAnswer = true;
-    await sync.link(open().id);
+    await sync.upload();
     server.loseAnswer = false;
     server.of('ada').clear();
     await sync.refresh();
@@ -340,7 +536,7 @@ describe('AccountSync', () => {
     await start();
     add('Moab');
     server.refuse = { status: 507, code: 'account-full' };
-    await sync.link(open().id);
+    await sync.upload();
     server.refuse = null;
     await sync.refresh();
     expect(server.of('ada').size).toBe(1);
@@ -446,13 +642,20 @@ describe('AccountSync', () => {
   });
 
   it('forgets nothing when the browser cannot keep the record, and then sends nothing', async () => {
+    signIn(null);
     await start();
+    add('Moab');
+    TestBed.tick();
+    signIn(ada);
     const set = vi.spyOn(Storage.prototype, 'setItem').mockImplementation((key) => {
       if (key === ACCOUNT_KEY) throw new Error('full');
     });
-    await expect(sync.link(open().id)).rejects.toThrow('not linked');
-    expect(server.writes).toEqual([]);
-    set.mockRestore();
+    try {
+      await expect(sync.upload()).rejects.toThrow('nothing was sent');
+      expect(server.writes).toEqual([]);
+    } finally {
+      set.mockRestore();
+    }
   });
 
   it('says a shared conflict lasts until both versions are kept, however much is edited', async () => {

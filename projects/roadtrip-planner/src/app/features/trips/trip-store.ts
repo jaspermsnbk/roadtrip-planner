@@ -265,15 +265,16 @@ export class TripStore {
   }
 
   /**
-   * Stores a trip under its own id and opens it. Refuses one already saved here. The caller has
-   * parsed it.
+   * Stores a trip under its own id, and opens it unless `open` is false. Refuses one already saved
+   * here. The caller has parsed it.
    */
-  addAccountTrip(trip: Trip): Promise<void> {
+  addAccountTrip(trip: Trip, open = true): Promise<void> {
     return this.task(async () => {
       const index = this.requireIndex();
       if (isListed(index, trip.id)) throw new Error('That trip is already saved here');
       tombstones(index).delete(trip.id);
-      await this.save(trip);
+      if (open) return this.save(trip);
+      await (await this.create(trip)).close();
     });
   }
 
