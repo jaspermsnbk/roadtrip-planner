@@ -26,6 +26,9 @@ export const UPDATE_LIMITS = {
 
 const ROOTS = new Set(['meta', 'settings', 'stops']);
 
+/** The update builds on values that nothing here holds, so Yjs would set it aside to wait. */
+export class IncompleteUpdateError extends TripDataError {}
+
 interface Entry {
   readonly client: number;
   readonly clock: number;
@@ -67,8 +70,10 @@ function checkLengths(structs: readonly { readonly length: number }[]): void {
 
 /**
  * `updates` in the order they will be applied, the document's own state first. Throws
- * `TripDataError` for what is not an acceptable change to a trip, and any error for what is not an
- * update at all. No update may repeat what an earlier one holds: see `newPartOf`.
+ * `TripDataError` for what is not an acceptable change to a trip, `IncompleteUpdateError` for one
+ * that would have to wait for other changes, and any error for what is not an update at all. A state
+ * given with changes to it is not itself checked for waiting. No update may repeat what an earlier
+ * one holds: see `newPartOf`.
  */
 export function inspectUpdates(updates: readonly Uint8Array[]): void {
   const clients = collect(updates);
@@ -77,6 +82,82 @@ export function inspectUpdates(updates: readonly Uint8Array[]): void {
   if (mergeSteps(clients, entries) > UPDATE_LIMITS.mergeSteps) {
     refuse('the changes are too tangled to merge');
   }
+  checkNothingWaits(updates, clients);
+}
+
+/**
+ * Yjs holds back what builds on values it has not got, and trying to place it can take seconds.
+ * Here each client's values are placed in order for as long as what they build on has been; a value
+ * of a change (not of the state it is made to) that is never reached would wait, as would a deletion
+ * of one that nothing holds.
+ */
+function checkNothingWaits(
+  updates: readonly Uint8Array[],
+  clients: ReadonlyMap<number, Entry[]>,
+): void {
+  const state = updates.length > 1 ? updates[0] : null;
+  const held = state ? Y.parseUpdateMeta(state).to : new Map<number, number>();
+  /** The clock each client's values have been placed up to. */
+  const placed = new Map<number, number>();
+  /**
+   * Clients held up, by the value each needs placed. Each is woken only by that one: waking on any
+   * progress of its client would look at the same waiters over and over, in quadratic time.
+   */
+  const blocked = new Map<Entry, number[]>();
+  const next = new Map<number, number>();
+  const ready = [...clients.keys()];
+  while (ready.length) {
+    const client = ready.pop()!;
+    const list = clients.get(client)!;
+    let i = next.get(client) ?? 0;
+    for (; i < list.length; i++) {
+      const entry = list[i];
+      const { clock, length, item } = entry;
+      // The state's own values are taken as they are.
+      if (clock >= (held.get(client) ?? 0)) {
+        // A gap before it.
+        if (clock > (placed.get(client) ?? 0)) break;
+        const needed = item && unplaced(item, client, placed);
+        if (needed) {
+          // One that nothing holds is never placed, so there is nothing to be woken by.
+          const value = find(clients, needed.client, needed.clock);
+          if (value) {
+            const waiting = blocked.get(value);
+            if (waiting) waiting.push(client);
+            else blocked.set(value, [client]);
+          }
+          break;
+        }
+      }
+      placed.set(client, clock + length);
+      for (const other of blocked.get(entry) ?? []) ready.push(other);
+      blocked.delete(entry);
+    }
+    next.set(client, i);
+  }
+  for (const [client, list] of clients) {
+    if (next.get(client)! < list.length) wait();
+  }
+  for (const update of state ? updates.slice(1) : updates) {
+    for (const [client, ranges] of Y.decodeUpdate(update).ds.clients) {
+      if (ranges.some(({ clock, len }) => clock + len > (placed.get(client) ?? 0))) wait();
+    }
+  }
+}
+
+/** A value that `item` builds on and that has not been placed, if any. */
+function unplaced(item: Y.Item, client: number, placed: Map<number, number>): Y.ID | null {
+  // As decoded: the parent is a root's name, an item's id, or null.
+  const parent = item.parent as Y.ID | string | null;
+  for (const id of [item.origin, typeof parent === 'string' ? null : parent]) {
+    // Its own earlier values are placed, or it would not have been reached.
+    if (id && id.client !== client && id.clock >= (placed.get(id.client) ?? 0)) return id;
+  }
+  return null;
+}
+
+function wait(): never {
+  throw new IncompleteUpdateError('the update builds on changes that are missing');
 }
 
 /** What each client wrote, in clock order, leaving out what an earlier update already holds. */
@@ -158,7 +239,11 @@ function checkDeletions(clients: Map<number, { clock: number; len: number }[]>):
   }
 }
 
-function find(clients: Map<number, Entry[]>, client: number, clock: number): Entry | undefined {
+function find(
+  clients: ReadonlyMap<number, Entry[]>,
+  client: number,
+  clock: number,
+): Entry | undefined {
   const list = clients.get(client);
   if (!list) return undefined;
   let low = 0;

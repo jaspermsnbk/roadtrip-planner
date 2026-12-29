@@ -1,4 +1,9 @@
-import { ApplicationConfig, isDevMode, provideBrowserGlobalErrorListeners } from '@angular/core';
+import {
+  ApplicationConfig,
+  isDevMode,
+  provideBrowserGlobalErrorListeners,
+  provideEnvironmentInitializer,
+} from '@angular/core';
 import { UrlSerializer, provideRouter, withComponentInputBinding } from '@angular/router';
 import { provideServiceWorker } from '@angular/service-worker';
 import { provideMaplibreWorker } from '@maplibre/ngx-maplibre-gl/config';
@@ -10,6 +15,7 @@ import { providePois } from './providers/poi.provider';
 import { provideRouting } from './providers/routing.provider';
 import { provideTolls } from './providers/toll.provider';
 import { provideTraffic } from './providers/traffic.provider';
+import { keepSettings } from './pwa/keep-settings';
 import { provideTheme } from './theme/theme';
 import { TolerantUrlSerializer } from './url-serializer';
 
@@ -29,6 +35,7 @@ export function createAppConfig(runtimeConfig: RuntimeConfig): ApplicationConfig
       }),
       provideMaplibreWorker('maplibre-gl-worker.mjs'),
       { provide: RUNTIME_CONFIG, useValue: runtimeConfig },
+      provideEnvironmentInitializer(keepSettings),
       provideRouting(),
       provideGeocoding(),
       providePois(),

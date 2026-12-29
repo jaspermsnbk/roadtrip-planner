@@ -227,10 +227,7 @@ export class Store {
     const bytes = Buffer.byteLength(data);
     const growth = bytes - Number(row?.['bytes'] ?? 0);
     if (growth > 0) {
-      const used = this.db
-        .prepare('SELECT COALESCE(SUM(bytes), 0) AS used FROM account_trips WHERE user_id = ?')
-        .get(userId)!['used'];
-      if (Number(used) + growth > this.maxUserBytes) {
+      if (this.usage(userId).usedBytes + growth > this.maxUserBytes) {
         throw new ApiError(507, 'account-full', 'Your account has no room for this trip.');
       }
       this.reserve(growth);
@@ -254,6 +251,42 @@ export class Store {
     if (expected !== undefined && row['revision'] !== expected) throw stale();
     this.db.prepare('DELETE FROM account_trips WHERE user_id = ? AND id = ?').run(userId, id);
     this.used -= Number(row['bytes']);
+  }
+
+  /** Bytes the user's account trips take, and the most they may. */
+  usage(userId: string): { usedBytes: number; maxBytes: number } {
+    const row = this.db
+      .prepare('SELECT COALESCE(SUM(bytes), 0) AS used FROM account_trips WHERE user_id = ?')
+      .get(userId)!;
+    return { usedBytes: Number(row['used']), maxBytes: this.maxUserBytes };
+  }
+
+  /** The contents of all the user's trips, as stored. */
+  tripData(userId: string): string[] {
+    return this.db
+      .prepare('SELECT data FROM account_trips WHERE user_id = ? ORDER BY id')
+      .all(userId)
+      .map((row) => row['data'] as string);
+  }
+
+  /**
+   * Deletes the user's trips and forgets who made their shares, API trips and rooms, which keep
+   * working for whoever has the token or key. All or nothing.
+   */
+  deleteAccount(userId: string): void {
+    const { usedBytes } = this.usage(userId);
+    this.db.exec('BEGIN');
+    try {
+      this.db.prepare('DELETE FROM account_trips WHERE user_id = ?').run(userId);
+      for (const table of ['items', 'rooms']) {
+        this.db.prepare(`UPDATE ${table} SET user_id = NULL WHERE user_id = ?`).run(userId);
+      }
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+    this.used -= usedBytes;
   }
 
   close(): void {

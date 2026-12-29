@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds Valhalla routing tiles on this machine and copies them into the cluster.
 # Safe to run often: it builds only when the tiles are old or REGIONS changed, and publishes only
-# what the cluster has not had yet. See README.md.
+# what the cluster has not had yet. Beside the tiles it publishes the outline of the area they cover.
+# See README.md.
 #
 # Usage: build-maps.sh [--force]
 set -euo pipefail
@@ -192,6 +193,79 @@ build() {
   log "build finished in $(took "$started"): $(size "$out") in $out"
 }
 
+# Writes coverage.geojson beside the tiles: one feature per region of that build, from Geofabrik's
+# index, or from the GeoJSON file beside a local extract. These are simplified extract outlines, not
+# official borders. If any region has no outline there is no file, so the map never understates the
+# area. "outline-done" marks the answer as final; without it the next run tries again.
+make_outline() {
+  local region regions name index="" file candidate feature features="" tmp=$out/coverage.tmp
+  command -v jq >/dev/null || { log "no coverage outline yet: install jq"; return 0; }
+  # Every line: REGIONS may span several, and the build splits it on all whitespace.
+  regions=$(<"$out/regions")
+  # Polygons of any GeoJSON document, rounded to about 10 m to keep the file small.
+  local polygons='def polygons:
+    if .type == "FeatureCollection" then .features[] | polygons
+    elif .type == "Feature" then .geometry | polygons
+    elif .type == "GeometryCollection" then .geometries[] | polygons
+    elif .type == "Polygon" then .coordinates
+    elif .type == "MultiPolygon" then .coordinates[]
+    else error("not a polygon") end;'
+  local shape='[polygons | (.. | numbers) |= ((. * 10000 | round) / 10000)]
+    | if length == 0 then error("no polygons") else . end
+    | {type: "Feature", properties: {name: $name}, geometry: {type: "MultiPolygon", coordinates: .}}'
+
+  for region in $regions; do
+    if [[ $region == *.pbf ]]; then
+      name=${region##*/}
+      name=${name%.pbf}
+      name=${name%.osm}
+      file=
+      for candidate in "${region%.pbf}.geojson" "${region%.osm.pbf}.geojson"; do
+        [[ -f $candidate ]] && { file=$candidate; break; }
+      done
+      if [[ -z $file ]] ||
+        ! feature=$(jq -ce --arg name "$name" "$polygons $shape" "$file"); then
+        log "no coverage outline: no usable GeoJSON file beside $region"
+        touch "$out/outline-done"
+        return 0
+      fi
+    else
+      if [[ -z $index ]]; then
+        index=$MAPS_DIR/geofabrik-index.json
+        if ! curl -fsSL --retry 3 --connect-timeout 30 --max-time 120 -o "$index" \
+          https://download.geofabrik.de/index-v1.json || ! jq -e '.features' "$index" >/dev/null; then
+          log "no coverage outline yet: could not get Geofabrik's index, will try on the next run"
+          rm -f "$index"
+          return 0
+        fi
+      fi
+      # The index has north-america/us as .../north-america/us/us-latest.osm.pbf: drop the repeat.
+      if ! feature=$(jq -ce --arg name "$region" "$polygons"'
+        def key: ltrimstr("https://download.geofabrik.de/") | rtrimstr("-latest.osm.pbf") | split("/")
+          | if length > 1 and .[-1] == .[-2] then .[:-1] else . end | join("/");
+        first(.features[] | select((.properties.urls.pbf // "" | key) == $name)) | .geometry
+        | '"$shape" "$index"); then
+        log "no coverage outline: Geofabrik's index has none for $region"
+        rm -f "$index"
+        touch "$out/outline-done"
+        return 0
+      fi
+    fi
+    features+=$feature$'\n'
+  done
+  [[ -z $index ]] || rm -f "$index"
+
+  jq -cs '{type: "FeatureCollection", features: .}' <<<"$features" >"$tmp"
+  # A ConfigMap holds at most 1 MiB.
+  if (($(wc -c <"$tmp") > 1000000)); then
+    log "no coverage outline: it is too large for a ConfigMap"
+    rm -f "$tmp"
+  else
+    mv "$tmp" "$out/coverage.geojson"
+  fi
+  touch "$out/outline-done"
+}
+
 kube() { kubectl --context "$KUBE_CONTEXT" -n "$KUBE_NAMESPACE" "$@"; }
 
 publish() {
@@ -235,6 +309,47 @@ publish() {
   log "published in $(took "$started")"
 }
 
+# Puts the outline of the published tiles where the web pod reads it. Only called once those tiles
+# are in place; whatever fails here is tried again on the next run.
+publish_outline() {
+  local built marker want name deployment file=
+  built=$(cat "$out/built")
+  marker=$(cat "$MAPS_DIR/published-outline" 2>/dev/null) || marker=
+  if [[ -f $out/outline-done ]]; then
+    want="$built none"
+    if [[ -f $out/coverage.geojson ]]; then
+      file=$out/coverage.geojson
+      want="$built $(sha256sum <"$file" | cut -d' ' -f1)"
+    fi
+    [[ $want != "$marker" ]] || return 0
+  else
+    # No outline for these tiles yet: the one of an earlier build must not stay beside them.
+    [[ $marker != "$built "* ]] || return 0
+    want="$built pending"
+  fi
+
+  step "publishing the coverage outline"
+  # The chart names the ConfigMap; a chart without the volume has nowhere to show it.
+  name=$(kube get deployment -l app.kubernetes.io/component=web \
+    -o jsonpath='{.items[0].spec.template.spec.volumes[?(@.name=="coverage")].configMap.name}')
+  if [[ -z $name ]]; then
+    log "the web deployment has no coverage volume (older chart?): outline not published"
+    return 0
+  fi
+  if [[ -n $file ]]; then
+    # Wait until the server runs the new tiles.
+    deployment=$(kube get deployment -l app.kubernetes.io/component=valhalla -o name)
+    kube rollout status "$deployment" --timeout=10m
+    # Server-side: a client-side apply stores a copy in an annotation, limited to 256 KiB.
+    kube create configmap "$name" --from-file=coverage.geojson="$file" --dry-run=client -o yaml |
+      kube apply --server-side --force-conflicts --field-manager=build-maps -f -
+  else
+    log "no outline for these tiles: removing the published one, if any"
+    kube delete configmap "$name" --ignore-not-found
+  fi
+  echo "$want" >"$MAPS_DIR/published-outline"
+}
+
 if needs_build "${1:-}"; then
   log "building because $build_reason"
   build
@@ -242,12 +357,17 @@ else
   log "no build needed: $build_reason (rebuild at $MAX_AGE_DAYS)"
 fi
 
+[[ -f $out/outline-done ]] || make_outline
+
 if [[ -z $KUBE_CONTEXT ]]; then
   log "KUBE_CONTEXT is empty: not publishing"
-elif ! cmp -s "$out/built" "$MAPS_DIR/published"; then
-  publish
 else
-  log "the cluster already has this build: nothing to publish"
+  if ! cmp -s "$out/built" "$MAPS_DIR/published"; then
+    publish
+  else
+    log "the cluster already has this build: nothing to publish"
+  fi
+  publish_outline
 fi
 # Names are timestamps, so the glob is oldest first.
 logs=("$MAPS_DIR"/logs/*.log)

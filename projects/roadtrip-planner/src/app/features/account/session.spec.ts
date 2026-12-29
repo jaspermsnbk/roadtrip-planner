@@ -15,10 +15,7 @@ describe('Session', () => {
   let assign: ReturnType<typeof vi.fn>;
   let online: (() => void) | undefined;
 
-  function setUp(
-    config: { shareServerUrl?: string; signOutUrl?: string; mapStyleUrl?: string } = {},
-    serviceWorker?: EventTarget & { controller: object | null },
-  ) {
+  function setUp(config: { shareServerUrl?: string; signOutUrl?: string } = {}) {
     assign = vi.fn();
     const window = {
       document: {
@@ -26,7 +23,6 @@ describe('Session', () => {
         addEventListener: () => undefined,
         removeEventListener: () => undefined,
       },
-      navigator: { serviceWorker },
       fetch: server,
       location: { href: `${ORIGIN}/trips?a=1#top`, origin: ORIGIN, assign },
       addEventListener: (_type: string, listener: () => void) => (online = listener),
@@ -96,12 +92,11 @@ describe('Session', () => {
     }
   });
 
-  it('shows the user, with a sign-out link only when there is an address', async () => {
+  it('knows the user, and where signing out leads', async () => {
     setUp();
-    let { element } = await show();
-    expect(element.textContent).toContain('Signed in as Ada');
-    expect(element.querySelector('a')).toBeNull();
+    await show();
     expect(TestBed.inject(Session).user()).toEqual(ADA);
+    expect(TestBed.inject(Session).signOutUrl).toBe('');
     expect(server).toHaveBeenCalledWith(
       `${ORIGIN}/server/api/me`,
       expect.objectContaining({ credentials: 'same-origin', redirect: 'manual' }),
@@ -109,31 +104,20 @@ describe('Session', () => {
 
     TestBed.resetTestingModule();
     setUp({ signOutUrl: 'https://auth.example/logout' });
-    ({ element } = await show());
-    expect(element.querySelector('a')?.getAttribute('href')).toBe('https://auth.example/logout');
+    expect(TestBed.inject(Session).signOutUrl).toBe('https://auth.example/logout');
 
     // On the app's own origin the service worker would answer with the app.
     TestBed.resetTestingModule();
     setUp({ signOutUrl: `${ORIGIN}/oauth2/sign_out` });
-    ({ element } = await show());
-    expect(element.querySelector('a')?.getAttribute('href')).toBe(
-      `${ORIGIN}/oauth2/sign_out?ngsw-bypass=`,
-    );
-  });
-
-  it('falls back to the email address', async () => {
-    server.mockImplementation(async () => Response.json({ user: { ...ADA, name: null } }));
-    setUp();
-    expect((await show()).element.textContent).toContain('Signed in as ada@example.com');
+    expect(TestBed.inject(Session).signOutUrl).toBe(`${ORIGIN}/oauth2/sign_out?ngsw-bypass=`);
   });
 
   it('keeps the user while the server cannot be reached', async () => {
     setUp();
-    const { element, fixture } = await show();
+    await show();
     server.mockImplementation(async () => Promise.reject(new TypeError('offline')));
     await TestBed.inject(Session).refresh();
-    await fixture.whenStable();
-    expect(element.textContent).toContain('Signed in as Ada');
+    expect(TestBed.inject(Session).user()).toEqual(ADA);
   });
 
   it.each([
@@ -148,7 +132,6 @@ describe('Session', () => {
     await fixture.whenStable();
     expect(TestBed.inject(Session).status()).toBe('expired');
     expect(TestBed.inject(Session).user()).toBeNull();
-    expect(element.textContent).not.toContain('Signed in as');
     expect(element.textContent).toContain('your session has ended');
 
     element.querySelector('button')!.click();
@@ -184,36 +167,7 @@ describe('Session', () => {
     online!();
     await TestBed.inject(Session).refresh();
     await fixture.whenStable();
-    expect(element.textContent).toContain('Signed in as Ada');
-  });
-
-  it('has the service worker keep the settings files once it is in charge', async () => {
-    const worker = Object.assign(new EventTarget(), { controller: null as object | null });
-    const mapStyleUrl = new URL('map-style.json', ORIGIN).href;
-    setUp({ mapStyleUrl }, worker);
-    await show();
-    const asked = () => server.mock.calls.map(([url]) => url).filter((url) => url === mapStyleUrl);
-    expect(asked()).toEqual([]);
-    worker.dispatchEvent(new Event('controllerchange'));
-    expect(asked()).toEqual([mapStyleUrl]);
-    expect(server).toHaveBeenCalledWith(`${ORIGIN}/config.json`, expect.anything());
-
-    TestBed.resetTestingModule();
-    server.mockClear();
-    setUp({ mapStyleUrl }, Object.assign(new EventTarget(), { controller: {} }));
-    await show();
-    expect(asked()).toEqual([mapStyleUrl]);
-
-    // Another origin's style is not the service worker's to keep.
-    TestBed.resetTestingModule();
-    server.mockClear();
-    setUp({ mapStyleUrl: 'https://tiles.example/style.json' }, worker);
-    await show();
-    worker.dispatchEvent(new Event('controllerchange'));
-    expect(server.mock.calls.map(([url]) => url)).toEqual([
-      `${ORIGIN}/server/api/me`,
-      `${ORIGIN}/config.json`,
-    ]);
+    expect(TestBed.inject(Session).user()).toEqual(ADA);
   });
 
   it('removes the sign-in marker from the address, and nothing else', () => {

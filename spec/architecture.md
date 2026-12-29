@@ -94,7 +94,7 @@ One document per trip (IndexedDB `roadtrip:trip:<id>`) and one index of summarie
 
 `app/features/coediting` (lazy code only). `CoEditing` starts a `SyncSession` for the open trip when this browser holds a key for it; the session exchanges Yjs updates with the server's room over HTTP and applies the answers to `TripStore.doc`, which saves and publishes them. `shared-doc.ts` (`checkSharedDoc`) and `protocol.ts` are also imported by the server, so they, `trip-doc.ts` and `order-key.ts` must stay free of Angular and the DOM. A change to the document layout must be allowed in `checkSharedDoc` and `inspectUpdates`, or the server refuses it.
 
-- Bytes from elsewhere go through `newPartOf` (when there is a document to add them to) and then `inspectUpdates`, and only what they return and accept is applied. The server also rehearses the apply in a worker with a time limit (`merge-guard.ts`).
+- Bytes from elsewhere go through `newPartOf` (when there is a document to add them to) and then `inspectUpdates`, and only what they return and accept is applied. An update that would wait for missing changes is refused there too (`IncompleteUpdateError`). The server also rehearses the apply in a worker with a time limit (`merge-guard.ts`), and reads, tries and saves a room in one turn of that guard: any new write to a room's state must be made in a turn.
 - `inspectUpdates` runs before any `Y.applyUpdate` of such bytes. Applying cannot be interrupted and can take quadratic time, so it refuses whatever a trip does not use (lists, text, other root types) and bounds editing sessions, history and concurrent writes (`UPDATE_LIMITS`). A document that needs a `Y.Array` or `Y.Text` needs a new bound there first.
 - Delete trips through `CoEditing.deleteTrip`, not `TripStore`, so that a shared trip's room is ended or stays listed.
 
@@ -186,6 +186,8 @@ MapLibre's stylesheet is not in the initial styles: it is built as `maplibre.css
 
 ## Runtime configuration
 
+`coverageUrl` (empty by default) is the outline of the routed area: `map/coverage.ts` loads it and `features/planner/coverage-map-layers.ts` draws it; `deploy/maps/build-maps.sh` writes the file.
+
 `public/config.json` is read at startup; edit the deployed copy, no rebuild. Keys and defaults are in `app/config/runtime-config.ts`. Invalid values, or a file that does not load within 5 seconds, fall back to the defaults. Relative URLs resolve against the app's base URL. Service URLs are base URLs with no trailing slash (one is stripped on load), so adapters append `/path`. The service worker fetches it from the network first: see "Installing and updates".
 
 The default `mapStyleUrl` is a local style drawing public OSM raster tiles, **for development only** (see "Basemap" in `README.md`; the tile usage policy also rules out prefetching or offline caching). Point it at any MapLibre style JSON. `pmtiles://` sources also need the `pmtiles` protocol registered, which is not done. Routing and geocoding endpoints and their usage terms are in `README.md`. The Overpass default is the public server, for light use only (`README.md`).
@@ -205,7 +207,7 @@ The default `mapStyleUrl` is a local style drawing public OSM raster tiles, **fo
 
 `user()` can change from one person to another without passing through null (sign in as someone else in another tab). Compare `id` before sending anything that belongs to a user; the cookie, not the app, decides who a request is from.
 
-`public/sw.js` makes a refused `config.json` or map style count as a network failure, so the copy kept is used. `Session` asks for both again once the service worker takes control, so that a single visit leaves a copy.
+`public/sw.js` makes a refused `config.json` or map style count as a network failure, so the copy kept is used.
 
 ## Account trips
 
@@ -228,7 +230,8 @@ The build output is `dist/roadtrip-planner/browser`. The host must serve `index.
 Production builds are an installable PWA with `@angular/service-worker` (`ngsw-config.json`). The registered script is `public/sw.js`, which imports Angular's worker and keeps it away from other origins and from `server/` and `tiles/` beside the app, so **map tiles are never cached**. T19's offline tiles need their own handling there.
 
 - App files are cached at install, by content hash. A new build is offered through `app/pwa/update-prompt.ts`; nothing reloads by itself. A new top-level file type must be added to the asset group, and editing a hashed file on the server after the build breaks the cached app.
-- `config.json` and the map styles (`map-style.json`, `deploy/map-style.json`) are not hashed, so a deployment may replace them. They are fetched from the network first; the copy kept is used only when that fails or takes over 3 s.
+- `config.json` and the map styles (`map-style.json`, `deploy/map-style.json`) are not hashed, so a deployment may replace them. They are fetched from the network first; the copy kept is used only when that fails or takes over 3 s. `app/pwa/keep-settings.ts` asks for `config.json` and the configured map style (if on the app's origin) once the service worker takes control, so that a single visit leaves a copy.
+- Patterns in `ngsw-config.json` with a leading `/` are not prefixed with the base href. Keep `dataGroups` URLs relative. The `!/server/**` and `!/tiles/**` navigation exclusions do not apply on a subpath deployment; there only `public/sw.js`, which works from its own address, keeps the worker away from those paths.
 - The development server has no service worker. `e2e/pwa.spec.ts` builds the app to test it.
 
 ## Tests

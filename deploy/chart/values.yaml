@@ -41,6 +41,9 @@ web:
     # Where the app's sign-out link goes, with a proxy that signs people in; for tinyauth,
     # https://auth.example.com/logout. Empty: no link.
     signOutUrl: ""
+    # GeoJSON outline of where routing works. Empty: coverage/coverage.geojson (published by
+    # deploy/maps/build-maps.sh) when the proxy routes to a valhalla.prebuilt pod, otherwise none.
+    coverageUrl: ""
 
   # The style served at deploy/map-style.json when pmtiles is enabled.
   mapStyle:

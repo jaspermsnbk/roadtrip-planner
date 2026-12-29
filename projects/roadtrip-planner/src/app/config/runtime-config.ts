@@ -17,6 +17,8 @@ export interface RuntimeConfig {
   readonly shareServerUrl: string;
   /** Where "Sign out" leads, for a deployment behind forward auth; empty hides the link. */
   readonly signOutUrl: string;
+  /** GeoJSON outline of the area routing covers, drawn on the planner's map; empty shows none. */
+  readonly coverageUrl: string;
 }
 
 export const DEFAULT_RUNTIME_CONFIG: RuntimeConfig = {
@@ -26,7 +28,11 @@ export const DEFAULT_RUNTIME_CONFIG: RuntimeConfig = {
   poiUrl: 'https://overpass-api.de/api/interpreter',
   shareServerUrl: '',
   signOutUrl: '',
+  coverageUrl: '',
 };
+
+/** Features that an empty value turns off. */
+const OPTIONAL: readonly (keyof RuntimeConfig)[] = ['shareServerUrl', 'signOutUrl', 'coverageUrl'];
 
 export const RUNTIME_CONFIG = new InjectionToken<RuntimeConfig>('RuntimeConfig', {
   providedIn: 'root',
@@ -45,7 +51,7 @@ export function parseRuntimeConfig(value: unknown): RuntimeConfig {
     if (candidate === undefined) {
       continue;
     }
-    const disables = (key === 'shareServerUrl' || key === 'signOutUrl') && candidate === '';
+    const disables = OPTIONAL.includes(key) && candidate === '';
     if (typeof candidate === 'string' && (disables || isUrl(candidate))) {
       config[key] = candidate;
     } else {
@@ -97,5 +103,6 @@ function resolveUrls(config: RuntimeConfig, baseUrl: string): RuntimeConfig {
     poiUrl: service(config.poiUrl),
     shareServerUrl: service(config.shareServerUrl),
     signOutUrl: absolute(config.signOutUrl),
+    coverageUrl: absolute(config.coverageUrl),
   };
 }

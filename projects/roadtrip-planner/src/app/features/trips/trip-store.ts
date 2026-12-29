@@ -9,7 +9,7 @@ import {
   parseSettings,
   parseStop,
   parseTrip,
-  parseTripFile,
+  parseBackupFile,
   parseTripName,
   serializeTripFile,
   type LngLat,
@@ -189,14 +189,18 @@ export class TripStore {
   }
 
   /**
-   * Adds the trip in a backup file as a new trip, opens it and resolves with its id. It never
-   * replaces a saved trip. An invalid file throws `TripDataError` and changes nothing.
+   * Adds the trips in a backup file as new trips, opens the last and resolves with their ids. It
+   * never replaces a saved trip. An invalid file throws `TripDataError` and changes nothing.
    */
-  importTrip(content: string): Promise<string> {
+  importBackup(content: string): Promise<string[]> {
     return this.task(async () => {
-      const trip = { ...parseTripFile(content), id: createId() };
-      await this.save(trip);
-      return trip.id;
+      const ids: string[] = [];
+      for (const parsed of parseBackupFile(content)) {
+        const trip = { ...parsed, id: createId() };
+        await this.save(trip);
+        ids.push(trip.id);
+      }
+      return ids;
     });
   }
 
@@ -496,8 +500,9 @@ export class TripStore {
   }
 
   /**
-   * Unlists trips whose database is gone: deleted when the list could not be updated. No tombstone:
-   * if the browser's list of databases was wrong, saving the trip again lists it again.
+   * Unlists trips whose database is gone: deleted when the list could not be updated. If the
+   * browser's list of databases was wrong, a later start does not list the trip again, though its
+   * database stays. No tombstone, so joining it or adding it from the account still can.
    */
   private async dropMissing(): Promise<void> {
     if (typeof indexedDB.databases !== 'function') return;

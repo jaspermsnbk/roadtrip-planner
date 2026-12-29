@@ -130,19 +130,22 @@ Also remove the `ports` of `web` (in an override file, `ports: !reset []`), and 
 
 Trips a signed-in user keeps on the server, to open on another device. Each user sees only their own: the same trip id under two users is two trips.
 
-| Request                         | Answer                                                                                      |
-| ------------------------------- | ------------------------------------------------------------------------------------------- |
-| `GET /api/account/trips`        | `{ trips: [{ id, name, createdAt, updatedAt, stopCount, revision }] }`, last changed first. |
-| `GET /api/account/trips/:id`    | `{ trip, revision }`.                                                                       |
-| `PUT /api/account/trips/:id`    | Body `{ trip, revision }`. `201 { revision }` when new to the account, otherwise `200`.     |
-| `DELETE /api/account/trips/:id` | `204`. With `?revision=`, only if that is still the revision.                               |
+| Request                         | Answer                                                                                                                                                                                                |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/account/trips`        | `{ trips: [{ id, name, createdAt, updatedAt, stopCount, revision }], usedBytes, maxBytes }`, last changed first. `maxBytes` is `MAX_USER_STORAGE_BYTES`.                                              |
+| `GET /api/account/export`       | All your trips as one file that the web app imports: `{ format: "roadtrip-planner/trips", version: 1, exportedAt, trips }`.                                                                           |
+| `DELETE /api/account`           | `204`. Deletes your trips and removes your id from your shares, API trips and co-editing rooms, which keep working with their tokens and keys. All or nothing. The login at the proxy is not touched. |
+| `GET /api/account/trips/:id`    | `{ trip, revision }`.                                                                                                                                                                                 |
+| `PUT /api/account/trips/:id`    | Body `{ trip, revision }`. `201 { revision }` when new to the account, otherwise `200`.                                                                                                               |
+| `DELETE /api/account/trips/:id` | `204`. With `?revision=`, only if that is still the revision.                                                                                                                                         |
 
 - `X-Roadtrip-User`, optional, is the `user.id` of `/api/me` that a request is meant for. Someone else signed in gives `409` (`user-changed`) and nothing is read or changed. The app always sends it.
 - `trip` is a whole trip as core's `parseTrip` accepts it, with the same `id` as the address. Unknown fields are dropped.
 - `revision` is opaque text that changes with each change. Send `null`, or leave it out, for a trip new to the account; otherwise the one you last received.
 - `409` (`stale-revision`): the trip changed elsewhere, or is already there and no revision was sent. Nothing is written. Sending exactly what is stored is not a conflict: it answers `200` with the current revision.
 - `401` (`signed-out`): no user. `403` (`origin-not-allowed`): a web page of another origin, as above. `404`: no such trip of yours, also for a `PUT` with a revision (deleted elsewhere).
-- `400` (`invalid-trip` or `invalid-request`), `413` (over `MAX_BODY_BYTES`), `415` (not JSON), `429` (account writes have their own allowance of `RATE_LIMIT_WRITE` a minute, apart from other writes), `507` (`account-full` for `MAX_USER_STORAGE_BYTES`, `storage-full` for the whole server).
+- `400` (`invalid-trip` or `invalid-request`), `413` (over `MAX_BODY_BYTES`), `415` (not JSON), `429` (account writes, `DELETE /api/account` included, have their own allowance of `RATE_LIMIT_WRITE` a minute, apart from other writes; the export counts as a read), `507` (`account-full` for `MAX_USER_STORAGE_BYTES`, `storage-full` for the whole server).
+- The export is refused (`400`) over 50 MB, which `MAX_USER_STORAGE_BYTES` above that would allow.
 - Sign-in cookies are not accepted across origins (no `Access-Control-Allow-Credentials`), so serve the app and server from one origin.
 - A server from before account trips cannot create shares, API trips or rooms in a database a newer one has opened. Back up `DB_PATH` before upgrading if you may go back.
 
@@ -153,10 +156,11 @@ Trips a signed-in user keeps on the server, to open on another device. Each user
 
 ### In the web app
 
-The app asks `GET /api/me` of the server in `shareServerUrl` (`config.json`) and shows who is signed in. **The app and the server must share an origin** (as with `server` beside the app in `deploy/`): the server's CORS answers carry no credentials, so a server elsewhere cannot know the user, and the app does not ask it. A server the user chooses in the app is not asked either.
+The app asks `GET /api/me` of the server in `shareServerUrl` (`config.json`) to know who is signed in. **The app and the server must share an origin** (as with `server` beside the app in `deploy/`): the server's CORS answers carry no credentials, so a server elsewhere cannot know the user, and the app does not ask it. A server the user chooses in the app is not asked either.
 
 - Signed-in users can save chosen trips to their account on the Trips page, and add them on other devices. Only linked trips are uploaded. A trip over `MAX_BODY_BYTES` (1 MB) stays in the browser only, and the app says so.
-- Set `signOutUrl` in `config.json` to show a "Sign out" link: your proxy's sign-out page (with tinyauth, `https://auth.example.com/logout`). Only an `http(s)` or relative address is taken. Signing out must end the session at the proxy.
+- The account page (`/account`) shows who is signed in, and lets them download or delete their account data. The "Account" link to it is shown only when `shareServerUrl` is on the app's origin.
+- Set `signOutUrl` in `config.json` to show a "Sign out" link there, which is also how to switch account: your proxy's sign-out page (with tinyauth, `https://auth.example.com/logout`). Only an `http(s)` or relative address is taken. Signing out must end the session at the proxy.
 - When a request to the server is redirected, or refused with `401` or `403` by something other than this server, the app says the session has ended. "Sign in again" loads the page from the network (`?ngsw-bypass`), so **the proxy must ask for sign-in on the app's pages**, not only on `/server/`. A trip fragment in the address may be lost on the way through the sign-in page.
 - The installed app keeps working from its own copy while the session is over or the network is down. Its manifest is fetched with cookies. When its service worker takes over (within about 30 seconds of a first visit), it keeps a copy of `config.json` and of a map style named `map-style.json` or `deploy/map-style.json`, and answers with that when the proxy refuses them. Someone who leaves before that has no installed copy, and meets the sign-in page next time. The browser may still discard stored data. If it opens without its settings, open the app's address with `?ngsw-bypass` added. This loads it from the network, so the proxy can ask you to sign in. Don't clear site data, which deletes the trips kept in the browser. Do not protect the app with HTTP Basic auth alone: none of this was tried with it.
 
@@ -174,7 +178,9 @@ A room holds one trip as a Yjs document. Creating it returns `id`, `key` and `ow
 
 - Both secrets go in `Authorization: Bearer`, never in an address. A wrong key is answered like a missing room (`404`). Do not have a proxy log request headers or bodies.
 - A change is kept only if the document is still a valid trip with the same id, within the limits of core's `parseTrip` and `MAX_ROOM_BYTES`; otherwise `422` or `413`. `409` means it builds on changes the server does not have.
-- `Y.applyUpdate` cannot be interrupted and can take quadratic time, so each update is examined first. Only maps under the trip's three root types are accepted, with at most 10,000 Yjs clients (one per editing session that changed something), 100,000 structs (about two per edit), and a bounded number of merge steps for concurrent writes. An update is also tried in a worker thread first, and refused if that takes over 3 seconds. Anything else is `422`. A room that reaches a limit takes no more changes: export the trip, import it and share the new one.
+- `Y.applyUpdate` cannot be interrupted and can take quadratic time, so each update is examined first. Only maps under the trip's three root types are accepted, with at most 10,000 Yjs clients (one per editing session that changed something), 100,000 structs (about two per edit), and a bounded number of merge steps for concurrent writes. An update is also tried in a worker thread first, and refused if that takes over 3 seconds or runs it out of memory. Anything else is `422`, except an update that would wait for changes the server does not have, which is `409`. A room that reaches a limit takes no more changes: export the trip, import it and share the new one.
+- Changes are merged one at a time. At most 20 requests wait, 8 of them from one client; further ones are answered `503` or `429` with `Retry-After`, and the app tries again. Without `TRUST_PROXY=1` behind a reverse proxy, everyone counts as one client.
+- The server checks at startup that the worker runs, and does not start otherwise. A worker that fails later is answered `503`, so editors keep their changes and retry.
 - The key holder can do anything an editor can, including removing every stop. There is no history to restore from: back up the database, or export the trip.
 - The name shown beside a change is whatever the editor typed. The description of the change is made by the server.
 

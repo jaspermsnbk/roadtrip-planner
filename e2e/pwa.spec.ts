@@ -159,7 +159,7 @@ async function install(page: Page): Promise<void> {
   await page.goto(address);
   await mapReady(page);
   await waitForApp(page);
-  // Once more under its control, which keeps the settings files.
+  // Once more, loaded through it from the start.
   await page.reload();
   await mapReady(page);
 }
@@ -181,10 +181,13 @@ test('can be installed', async ({ page, context }) => {
   expect(installabilityErrors.filter(({ errorId }) => errorId !== 'in-incognito')).toEqual([]);
 });
 
-test('opens without a network, map included', async ({ page }) => {
+test('opens without a network after one visit, map included', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  await install(page);
+  await page.goto(address);
+  await mapReady(page);
+  // No reload: the worker takes over the first page, which then has it keep the settings files.
+  await waitForApp(page, ['/config.json', '/map-style.json']);
 
   down = true;
   await page.reload();
@@ -240,6 +243,13 @@ test('leaves other origins, the server and tiles alone', async ({ page, context 
   expect(response!.fromServiceWorker()).toBe(false);
 });
 
+/** The account page is what names the user. Ends on the planner. */
+async function expectSignedIn(page: Page): Promise<void> {
+  await page.getByRole('link', { name: 'Account', exact: true }).click({ timeout: 20_000 });
+  await expect(page.locator('app-account-page dd').first()).toHaveText('Ada', { timeout: 20_000 });
+  await page.getByRole('link', { name: 'Planner' }).click();
+}
+
 /** Publishes a changed build, and has the service worker look for it. */
 async function offerNewVersion(page: Page): Promise<void> {
   const built = (name: string) => readFile(join(directory, 'browser', name), 'utf8');
@@ -269,6 +279,13 @@ test('offers a new version and takes it on reload', async ({ page }) => {
 });
 
 test('keeps the settings files as good as for ever', async () => {
+  // A leading slash would miss them on a subpath deployment.
+  const source = JSON.parse(
+    await readFile('projects/roadtrip-planner/ngsw-config.json', 'utf8'),
+  ) as { dataGroups: { urls: string[] }[] };
+  expect(
+    source.dataGroups.flatMap(({ urls }) => urls).filter((url) => url.startsWith('/')),
+  ).toEqual([]);
   const { dataGroups } = JSON.parse(
     await readFile(join(directory, 'browser', 'ngsw.json'), 'utf8'),
   ) as { dataGroups: { name: string; maxAge: number }[] };
@@ -282,7 +299,7 @@ for (const mode of ['redirects', 'refuses'] as const) {
     forwardAuth = mode;
     replaced.set('config.json', JSON.stringify({ shareServerUrl: 'server' }));
     await page.goto(address);
-    await expect(page.getByText('Signed in as Ada')).toBeVisible();
+    await expectSignedIn(page);
     // No reload: the worker takes over the first page, which then has it keep what it needs.
     await waitForApp(page, ['/config.json', '/map-style.json']);
 
@@ -291,7 +308,7 @@ for (const mode of ['redirects', 'refuses'] as const) {
     await mapReady(page);
     await expect(page.getByText('your session has ended')).toBeVisible();
     await page.getByRole('button', { name: 'Sign in again' }).click();
-    await expect(page.getByText('Signed in as Ada')).toBeVisible({ timeout: 20_000 });
+    await expectSignedIn(page);
   });
 }
 
@@ -313,7 +330,7 @@ for (const mode of ['redirects', 'refuses'] as const) {
     expect(refused.filter((url) => url.includes('manifest'))).toEqual([]);
 
     await install(page);
-    await expect(page.getByText('Signed in as Ada')).toBeVisible();
+    await expectSignedIn(page);
 
     // The service worker's script can be fetched again.
     await page.evaluate(async () => {
@@ -332,7 +349,7 @@ for (const mode of ['redirects', 'refuses'] as const) {
     const signedIn = page.waitForRequest((request) => request.url().startsWith(signInAddress));
     await page.getByRole('button', { name: 'Sign in again' }).click();
     await signedIn;
-    await expect(page.getByText('Signed in as Ada')).toBeVisible({ timeout: 20_000 });
+    await expectSignedIn(page);
     await expect(message).toBeHidden();
     await expect(page).toHaveURL(`${address}/`);
 

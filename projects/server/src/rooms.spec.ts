@@ -6,6 +6,7 @@ import {
   type Activity,
   type SyncResponse,
 } from '../../roadtrip-planner/src/app/features/coediting/protocol';
+import { inspectUpdates } from '../../roadtrip-planner/src/app/features/coediting/inspect-update';
 import {
   SyncSession,
   type SyncStatus,
@@ -36,7 +37,9 @@ const encoded = (doc: Y.Doc) => toBase64(Y.encodeStateAsUpdate(doc));
 type Room = { id: string; key: string; owner: string };
 
 /** Fake timers would expire the guard's time limit before its real thread could answer. */
-const NO_GUARD = { check: async () => undefined } as unknown as MergeGuard;
+const NO_GUARD = {
+  turn: (_: string, work: (trial: () => Promise<void>) => unknown) => work(async () => undefined),
+} as unknown as MergeGuard;
 
 function setUp(env: Record<string, string> = {}, guard?: MergeGuard) {
   const config = readConfig({ CORS_ORIGINS: 'http://app.test', ...env });
@@ -289,6 +292,8 @@ type Crafted = {
   /** `gc` is the length of a struct that stands for collected values. */
   items: readonly {
     origin?: [number, number];
+    /** The id of the map written to, instead of a root's name. */
+    parent?: [number, number];
     map?: string;
     key?: string;
     gc?: number;
@@ -314,7 +319,8 @@ function craft(sections: readonly Crafted[]): string {
     uint(items.length);
     uint(client);
     uint(clock);
-    for (const { origin, map = 'meta', key = 'name', gc, values = 1, deleted } of items) {
+    for (const item of items) {
+      const { origin, parent, map = 'meta', key = 'name', gc, values = 1, deleted } = item;
       if (gc !== undefined) {
         out.push(0);
         uint(gc);
@@ -325,8 +331,13 @@ function craft(sections: readonly Crafted[]): string {
       out.push((deleted ? 1 : 8) | (origin ? 0x80 : 0x20));
       if (origin) origin.forEach(uint);
       else {
-        uint(1);
-        text(map);
+        if (parent) {
+          uint(0);
+          parent.forEach(uint);
+        } else {
+          uint(1);
+          text(map);
+        }
         text(key);
       }
       if (deleted) {
@@ -414,6 +425,24 @@ describe('updates made to be slow to merge', () => {
     await refused(craft([section, { client: 8, items: [{ key: 'k' }] }, section]));
     // No structs; client 9 deletes clocks 0 to 4 twice.
     await refused(toBase64(new Uint8Array([0, 1, 9, 2, 0, 5, 0, 5])));
+  });
+
+  it('many clients waiting on the last of many values, each of which waits in turn', async () => {
+    const [waiters, links] = [5000, 4998];
+    const firsts = many(links, (i) => ({ client: 100_000 + i, items: [{ key: `w${i}` }] }));
+    const chain = {
+      client: 1,
+      items: many(links, (i) => ({ parent: [100_000 + i, 0] as [number, number], key: `y${i}` })),
+    };
+    const waiting = many(waiters, (i) => ({
+      client: 10 + i,
+      items: [{ parent: [1, links - 1] as [number, number], key: `x${i}` }],
+    }));
+    // In the order that has all of them waiting before the chain gets anywhere.
+    const update = fromBase64(craft([...firsts.reverse(), ...waiting, chain]));
+    const started = performance.now();
+    inspectUpdates([update]);
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 
   it.each([
@@ -512,24 +541,151 @@ describe('the merge guard', () => {
   const slow = () => [
     fromBase64(craft([{ client: 7, items: many(30_000, () => ({ key: 'k' })) }])),
   ];
+  const good = () => [Y.encodeStateAsUpdate(docOf(trip()))];
+  const check = (guard: MergeGuard, updates: Uint8Array[], client = 'a') =>
+    guard.turn(client, (trial) => trial(updates));
+  /** A worker that is ready, and then does `onMessage`. */
+  const worker = (onMessage: string) =>
+    new URL(
+      `data:text/javascript,${encodeURIComponent(
+        `import { parentPort } from 'node:worker_threads';
+        parentPort.on('message', () => { ${onMessage} });
+        parentPort.postMessage('ready');`,
+      )}`,
+    );
+
+  beforeEach(() => vi.spyOn(console, 'error').mockImplementation(() => undefined));
+  afterEach(() => vi.restoreAllMocks());
 
   it('stops a merge that takes too long, without blocking meanwhile, and carries on', async () => {
     const guard = new MergeGuard(500);
+    await guard.start();
     let ticks = 0;
     const clock = setInterval(() => ticks++, 20);
     const started = performance.now();
-    await expect(guard.check(slow())).rejects.toMatchObject({ status: 422 });
+    await expect(check(guard, slow())).rejects.toMatchObject({ status: 422 });
     clearInterval(clock);
     expect(performance.now() - started).toBeLessThan(2000);
     expect(ticks).toBeGreaterThan(10);
-    await expect(guard.check([Y.encodeStateAsUpdate(docOf(trip()))])).resolves.toBeUndefined();
+    await expect(check(guard, good())).resolves.toBeUndefined();
   });
+
+  it.each([
+    ['is missing', new URL('./no-such-worker.mjs', import.meta.url)],
+    ['fails on loading', new URL('data:text/javascript,throw new Error("broken")')],
+    ['dies at work', worker('process.exit(1)')],
+  ])('blames the server, not the update, when the worker %s', async (_, script) => {
+    const guard = new MergeGuard(undefined, script);
+    await expect(guard.start()).rejects.toMatchObject({ status: 503 });
+    await expect(check(guard, good())).rejects.toMatchObject({ status: 503 });
+  });
+
+  it('blames an update that runs the worker out of memory', async () => {
+    const guard = new MergeGuard(
+      60_000,
+      worker('const kept = []; for (;;) kept.push(new Array(100_000).fill(kept.length));'),
+    );
+    await expect(check(guard, good())).rejects.toMatchObject({ status: 422 });
+  }, 90_000);
 
   it('turns callers away rather than queue without end', async () => {
     const guard = new MergeGuard();
-    const state = [Y.encodeStateAsUpdate(docOf(trip()))];
-    const checks = await Promise.allSettled(many(25, () => guard.check(state)));
+    const checks = await Promise.allSettled(many(25, (i) => check(guard, good(), `${i}`)));
     expect(checks.filter(({ status }) => status === 'rejected')).toHaveLength(5);
+  });
+
+  it('leaves room for others when one client asks a great deal', async () => {
+    const guard = new MergeGuard();
+    const greedy = many(20, () => check(guard, good(), 'greedy'));
+    const other = check(guard, good(), 'other');
+    const checks = await Promise.allSettled(greedy);
+    const refused = checks.filter((result) => result.status === 'rejected');
+    expect(refused).toHaveLength(12);
+    expect(refused[0]).toMatchObject({ reason: { status: 429 } });
+    await expect(other).resolves.toBeUndefined();
+    // Its places are free again.
+    await expect(check(guard, good(), 'greedy')).resolves.toBeUndefined();
+  });
+
+  it('keeps every change when five editors push at once', async () => {
+    const server = setUp();
+    const room = await server.create();
+    const { doc, sv } = await server.pull(room);
+    const updates = many(5, (i) => {
+      const editor = new Y.Doc();
+      Y.applyUpdate(editor, Y.encodeStateAsUpdate(doc));
+      tripDoc.insertStop(editor, createStop({ ...MOAB, id: `stop-${i}` }));
+      return toBase64(Y.encodeStateAsUpdate(editor, fromBase64(sv)));
+    });
+    const answers = await Promise.all(updates.map((update) => server.sync(room, { update })));
+    expect(answers.map(({ status }) => status)).toEqual([200, 200, 200, 200, 200]);
+    expect((await server.pull(room)).trip.stops).toHaveLength(6);
+  });
+
+  it.each([
+    ['the connection', {}, '203.0.113.7'],
+    ['what a trusted proxy says', { TRUST_PROXY: '1' }, '198.51.100.2'],
+  ])('counts a client by %s', async (_, env, expected) => {
+    const clients: string[] = [];
+    const guard = {
+      turn: (client: string, work: (trial: () => Promise<void>) => unknown) => {
+        clients.push(client);
+        return work(async () => undefined);
+      },
+    } as unknown as MergeGuard;
+    const server = setUp(env, guard);
+    const headers = {
+      'Content-Type': 'application/json',
+      'X-Forwarded-For': '192.0.2.1, 198.51.100.2',
+    };
+    const post = (path: string, body: object, key = '') =>
+      server.app.request(path, {
+        method: 'POST',
+        headers: { ...headers, ...(key ? { Authorization: `Bearer ${key}` } : {}) },
+        body: JSON.stringify(body),
+      });
+    const update = encoded(docOf(trip()));
+    const room = (await (await post('/api/rooms', { update })).json()) as Room;
+    await post(`/api/rooms/${room.id}/sync`, { sv: 'AA==', update }, room.key);
+    expect(clients).toEqual([expected, expected]);
+  });
+
+  it.each<[string, Parameters<typeof craft>[0]]>([
+    ['a value of an unknown client', [{ client: 7, items: [{ origin: [8, 0] }] }]],
+    ['a value after a gap', [{ client: 7, clock: 5, items: [{ key: 'k' }] }]],
+    [
+      'values that wait for each other',
+      [
+        { client: 7, items: [{ origin: [8, 0] }] },
+        { client: 8, items: [{ origin: [7, 0] }] },
+      ],
+    ],
+    [
+      'many values waiting on one that is not there',
+      [{ client: 7, items: many(30_000, (i) => ({ origin: [8, i] as [number, number] })) }],
+    ],
+  ])('is not asked to try %s', async (_, sections) => {
+    let trials = 0;
+    const guard = {
+      turn: (_: string, work: (trial: () => Promise<void>) => unknown) =>
+        work(async () => void trials++),
+    } as unknown as MergeGuard;
+    const server = setUp({}, guard);
+    const room = await server.create();
+    expect(trials).toBe(1);
+    const update = craft(sections);
+    const response = await server.sync(room, { update });
+    expect(response.status).toBe(409);
+    expect((await server.call('POST', '/api/rooms', { update })).status).toBe(409);
+    expect(trials).toBe(1);
+  });
+
+  it('is not asked to try the deletion of values that are not there', async () => {
+    const server = setUp();
+    const room = await server.create();
+    // No structs; client 9 deletes clocks 0 to 4.
+    const update = toBase64(new Uint8Array([0, 1, 9, 1, 0, 5]));
+    expect((await server.sync(room, { update })).status).toBe(409);
   });
 });
 

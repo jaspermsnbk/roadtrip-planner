@@ -64,7 +64,20 @@ spec:
               subPath: map-style.json
               readOnly: true
             {{- end }}
+            {{- if and .Values.valhalla.enabled .Values.valhalla.prebuilt }}
+            # A whole directory, not a subPath, so that a new outline arrives without a restart.
+            - name: coverage
+              mountPath: /usr/share/nginx/html/coverage
+              readOnly: true
+            {{- end }}
       volumes:
         - name: config
           configMap:
             name: {{ include "roadtrip.componentName" (list . "web") }}
+        {{- if and .Values.valhalla.enabled .Values.valhalla.prebuilt }}
+        # Written by deploy/maps/build-maps.sh, which finds its name here. Absent until then.
+        - name: coverage
+          configMap:
+            name: {{ include "roadtrip.componentName" (list . "coverage") }}
+            optional: true
+        {{- end }}

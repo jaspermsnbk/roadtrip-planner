@@ -13,3 +13,5 @@ FROM nginx:1.30-alpine
 # Filled in from the environment when the container starts.
 COPY deploy/nginx.conf.template /etc/nginx/templates/default.conf.template
 COPY --from=build /app/dist/roadtrip-planner/browser /usr/share/nginx/html
+# The build writes the bundled libraries' licenses beside browser/, not in it.
+COPY --from=build /app/dist/roadtrip-planner/3rdpartylicenses.txt /usr/share/nginx/html/

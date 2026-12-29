@@ -156,7 +156,7 @@ describe('StopDetails', () => {
     const copy = await store.exportTrip(store.trip()!.id);
     const original = stop().id;
     type(element.querySelector('textarea')!, 'for the first trip');
-    await store.importTrip(copy);
+    await store.importBackup(copy);
     await fixture.whenStable();
     expect(stop().id).toBe(original);
     expect(element.querySelector('form')).toBeNull();
