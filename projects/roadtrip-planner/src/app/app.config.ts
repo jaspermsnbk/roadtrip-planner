@@ -1,6 +1,7 @@
 import {
   ApplicationConfig,
   isDevMode,
+  inject,
   provideBrowserGlobalErrorListeners,
   provideEnvironmentInitializer,
 } from '@angular/core';
@@ -9,6 +10,7 @@ import { provideServiceWorker } from '@angular/service-worker';
 import { provideMaplibreWorker } from '@maplibre/ngx-maplibre-gl/config';
 import { routes } from './app.routes';
 import { RUNTIME_CONFIG, type RuntimeConfig } from './config/runtime-config';
+import { AccountVehicles } from './features/vehicles/account-vehicles';
 import { provideFuelPrices } from './providers/fuel-price.provider';
 import { provideGeocoding } from './providers/geocoding.provider';
 import { providePois } from './providers/poi.provider';
@@ -36,6 +38,8 @@ export function createAppConfig(runtimeConfig: RuntimeConfig): ApplicationConfig
       provideMaplibreWorker('maplibre-gl-worker.mjs'),
       { provide: RUNTIME_CONFIG, useValue: runtimeConfig },
       provideEnvironmentInitializer(keepSettings),
+      // Starts saving the user's vehicles to their account, and bringing them in, from the start.
+      provideEnvironmentInitializer(() => void inject(AccountVehicles)),
       provideRouting(),
       provideGeocoding(),
       providePois(),

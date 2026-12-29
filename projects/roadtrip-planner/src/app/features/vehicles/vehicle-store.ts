@@ -6,11 +6,17 @@ export const VEHICLES_KEY = 'roadtrip:vehicles';
 interface Garage {
   readonly vehicles: readonly Vehicle[];
   readonly selectedId: string | null;
+  /**
+   * True once the traveler has chosen, a vehicle or none. Until then the account may pick one for
+   * them. Browsers from before this existed count as chosen if they had any vehicle: none was a
+   * choice.
+   */
+  readonly chosen: boolean;
   /** Entries this version cannot read (from a newer one), written back untouched. */
   readonly unknown: readonly unknown[];
 }
 
-const EMPTY: Garage = { vehicles: [], selectedId: null, unknown: [] };
+const EMPTY: Garage = { vehicles: [], selectedId: null, chosen: false, unknown: [] };
 
 function read(text: string | null): Garage {
   let data: unknown;
@@ -19,7 +25,7 @@ function read(text: string | null): Garage {
   } catch {
     return EMPTY;
   }
-  const { vehicles, selectedId } = (data ?? {}) as Record<string, unknown>;
+  const { vehicles, selectedId, chosen } = (data ?? {}) as Record<string, unknown>;
   const known: Vehicle[] = [];
   const unknown: unknown[] = [];
   for (const entry of Array.isArray(vehicles) ? vehicles : []) {
@@ -29,9 +35,11 @@ function read(text: string | null): Garage {
       unknown.push(entry);
     }
   }
+  const id = typeof selectedId === 'string' ? selectedId : null;
   return {
     vehicles: known,
-    selectedId: typeof selectedId === 'string' ? selectedId : null,
+    selectedId: id,
+    chosen: typeof chosen === 'boolean' ? chosen : id !== null || known.length > 0,
     unknown,
   };
 }
@@ -72,19 +80,47 @@ export class VehicleStore {
         ? vehicles.map((v) => (v.id === vehicle.id ? vehicle : v))
         : [...vehicles, vehicle],
       selectedId: vehicle.id,
+      chosen: true,
     }));
     return vehicle;
   }
 
   select(id: string | null): void {
-    this.change(() => ({ selectedId: id }));
+    this.change(() => ({ selectedId: id, chosen: true }));
   }
 
   remove(id: string): void {
-    this.change(({ vehicles, selectedId }) => ({
+    this.change(({ vehicles, selectedId, chosen }) => ({
       vehicles: vehicles.filter((vehicle) => vehicle.id !== id),
       selectedId: selectedId === id ? null : selectedId,
+      chosen: chosen || selectedId === id,
     }));
+  }
+
+  /** Adds or replaces a vehicle that came from elsewhere, leaving the selection alone. */
+  upsert(vehicle: Vehicle): void {
+    this.change(({ vehicles }) => ({
+      vehicles: vehicles.some((v) => v.id === vehicle.id)
+        ? vehicles.map((v) => (v.id === vehicle.id ? vehicle : v))
+        : [...vehicles, vehicle],
+    }));
+  }
+
+  /** Removes vehicles that were brought in for someone else. A selection among them is undone. */
+  discard(ids: readonly string[]): void {
+    this.change(({ vehicles, selectedId, chosen }) => ({
+      vehicles: vehicles.filter(({ id }) => !ids.includes(id)),
+      selectedId: ids.includes(selectedId ?? '') ? null : selectedId,
+      chosen: chosen && !ids.includes(selectedId ?? ''),
+    }));
+  }
+
+  /** Selects a vehicle for a traveler who has not chosen. False if they have, or it is not here. */
+  selectDefault(id: string): boolean {
+    const { chosen, vehicles } = this.garage();
+    if (chosen || !vehicles.some((vehicle) => vehicle.id === id)) return false;
+    this.change(() => ({ selectedId: id, chosen: true }));
+    return true;
   }
 
   private load(): Garage {
@@ -97,11 +133,11 @@ export class VehicleStore {
 
   private change(edit: (garage: Garage) => Partial<Garage>): void {
     this.garage.update((garage) => ({ ...garage, ...edit(garage) }));
-    const { vehicles, selectedId, unknown } = this.garage();
+    const { vehicles, selectedId, chosen, unknown } = this.garage();
     try {
       this.view!.localStorage.setItem(
         VEHICLES_KEY,
-        JSON.stringify({ vehicles: [...vehicles, ...unknown], selectedId }),
+        JSON.stringify({ vehicles: [...vehicles, ...unknown], selectedId, chosen }),
       );
       this.failedState.set(false);
     } catch {

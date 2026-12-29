@@ -13,6 +13,7 @@ import { TRIP_LIMITS, createId, parseTrip, type Trip } from '@roadtrip/core';
 import { CoEditing } from '../coediting/co-editing';
 import { describeProblem } from '../trips/messages';
 import { TripStore } from '../trips/trip-store';
+import { AccountVehicles } from '../vehicles/account-vehicles';
 import {
   ACCOUNT_KEY,
   AccountError,
@@ -362,6 +363,7 @@ export class AccountSync {
         notices: state.notices.filter((notice) => notice.user !== user),
       });
       this.problems.set({});
+      this.injector.get(AccountVehicles).forgetUser(user);
       this.listing.update(
         (listing) =>
           listing && {

@@ -46,7 +46,7 @@ A service without a URL is off. Respect the terms of any public service you poin
 
 - Allow about 512 MB of memory. Cached answers take up to 100 MB, and each upstream answer being read up to 30 MB.
 - The server does no sign-in (see [Signed-in user](#signed-in-user)): apart from [account trips](#account-trips), anyone who can reach the server can store trips and use the proxy, within the limits above.
-- **Stored trips, shares and co-editing rooms never expire.** They stay until deleted with their token, so anyone can fill the storage (at the default limits, one client needs under half an hour), after which nothing new is accepted. There is no administration tool: delete rows from the `items`, `rooms` and `account_trips` tables with `sqlite3` while the server is stopped, or remove the database. Limit who can reach the server if that matters.
+- **Stored trips, shares and co-editing rooms never expire.** They stay until deleted with their token, so anyone can fill the storage (at the default limits, one client needs under half an hour), after which nothing new is accepted. There is no administration tool: delete rows from the `items`, `rooms`, `account_trips` and `account_vehicles` tables with `sqlite3` while the server is stopped, or remove the database. Limit who can reach the server if that matters.
 - The proxy refuses POSTs from web pages whose origin is not in `CORS_ORIGINS`. Its GET requests, and programs that are not browsers, are limited only by the rate limits.
 - Run one process per database: the storage total, rate limits and cache are held in memory.
 - Behind a reverse proxy that serves the app and the server from one origin over plain HTTP, pass the `Host` header through unchanged or set `CORS_ORIGINS` to the app's address: browsers send `Sec-Fetch-Site` only over HTTPS (and to `localhost`), so the proxy's POSTs, account `PUT`s and `DELETE`s, and signed-in creation of shares, API trips and rooms are otherwise refused with `403`.
@@ -139,6 +139,16 @@ Trips a signed-in user keeps on the server, to open on another device. Each user
 | `PUT /api/account/trips/:id`    | Body `{ trip, revision }`. `201 { revision }` when new to the account, otherwise `200`.                                                                                                               |
 | `DELETE /api/account/trips/:id` | `204`. With `?revision=`, only if that is still the revision.                                                                                                                                         |
 
+- Vehicles have their own routes, with the same identity, origin, `X-Roadtrip-User`, revision and rate limit rules. Only that user ever sees them. They are not part of trips, shares, rooms or `GET /api/account/export`: that file is the trips file format, which has no place for vehicles, so vehicles are not in the data download.
+
+  | Request                            | Answer                                                                                                    |
+  | ---------------------------------- | --------------------------------------------------------------------------------------------------------- |
+  | `GET /api/account/vehicles`        | `{ vehicles: [{ id, vehicle, revision }], usedBytes, maxBytes }`. Entries are returned as stored.         |
+  | `PUT /api/account/vehicles/:id`    | Body `{ vehicle, revision }`, `vehicle` as core's `parseVehicle` accepts it. `201 { revision }` or `200`. |
+  | `DELETE /api/account/vehicles/:id` | `204`. With `?revision=`, only if that is still the revision.                                             |
+
+  Vehicles count towards `MAX_USER_STORAGE_BYTES` and `MAX_STORAGE_BYTES` together with trips (`usedBytes` of both lists), and `DELETE /api/account` removes them. An entry saved by a newer version that this one cannot read stays as it is and is listed; it is never rewritten by this version's validation.
+
 - `X-Roadtrip-User`, optional, is the `user.id` of `/api/me` that a request is meant for. Someone else signed in gives `409` (`user-changed`) and nothing is read or changed. The app always sends it.
 - `trip` is a whole trip as core's `parseTrip` accepts it, with the same `id` as the address. Unknown fields are dropped.
 - `revision` is opaque text that changes with each change. Send `null`, or leave it out, for a trip new to the account; otherwise the one you last received.
@@ -158,6 +168,7 @@ Trips a signed-in user keeps on the server, to open on another device. Each user
 
 The app asks `GET /api/me` of the server in `shareServerUrl` (`config.json`) to know who is signed in. **The app and the server must share an origin** (as with `server` beside the app in `deploy/`): the server's CORS answers carry no credentials, so a server elsewhere cannot know the user, and the app does not ask it. A server the user chooses in the app is not asked either.
 
+- Signed-in users can save chosen vehicles to their account in the vehicle panel. A signed-in browser brings in all of the account's vehicles by itself, and with no vehicle chosen yet selects the one with the longest range. Only linked vehicles are uploaded, and vehicles never travel in trip files, share links or co-editing.
 - Signed-in users can save chosen trips to their account on the Trips page, and add them on other devices. Only linked trips are uploaded. A trip over `MAX_BODY_BYTES` (1 MB) stays in the browser only, and the app says so.
 - The account page (`/account`) shows who is signed in, and lets them download or delete their account data. The "Account" link to it is shown only when `shareServerUrl` is on the app's origin.
 - Set `signOutUrl` in `config.json` to show a "Sign out" link there, which is also how to switch account: your proxy's sign-out page (with tinyauth, `https://auth.example.com/logout`). Only an `http(s)` or relative address is taken. Signing out must end the session at the proxy.

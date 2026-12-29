@@ -1,8 +1,8 @@
 /**
- * Trips kept in a signed-in user's account (F19). Every query is by the caller's id, so someone
- * else's trip is simply not there.
+ * Trips and vehicles kept in a signed-in user's account (F19). Every query is by the caller's id,
+ * so someone else's is simply not there.
  */
-import { parseTrip, serializeTripsFile } from '@roadtrip/core';
+import { parseTrip, parseVehicle, serializeTripsFile } from '@roadtrip/core';
 import type { Context, Hono, MiddlewareHandler } from 'hono';
 import type { ServerConfig } from './config';
 import { ApiError } from './errors';
@@ -53,6 +53,37 @@ export function addAccountRoutes(
 
   app.delete('/api/account', writes, (context) => {
     store.deleteAccount(caller(context));
+    return context.body(null, 204);
+  });
+
+  // Vehicles are kept apart from trips: never part of a trip, a share or a file.
+  app.get('/api/account/vehicles', reads, (context) => {
+    const userId = caller(context);
+    return context.json({ vehicles: store.listVehicles(userId), ...store.usage(userId) });
+  });
+
+  app.put('/api/account/vehicles/:id', writes, body, async (context) => {
+    const userId = caller(context);
+    const input = ((await jsonBody(context)) ?? {}) as { vehicle?: unknown; revision?: unknown };
+    const expected = input.revision ?? null;
+    if (expected !== null && typeof expected !== 'string') {
+      throw new ApiError(400, 'invalid-request', 'revision must be text or null');
+    }
+    const vehicle = parseVehicle(input.vehicle);
+    if (vehicle.id !== context.req.param('id')) {
+      throw new ApiError(400, 'invalid-request', 'vehicle.id is not the id in the address');
+    }
+    const { revision, created } = store.saveVehicle(
+      userId,
+      vehicle.id,
+      JSON.stringify(vehicle),
+      expected,
+    );
+    return context.json({ revision }, created ? 201 : 200);
+  });
+
+  app.delete('/api/account/vehicles/:id', writes, (context) => {
+    store.deleteVehicle(caller(context), context.req.param('id'), context.req.query('revision'));
     return context.body(null, 204);
   });
 
