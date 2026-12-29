@@ -148,7 +148,7 @@ export function createApp({
     }),
   });
 
-  // Trips kept in a signed-in user's account (F19). Autosaves have their own write allowance.
+  // Trips and vehicles kept in a signed-in user's account (F19). Autosaves have their own write allowance.
   addAccountRoutes(app, {
     config,
     store,

@@ -13,6 +13,7 @@ import { TRIP_LIMITS, createId, parseTrip, type Trip } from '@roadtrip/core';
 import { CoEditing } from '../coediting/co-editing';
 import { describeProblem } from '../trips/messages';
 import { TripStore } from '../trips/trip-store';
+import { VehicleStore } from '../vehicles/vehicle-store';
 import {
   ACCOUNT_KEY,
   AccountError,
@@ -23,6 +24,7 @@ import {
   type AccountState,
   type TripLink,
 } from './account-links';
+import { AccountQueue } from './account-queue';
 import { Session, SignInRequiredError } from './session';
 
 /** Edits are gathered this long before being sent: the server takes 20 writes a minute. */
@@ -30,7 +32,6 @@ export const SAVE_DELAY_MS = 5_000;
 export const CHECK_MS = 60_000;
 /** Longer than `Session.fetch` allows by itself: a large trip on a slow connection needs it. */
 const TRANSFER_MS = 60_000;
-const LOCK = 'roadtrip:account-sync';
 const ACCOUNT_PATH = '/api/account';
 const PATH = `${ACCOUNT_PATH}/trips`;
 const USER_HEADER = 'X-Roadtrip-User';
@@ -106,6 +107,8 @@ export class AccountSync {
   /** Off without a server that can know the user. */
   readonly available = !!this.session.server;
   private readonly store: TripStore = inject(TripStore);
+  private readonly vehicles = inject(VehicleStore);
+  private readonly queue = inject(AccountQueue);
   private readonly coEditing = this.available ? this.injector.get(CoEditing) : null;
 
   private readonly state = signal<AccountState>(readAccountState(this.window));
@@ -142,7 +145,6 @@ export class AccountSync {
     }
   });
 
-  private queue: Promise<unknown> = Promise.resolve();
   private timer: ReturnType<typeof setTimeout> | undefined;
   private due = Infinity;
   private destroyed = false;
@@ -362,6 +364,7 @@ export class AccountSync {
         notices: state.notices.filter((notice) => notice.user !== user),
       });
       this.problems.set({});
+      this.vehicles.forgetAccount(user);
       this.listing.update(
         (listing) =>
           listing && {
@@ -447,13 +450,7 @@ export class AccountSync {
 
   /** Runs `task` while no pass or other action does, in this tab or another. */
   private exclusive<T>(task: () => Promise<T>): Promise<T> {
-    const locked = async (): Promise<T> => {
-      const locks = this.window.navigator?.locks;
-      return locks ? ((await locks.request(LOCK, task)) as T) : task();
-    };
-    const result = this.queue.then(locked);
-    this.queue = result.catch(() => undefined);
-    return result;
+    return this.queue.exclusive(task);
   }
 
   /**

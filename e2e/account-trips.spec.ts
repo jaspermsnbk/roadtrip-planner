@@ -199,7 +199,7 @@ test('manages account data: lists, downloads, imports again and deletes', async 
   await fits(page);
 
   const download = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Download all trips' }).click();
+  await page.getByRole('button', { name: 'Download account data' }).click();
   const file = await (await download).path();
 
   await page.getByRole('button', { name: 'Delete Lakes from your account' }).click();
@@ -270,5 +270,77 @@ test('drops a delete confirmation when someone else signs in while it is open', 
   who.name = ben;
   await page.reload();
   await expect(list.getByRole('heading', { name: 'Bens' })).toBeVisible();
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+async function addVehicle(page: Page, name: string, mpg: string, tank: string): Promise<void> {
+  const panel = page.getByRole('region', { name: 'Vehicle and range' });
+  await panel.getByRole('button', { name: 'Add vehicle' }).click();
+  await panel.getByRole('textbox', { name: 'Vehicle name' }).fill(name);
+  await panel.getByRole('spinbutton', { name: 'Vehicle fuel economy (mpg)' }).fill(mpg);
+  await panel.getByRole('spinbutton', { name: 'Tank size (US gallons)' }).fill(tank);
+  await panel.getByRole('button', { name: 'Save vehicle' }).click();
+}
+
+test('keeps vehicles in the account and brings them to another device', async ({ page, browser }, {
+  project,
+}) => {
+  test.slow();
+  await stubServices(page);
+  const who = { name: `gil-${project.name}-${Date.now()}` };
+  await deploy(page, who);
+  await page.goto('/');
+  const panel = page.getByRole('region', { name: 'Vehicle and range' });
+  for (const [name, mpg, tank] of [
+    ['Van', '18', '30'],
+    ['Wagon', '30', '12'],
+  ]) {
+    await addVehicle(page, name, mpg, tank);
+    await panel.getByRole('button', { name: `Save to account: ${name}` }).click();
+    await expect(panel.getByText('Saved to your account.')).toBeVisible({ timeout: 15_000 });
+  }
+  await expectNoAxeViolations(page);
+  await fits(page);
+
+  // A fresh browser: both are there, the one that goes farthest is chosen, the trip's mpg is not.
+  const context = await browser.newContext({ viewport: page.viewportSize()! });
+  const other = await context.newPage();
+  await stubServices(other);
+  await deploy(other, who);
+  await other.goto('/');
+  const theirs = other.getByRole('region', { name: 'Vehicle and range' });
+  const select = theirs.getByRole('combobox', { name: 'Vehicle' });
+  await expect(select.locator('option:checked')).toHaveText('Van', { timeout: 15_000 });
+  await expect(select.locator('option')).toHaveText(['No vehicle', /Van|Wagon/, /Van|Wagon/]);
+  await expect(theirs.getByText('not this vehicle’s')).toBeVisible();
+
+  await theirs.getByRole('button', { name: 'Remove from account: Van' }).click();
+  const dialog = other.getByRole('dialog');
+  await expect(dialog).toContainText('stays in this browser');
+  await expectNoAxeViolations(other);
+  await fits(other);
+  await dialog.getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(theirs.getByRole('button', { name: 'Save to account: Van' })).toBeVisible({
+    timeout: 15_000,
+  });
+  await context.close();
+
+  await page.getByRole('link', { name: 'Account', exact: true }).click();
+  const list = page.getByRole('list', { name: 'Vehicles in your account' });
+  await expect(list.getByRole('heading', { name: 'Wagon' })).toBeVisible();
+  await expect(list.getByRole('heading', { name: 'Van' })).toHaveCount(0);
+  await expectNoAxeViolations(page);
+  await fits(page);
+  await page.getByRole('button', { name: 'Delete all account data' }).click();
+  await expect(page.getByRole('dialog')).toContainText('all your vehicles');
+  await expect(page.getByRole('dialog')).toContainText('Wagon');
+  await expectNoAxeViolations(page);
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(page.getByText('There are no vehicles in your account.')).toBeVisible();
+
+  // The copy here stays, and can be saved again.
+  await page.getByRole('link', { name: 'Planner' }).click();
+  await expect(panel.getByRole('combobox', { name: 'Vehicle' })).toContainText('Wagon');
+  await expect(panel.getByRole('button', { name: 'Save to account: Wagon' })).toBeVisible();
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 });

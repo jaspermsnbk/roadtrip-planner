@@ -424,3 +424,98 @@ describe('account trips and who is meant', () => {
     expect(await list('ada')).toHaveLength(1);
   });
 });
+
+describe('account vehicles', () => {
+  const car = (id = 'car-1', name = 'Wagon') => ({
+    id,
+    kind: 'fuel',
+    name,
+    mpg: 30,
+    tankGallons: 12,
+  });
+
+  function vehicles(env: Record<string, string> = {}) {
+    const context = setUp(env);
+    const { call } = context;
+    const put = (who: Who, value: ReturnType<typeof car>, revision?: string | null) =>
+      call(who, 'PUT', `/api/account/vehicles/${value.id}`, { vehicle: value, revision });
+    const listed = async (who: Who) =>
+      (
+        (await (await call(who, 'GET', '/api/account/vehicles')).json()) as {
+          vehicles: { id: string; revision: string; vehicle: unknown }[];
+        }
+      ).vehicles;
+    return { ...context, put, listed };
+  }
+
+  it('saves, lists, updates and deletes a user’s own, refusing stale revisions', async () => {
+    const { call, put, listed, revisionOf } = vehicles();
+    const created = await put('ada', car());
+    expect(created.status).toBe(201);
+    const first = await revisionOf(created);
+    expect(await listed('ada')).toEqual([{ id: 'car-1', revision: first, vehicle: car() }]);
+    expect(await listed('ben')).toEqual([]);
+
+    const next = await revisionOf(await put('ada', car('car-1', 'Van'), first));
+    expect(await code(await put('ada', car('car-1', 'Old'), first))).toEqual([
+      409,
+      'stale-revision',
+    ]);
+    expect(
+      await code(await call('ada', 'DELETE', `/api/account/vehicles/car-1?revision=${first}`)),
+    ).toEqual([409, 'stale-revision']);
+    // Another user cannot write or delete it: theirs of the same id is another one.
+    expect(await code(await put('ben', car(), next))).toEqual([404, 'not-found']);
+    expect(await code(await call('ben', 'DELETE', '/api/account/vehicles/car-1'))).toEqual([
+      404,
+      'not-found',
+    ]);
+    expect(
+      (await call('ada', 'DELETE', `/api/account/vehicles/car-1?revision=${next}`)).status,
+    ).toBe(204);
+    expect(await listed('ada')).toEqual([]);
+  });
+
+  it('checks who asks, from where and what is sent', async () => {
+    const { call, put } = vehicles();
+    const url = '/api/account/vehicles';
+    expect(await code(await call(null, 'GET', url))).toEqual([401, 'signed-out']);
+    expect(
+      await code(await call('ada', 'GET', url, undefined, { Origin: 'http://evil.test' })),
+    ).toEqual([403, 'origin-not-allowed']);
+    expect(
+      await code(await call('ada', 'GET', url, undefined, { 'X-Roadtrip-User': publicId('ben') })),
+    ).toEqual([409, 'user-changed']);
+    expect(await code(await put('ada', { ...car(), mpg: 0 }))).toEqual([400, 'invalid-vehicle']);
+    expect(await code(await call('ada', 'PUT', `${url}/other`, { vehicle: car() }))).toEqual([
+      400,
+      'invalid-request',
+    ]);
+  });
+
+  it('counts vehicles against the user’s storage, with trips', async () => {
+    const bytes = Buffer.byteLength(JSON.stringify(car()));
+    const { call, save, put } = vehicles({
+      MAX_USER_STORAGE_BYTES: String(size(trip()) + bytes),
+    });
+    await save('ada', trip());
+    expect((await put('ada', car())).status).toBe(201);
+    expect(await code(await put('ada', car('car-2')))).toEqual([507, 'account-full']);
+    const body = await (await call('ada', 'GET', '/api/account/trips')).json();
+    expect(body).toMatchObject({ usedBytes: size(trip()) + bytes });
+  });
+
+  it('exports them with the trips and deletes them with the account', async () => {
+    const { call, save, put, listed } = vehicles();
+    await save('ada', trip());
+    await put('ada', car());
+    await put('ben', car('car-2'));
+    const file = await (await call('ada', 'GET', '/api/account/export')).text();
+    expect(parseBackupFile(file)).toEqual([trip()]);
+    expect(JSON.parse(file)).toMatchObject({ vehicles: [car()] });
+
+    expect((await call('ada', 'DELETE', '/api/account')).status).toBe(204);
+    expect(await listed('ada')).toEqual([]);
+    expect(await listed('ben')).toHaveLength(1);
+  });
+});

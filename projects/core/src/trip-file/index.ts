@@ -66,12 +66,18 @@ export const TRIPS_FILE_FORMAT = 'roadtrip-planner/trips';
 export const MAX_BACKUP_FILE_BYTES = 50_000_000;
 
 /** Like `serializeTripFile`, for several trips in one file. */
-export function serializeTripsFile(trips: readonly unknown[], now: string): string {
+export function serializeTripsFile(
+  trips: readonly unknown[],
+  now: string,
+  /** Kept in the file as given, for the record: `parseBackupFile` reads only the trips. */
+  vehicles: readonly unknown[] = [],
+): string {
   const file = {
     format: TRIPS_FILE_FORMAT,
     version: TRIP_FILE_VERSION,
     exportedAt: now,
     trips: trips.map((trip) => parseTrip(trip)),
+    ...(vehicles.length ? { vehicles } : {}),
   };
   const content = JSON.stringify(file);
   if (new TextEncoder().encode(content).length > MAX_BACKUP_FILE_BYTES) {

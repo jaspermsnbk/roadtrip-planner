@@ -20,6 +20,7 @@ import { Checkbox } from '../../ui/checkbox';
 import { Dialog } from '../../ui/dialog';
 import { AccountNotices } from '../account/account-notices';
 import { AccountSync } from '../account/account-sync';
+import { VehicleSync } from '../vehicles/vehicle-sync';
 import { AccountTripControls } from '../account/account-trip-controls';
 import { AccountTrips } from '../account/account-trips';
 import { CoEditing, type StillShared } from '../coediting/co-editing';
@@ -192,6 +193,8 @@ export default class TripsPage {
   private readonly router = inject(Router);
   private readonly document = inject(DOCUMENT);
   private readonly heading = viewChild.required<ElementRef<HTMLElement>>('heading');
+  /** Not shown here: vehicles waiting to be saved to the account are sent from this page too. */
+  protected readonly vehicleSync = inject(VehicleSync);
   private readonly renameDialog = viewChild.required<RenameTripDialog>('renameDialog');
 
   protected readonly unsavedMessage = UNSAVED_MESSAGE;

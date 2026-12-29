@@ -13,16 +13,20 @@ import { Button } from '../../ui/button';
 import { Dialog } from '../../ui/dialog';
 import { describeProblem } from '../trips/messages';
 import { TripStore } from '../trips/trip-store';
+import { VehicleSync, type AccountVehicle } from '../vehicles/vehicle-sync';
 import { AccountError } from './account-links';
 import { AccountSync, type AccountTrip } from './account-sync';
 import { Session } from './session';
 
-/** What a confirmation is about: one account trip, or everything. */
-type Choice = { readonly trip: AccountTrip } | { readonly all: readonly AccountTrip[] };
+/** What a confirmation is about: one account trip or vehicle, or everything. */
+type Choice =
+  | { readonly trip: AccountTrip }
+  | { readonly vehicle: AccountVehicle }
+  | { readonly all: readonly AccountTrip[]; readonly vehicles: readonly AccountVehicle[] };
 /** And whose: only that user's data may be deleted by it. */
 type Deletion = Choice & { readonly user: string };
 
-/** Who is signed in, switching account, and the data the server holds for them (T38). */
+/** Who is signed in, switching account, and the data the server holds for them (T38, T41). */
 @Component({
   selector: 'app-account-page',
   imports: [Button, Dialog],
@@ -93,19 +97,39 @@ type Deletion = Choice & { readonly user: string };
         } @else {
           <p class="mb-2 text-sm">There are no trips in your account.</p>
         }
+        @if (vehicles.remote(); as saved) {
+          @if (saved.length) {
+            <ul aria-label="Vehicles in your account" class="mt-2">
+              @for (vehicle of saved; track vehicle.id) {
+                <li class="border-surface flex flex-wrap items-center gap-2 border-t py-3">
+                  <h3 class="min-w-0 flex-1 font-semibold break-words">{{ vehicle.name }}</h3>
+                  <app-button
+                    label="Delete"
+                    variant="secondary"
+                    [ariaLabel]="'Delete vehicle ' + vehicle.name + ' from your account'"
+                    (pressed)="confirm({ vehicle })"
+                  />
+                </li>
+              }
+            </ul>
+          } @else {
+            <p class="mb-2 text-sm">There are no vehicles in your account.</p>
+          }
+        }
         <div class="border-surface flex flex-wrap gap-2 border-t pt-3">
-          @if (trips.length) {
-            <app-button label="Download all trips" (pressed)="download()" />
+          @if (trips.length || vehicles.remote()?.length) {
+            <app-button label="Download account data" (pressed)="download()" />
           }
           <app-button
             label="Delete all account data"
             variant="secondary"
-            (pressed)="confirm({ all: trips })"
+            (pressed)="confirm({ all: trips, vehicles: vehicles.remote() ?? [] })"
           />
         </div>
         @if (trips.length) {
           <p class="text-muted-color mt-2 text-sm">
-            Import the downloaded file on the Trips page to get the trips back.
+            Import the downloaded file on the Trips page to get the trips back. Vehicles are listed
+            in the file but not imported.
           </p>
         }
       } @else {
@@ -144,10 +168,15 @@ type Deletion = Choice & { readonly user: string };
             }}
             Other devices keep the copies they have.
           </p>
+        } @else if ('vehicle' in target) {
+          <p class="mb-3 break-words">
+            “{{ target.vehicle.name }}” will be deleted from your account. This cannot be undone.
+            Browsers that have a copy keep it, no longer linked.
+          </p>
         } @else {
           <p class="mb-3">
-            {{ target.all.length }} {{ target.all.length === 1 ? 'trip' : 'trips' }} will be deleted
-            from your account. This cannot be undone.
+            {{ target.all.length }} {{ target.all.length === 1 ? 'trip' : 'trips' }} and all your
+            vehicles will be deleted from your account. This cannot be undone.
           </p>
           @if (target.all.length) {
             <ul class="mb-3 max-h-32 list-disc overflow-y-auto pl-5 break-words" tabindex="0">
@@ -158,9 +187,18 @@ type Deletion = Choice & { readonly user: string };
               }
             </ul>
           }
+          @if (target.vehicles.length) {
+            <p class="font-medium">Vehicles</p>
+            <ul class="mb-3 max-h-32 list-disc overflow-y-auto pl-5 break-words" tabindex="0">
+              @for (vehicle of target.vehicles; track vehicle.id) {
+                <li>{{ vehicle.name }}</li>
+              }
+            </ul>
+          }
           <p class="mb-3">
-            Copies in this browser and on other devices stay. A trip that another device was asked
-            to save but has not sent yet will still be uploaded when that device reconnects.
+            Copies in this browser and on other devices stay. A trip or vehicle that another device
+            was asked to save but has not sent yet will still be uploaded when that device
+            reconnects.
           </p>
           <p class="mb-3">
             Share links, API trips and trips edited together stop being tied to you, but keep
@@ -180,6 +218,7 @@ export default class AccountPage {
   protected readonly session = inject(Session);
   protected readonly account = inject(AccountSync);
   private readonly store = inject(TripStore);
+  protected readonly vehicles = inject(VehicleSync);
   private readonly document = inject(DOCUMENT);
   private readonly heading = viewChild.required<ElementRef<HTMLElement>>('heading');
 
@@ -208,11 +247,13 @@ export default class AccountPage {
       });
     });
     void this.account.refresh();
+    void this.vehicles.refresh();
   }
 
   protected async reload(): Promise<void> {
     await this.session.refresh();
     await this.account.refresh();
+    await this.vehicles.refresh();
   }
 
   protected signIn(): void {
@@ -241,12 +282,17 @@ export default class AccountPage {
         // The version the list showed when the dialog opened.
         await this.account.removeFromAccount(target.trip.id, target.trip.revision);
         this.message.set(`Deleted ${target.trip.name} from your account.`);
+      } else if ('vehicle' in target) {
+        const { id, revision, name } = target.vehicle;
+        await this.vehicles.removeFromAccount(id, target.user, revision);
+        this.message.set(`Deleted ${name} from your account.`);
       } else {
         await this.account.removeAll(target.user);
         this.message.set('Deleted all your account data.');
       }
-      // The storage used has changed.
+      // The storage used and what is listed have changed.
       void this.account.refresh();
+      void this.vehicles.refresh();
       // The button that was pressed may be gone.
       this.heading().nativeElement.focus();
     });
@@ -261,7 +307,7 @@ export default class AccountPage {
       link.download = 'account.roadtrips.json';
       link.click();
       setTimeout(() => URL.revokeObjectURL(url));
-      this.message.set('Downloaded your account trips.');
+      this.message.set('Downloaded your account data.');
     });
   }
 

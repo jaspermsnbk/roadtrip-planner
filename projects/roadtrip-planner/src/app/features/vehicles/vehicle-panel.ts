@@ -7,6 +7,7 @@ import {
   Injector,
   linkedSignal,
   signal,
+  viewChild,
 } from '@angular/core';
 import {
   abetterRoutePlannerUrl,
@@ -23,15 +24,20 @@ import {
   type VehicleDraft,
 } from '@roadtrip/core';
 import { GEOCODING_PROVIDER } from '../../providers/geocoding.provider';
+import { Button } from '../../ui/button';
 import { Checkbox } from '../../ui/checkbox';
+import { Dialog } from '../../ui/dialog';
 import { Panel } from '../../ui/panel';
 import { Select } from '../../ui/select';
+import { Session } from '../account/session';
 import { CoEditing } from '../coediting/co-editing';
 import { formatDistance } from '../route-builder/format';
 import { RouteState } from '../route-builder/route-state';
+import { describeProblem } from '../trips/messages';
 import { TripStore } from '../trips/trip-store';
 import { VehicleForm } from './vehicle-form';
-import { VehicleStore } from './vehicle-store';
+import { VehicleStore, vehicleContent } from './vehicle-store';
+import { VehicleSync, deviceCopyName } from './vehicle-sync';
 
 /** What differs between filling up and charging. */
 const WORDS = {
@@ -65,7 +71,7 @@ const percent = (share: number) => `${Math.round(share * 100)}%`;
 /** Planner slot owned by T14 and T15: the traveler's vehicles and how far they get. */
 @Component({
   selector: 'app-vehicle-panel',
-  imports: [Checkbox, Panel, Select, VehicleForm],
+  imports: [Button, Checkbox, Dialog, Panel, Select, VehicleForm],
   template: `
     <app-panel heading="Vehicle and range">
       <div class="flex flex-col gap-3 text-sm">
@@ -85,6 +91,25 @@ const percent = (share: number) => `${Math.round(share * 100)}%`;
           <p role="alert" class="text-red-700">
             Your vehicles could not be saved. Check that this browser allows sites to store data.
           </p>
+        }
+        <!-- Always present, so that a notice is read out when it appears. -->
+        <div #notices aria-live="polite" tabindex="-1" class="notices empty:-mt-3">
+          @for (notice of sync.notices(); track notice.id) {
+            <div class="border-surface-500 mb-2 flex items-start gap-3 rounded border p-2">
+              <p class="min-w-0 flex-1 break-words">{{ notice.text }}</p>
+              <button
+                type="button"
+                class="border-surface-500 min-h-8 shrink-0 rounded border px-2"
+                [attr.aria-label]="'Dismiss: ' + notice.text"
+                (click)="dismiss(notice.id)"
+              >
+                Dismiss
+              </button>
+            </div>
+          }
+        </div>
+        @if (problem()) {
+          <p role="alert" class="text-red-700">{{ problem() }}</p>
         }
 
         @if (editing(); as editing) {
@@ -118,6 +143,32 @@ const percent = (share: number) => `${Math.round(share * 100)}%`;
                 (click)="remove(vehicle)"
               >
                 Delete
+              </button>
+            }
+          </div>
+        }
+
+        @if (account(); as account) {
+          <div class="flex flex-col items-start gap-2">
+            <p role="status" tabindex="-1" class="save-state empty:-mt-2">{{ account.message }}</p>
+            @if (account.save; as save) {
+              <button
+                type="button"
+                class="save-account border-surface-500 min-h-8 rounded border px-3"
+                [attr.aria-label]="'Save to account: ' + save.name"
+                (click)="saveToAccount(save.id, save.user)"
+              >
+                Save to account
+              </button>
+            }
+            @if (account.unlink; as unlink) {
+              <button
+                type="button"
+                class="border-surface-500 min-h-8 rounded border px-3"
+                [attr.aria-label]="'Remove from account: ' + unlink.name"
+                (click)="ask('unlink', unlink)"
+              >
+                Remove from account
               </button>
             }
           </div>
@@ -223,10 +274,41 @@ const percent = (share: number) => `${Math.round(share * 100)}%`;
         }
       </div>
     </app-panel>
+
+    <app-dialog [header]="dialogHeader()" [(visible)]="asking">
+      @if (question(); as question) {
+        @if (question.action === 'unlink') {
+          <p class="mb-3 break-words">
+            “{{ question.name }}” stays in this browser and will be removed from your account. Your
+            other devices keep the copies they have, no longer linked.
+          </p>
+        } @else if (question.user) {
+          <p class="mb-3 break-words">
+            “{{ question.name }}” will be deleted from this browser and from your account. Your
+            other devices keep the copies they have, no longer linked.
+          </p>
+        } @else {
+          <p class="mb-3 break-words">
+            “{{ question.name }}” will be deleted from this browser only. It stays in the account it
+            is saved to, and comes back when that account syncs here.
+          </p>
+        }
+        <div class="flex justify-end gap-2">
+          <app-button label="Cancel" variant="secondary" (pressed)="asking.set(false)" />
+          <app-button
+            [label]="question.action === 'unlink' ? 'Remove' : 'Delete vehicle'"
+            (pressed)="answer()"
+          />
+        </div>
+      }
+    </app-dialog>
   `,
 })
 export class VehiclePanel {
   protected readonly vehicles = inject(VehicleStore);
+  protected readonly sync = inject(VehicleSync);
+  private readonly session = inject(Session);
+  private readonly noticeRegion = viewChild.required<ElementRef<HTMLElement>>('notices');
   private readonly store = inject(TripStore);
   private readonly route = inject(RouteState);
   private readonly coEditing = inject(CoEditing);
@@ -246,8 +328,46 @@ export class VehiclePanel {
   /** Others edit this trip too, so its settings are not this traveler's alone. */
   protected readonly shared = computed(() => !!this.coEditing.link());
 
+  /** What a confirmation is about, and the account it may change: null for none. */
+  protected readonly question = signal<{
+    readonly action: 'unlink' | 'delete';
+    readonly id: string;
+    readonly name: string;
+    readonly user: string | null;
+  } | null>(null);
+  /** Closed when someone else signs in: what was asked of one user is nothing to the next. */
+  protected readonly asking = linkedSignal({
+    source: () => this.session.user()?.id,
+    computation: () => false,
+  });
+  protected readonly problem = linkedSignal({
+    source: () => this.session.user()?.id,
+    computation: () => '',
+  });
+  protected readonly dialogHeader = computed(() =>
+    this.question()?.action === 'unlink' ? 'Remove from account?' : 'Delete vehicle?',
+  );
+
+  /** The selected vehicle's place in the account, and what can be done about it. */
+  protected readonly account = computed(() => {
+    const vehicle = this.vehicles.selected();
+    if (!this.sync.available || !vehicle) return null;
+    const { id, name } = vehicle;
+    const { state, message } = this.sync.status(id);
+    const user = this.session.user()?.id;
+    const link = this.vehicles.links()[id];
+    return {
+      message,
+      save: state === 'none' && user ? { id, name, user } : null,
+      unlink:
+        link && link.removed === undefined && this.sync.mayRemove(id)
+          ? { id, name, user: link.user }
+          : null,
+    };
+  });
+
   protected readonly options = computed(() => [
-    ...(this.vehicles.selected() ? [] : [{ value: '', label: 'Choose a vehicle' }]),
+    { value: '', label: this.vehicles.selected() ? 'No vehicle' : 'Choose a vehicle' },
     ...this.vehicles.vehicles().map(({ id, name }) => ({ value: id, label: name })),
   ]);
 
@@ -364,7 +484,7 @@ export class VehiclePanel {
 
   protected select(id: string): void {
     this.added.set('');
-    this.vehicles.select(id);
+    this.vehicles.select(id || null);
     const vehicle = this.vehicles.selected();
     if (vehicle?.kind === 'fuel') this.followMpg(vehicle.mpg);
   }
@@ -374,7 +494,7 @@ export class VehiclePanel {
   }
 
   protected save(draft: VehicleDraft): void {
-    const vehicle = this.vehicles.save(draft, this.editing()!.vehicle?.id);
+    const vehicle = this.keep(draft, this.editing()!.vehicle);
     if (vehicle.kind === 'fuel') this.followMpg(vehicle.mpg);
     this.close();
   }
@@ -385,9 +505,71 @@ export class VehiclePanel {
     this.focus(button);
   }
 
-  protected remove({ id }: Vehicle): void {
+  protected remove({ id, name }: Vehicle): void {
+    const link = this.vehicles.links()[id];
+    if (this.sync.available && link) {
+      this.ask('delete', { id, name, user: this.sync.mayRemove(id) ? link.user : null });
+      return;
+    }
     this.vehicles.remove(id);
     this.focus('.add');
+  }
+
+  protected ask(
+    action: 'unlink' | 'delete',
+    about: { readonly id: string; readonly name: string; readonly user: string | null },
+  ): void {
+    this.problem.set('');
+    this.question.set({ action, ...about });
+    this.asking.set(true);
+  }
+
+  protected answer(): void {
+    const { action, id, user } = this.question()!;
+    this.asking.set(false);
+    this.attempt(() => {
+      if (action === 'unlink') this.sync.unlink(id, user!);
+      else this.sync.delete(id, user);
+      // The button that asked is gone.
+      this.focus(action === 'unlink' ? '.save-state' : '.add');
+    });
+  }
+
+  protected saveToAccount(id: string, user: string): void {
+    this.problem.set('');
+    this.attempt(() => {
+      this.sync.link(id, user);
+      this.focus('.save-state');
+    });
+  }
+
+  protected dismiss(id: string): void {
+    this.sync.dismiss(id);
+    this.noticeRegion().nativeElement.focus();
+  }
+
+  private attempt(action: () => void): void {
+    try {
+      action();
+    } catch (error) {
+      this.problem.set(describeProblem(error));
+    }
+  }
+
+  /**
+   * Saves the form. Should the vehicle have changed since the form opened, on another device or in
+   * another tab, what was typed is saved beside it rather than over it.
+   */
+  private keep(draft: VehicleDraft, opened: Vehicle | null): Vehicle {
+    if (!opened) return this.vehicles.save(draft);
+    const now = this.vehicles.vehicles().find(({ id }) => id === opened.id);
+    if (now && vehicleContent(now) === vehicleContent(opened)) {
+      return this.vehicles.save(draft, opened.id);
+    }
+    this.problem.set(
+      'This vehicle changed while you were editing it, so your version was saved as a new one.',
+    );
+    return this.vehicles.save({ ...draft, name: deviceCopyName(draft.name) });
   }
 
   /** The cost estimate follows the vehicle in use, except on a shared trip: there it is asked for. */

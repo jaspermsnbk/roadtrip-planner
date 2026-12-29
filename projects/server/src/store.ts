@@ -1,5 +1,5 @@
 /**
- * Shared trips, API trips, co-edited trips and account trips in SQLite, through Node's own `node:sqlite`: no native module to build,
+ * Shared trips, API trips, co-edited trips account trips and account vehicles in SQLite, through Node's own `node:sqlite`: no native module to build,
  * and the few statements here need nothing more.
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -26,8 +26,16 @@ export interface AccountTripSummary {
   readonly revision: string;
 }
 
-const stale = () =>
-  new ApiError(409, 'stale-revision', 'This trip was changed elsewhere since you last had it.');
+/** What a signed-in user keeps: each in its own table, with the same columns. */
+type AccountTable = 'account_trips' | 'account_vehicles';
+const NOUN: Record<AccountTable, string> = { account_trips: 'trip', account_vehicles: 'vehicle' };
+
+const stale = (table: AccountTable) =>
+  new ApiError(
+    409,
+    'stale-revision',
+    `This ${NOUN[table]} was changed elsewhere since you last had it.`,
+  );
 
 const digest = (token: string) => createHash('sha256').update(token).digest();
 
@@ -74,6 +82,14 @@ export class Store {
         bytes INTEGER NOT NULL,
         PRIMARY KEY (user_id, id)
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS account_vehicles (
+        user_id TEXT NOT NULL,
+        id TEXT NOT NULL,
+        data TEXT NOT NULL,
+        revision TEXT NOT NULL,
+        bytes INTEGER NOT NULL,
+        PRIMARY KEY (user_id, id)
+      ) STRICT;
     `);
     // Who was signed in when the item was made; null for no one. Databases from before lack it.
     for (const table of ['items', 'rooms']) {
@@ -85,7 +101,8 @@ export class Store {
     const sum = this.db
       .prepare(
         `SELECT COALESCE(SUM(bytes), 0) AS used FROM (SELECT bytes FROM items
-          UNION ALL SELECT bytes FROM rooms UNION ALL SELECT bytes FROM account_trips)`,
+          UNION ALL SELECT bytes FROM rooms UNION ALL SELECT bytes FROM account_trips
+          UNION ALL SELECT bytes FROM account_vehicles)`,
       )
       .get()!;
     this.used = Number(sum['used']);
@@ -204,38 +221,66 @@ export class Store {
   }
 
   getTrip(userId: string, id: string): { data: string; revision: string } {
-    const row = this.tripRow(userId, id);
+    const row = this.accountRow('account_trips', userId, id);
     if (!row) throw notFound();
     return { data: row['data'] as string, revision: row['revision'] as string };
   }
 
+  saveTrip(userId: string, id: string, data: string, expected: string | null) {
+    return this.saveOwned('account_trips', userId, id, data, expected);
+  }
+
+  deleteTrip(userId: string, id: string, expected?: string): void {
+    this.deleteOwned('account_trips', userId, id, expected);
+  }
+
+  /** The user's vehicles, as stored. */
+  listVehicles(userId: string): { id: string; data: string; revision: string }[] {
+    return this.db
+      .prepare('SELECT id, data, revision FROM account_vehicles WHERE user_id = ? ORDER BY id')
+      .all(userId) as unknown as { id: string; data: string; revision: string }[];
+  }
+
+  saveVehicle(userId: string, id: string, data: string, expected: string | null) {
+    return this.saveOwned('account_vehicles', userId, id, data, expected);
+  }
+
+  deleteVehicle(userId: string, id: string, expected?: string): void {
+    this.deleteOwned('account_vehicles', userId, id, expected);
+  }
+
   /**
-   * `expected` is the revision the caller last had, or null for a trip new to the account. Nothing
-   * here waits, so no other request can write between the check and the write.
+   * `expected` is the revision the caller last had, or null for something new to the account.
+   * Nothing here waits, so no other request can write between the check and the write.
    */
-  saveTrip(
+  private saveOwned(
+    table: AccountTable,
     userId: string,
     id: string,
     data: string,
     expected: string | null,
   ): { revision: string; created: boolean } {
-    const row = this.tripRow(userId, id);
+    const row = this.accountRow(table, userId, id);
     if (!row && expected !== null) throw notFound();
     // Saying again what is stored overwrites nothing, as when the answer to a save was lost.
     if (row?.['data'] === data) return { revision: row['revision'] as string, created: false };
-    if (row && row['revision'] !== expected) throw stale();
+    if (row && row['revision'] !== expected) throw stale(table);
     const bytes = Buffer.byteLength(data);
     const growth = bytes - Number(row?.['bytes'] ?? 0);
     if (growth > 0) {
       if (this.usage(userId).usedBytes + growth > this.maxUserBytes) {
-        throw new ApiError(507, 'account-full', 'Your account has no room for this trip.');
+        throw new ApiError(
+          507,
+          'account-full',
+          `Your account has no room for this ${NOUN[table]}.`,
+        );
       }
       this.reserve(growth);
     }
     const revision = randomBytes(REVISION_BYTES).toString('base64url');
     this.db
       .prepare(
-        `INSERT INTO account_trips (user_id, id, data, revision, bytes) VALUES (?, ?, ?, ?, ?)
+        `INSERT INTO ${table} (user_id, id, data, revision, bytes) VALUES (?, ?, ?, ?, ?)
           ON CONFLICT (user_id, id) DO UPDATE
           SET data = excluded.data, revision = excluded.revision, bytes = excluded.bytes`,
       )
@@ -244,20 +289,24 @@ export class Store {
     return { revision, created: !row };
   }
 
-  /** With `expected`, only the trip as the caller last had it is deleted. */
-  deleteTrip(userId: string, id: string, expected?: string): void {
-    const row = this.tripRow(userId, id);
+  /** With `expected`, only what the caller last had is deleted. */
+  private deleteOwned(table: AccountTable, userId: string, id: string, expected?: string): void {
+    const row = this.accountRow(table, userId, id);
     if (!row) throw notFound();
-    if (expected !== undefined && row['revision'] !== expected) throw stale();
-    this.db.prepare('DELETE FROM account_trips WHERE user_id = ? AND id = ?').run(userId, id);
+    if (expected !== undefined && row['revision'] !== expected) throw stale(table);
+    this.db.prepare(`DELETE FROM ${table} WHERE user_id = ? AND id = ?`).run(userId, id);
     this.used -= Number(row['bytes']);
   }
 
-  /** Bytes the user's account trips take, and the most they may. */
+  /** Bytes the user's account trips and vehicles take, and the most they may. */
   usage(userId: string): { usedBytes: number; maxBytes: number } {
     const row = this.db
-      .prepare('SELECT COALESCE(SUM(bytes), 0) AS used FROM account_trips WHERE user_id = ?')
-      .get(userId)!;
+      .prepare(
+        `SELECT COALESCE(SUM(bytes), 0) AS used FROM (
+          SELECT bytes FROM account_trips WHERE user_id = ?
+          UNION ALL SELECT bytes FROM account_vehicles WHERE user_id = ?)`,
+      )
+      .get(userId, userId)!;
     return { usedBytes: Number(row['used']), maxBytes: this.maxUserBytes };
   }
 
@@ -270,7 +319,7 @@ export class Store {
   }
 
   /**
-   * Deletes the user's trips and forgets who made their shares, API trips and rooms, which keep
+   * Deletes the user's trips and vehicles, and forgets who made their shares, API trips and rooms, which keep
    * working for whoever has the token or key. All or nothing.
    */
   deleteAccount(userId: string): void {
@@ -278,6 +327,7 @@ export class Store {
     this.db.exec('BEGIN');
     try {
       this.db.prepare('DELETE FROM account_trips WHERE user_id = ?').run(userId);
+      this.db.prepare('DELETE FROM account_vehicles WHERE user_id = ?').run(userId);
       for (const table of ['items', 'rooms']) {
         this.db.prepare(`UPDATE ${table} SET user_id = NULL WHERE user_id = ?`).run(userId);
       }
@@ -299,9 +349,9 @@ export class Store {
     }
   }
 
-  private tripRow(userId: string, id: string) {
+  private accountRow(table: AccountTable, userId: string, id: string) {
     return this.db
-      .prepare('SELECT data, revision, bytes FROM account_trips WHERE user_id = ? AND id = ?')
+      .prepare(`SELECT data, revision, bytes FROM ${table} WHERE user_id = ? AND id = ?`)
       .get(userId, id);
   }
 

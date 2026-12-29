@@ -219,6 +219,15 @@ The default `mapStyleUrl` is a local style drawing public OSM raster tiles, **fo
 - Known limitation: a note still waiting to be saved (being typed) is applied over a version that arrives from another device. After a fork in another tab, that tab's draft lands on the account's version, so it can replace the other device's note everywhere: no copy of it is kept.
 - A trip removed from the account elsewhere is unlinked, never re-created. Delete trips through the trips page, which also forgets the link.
 
+## Account vehicles
+
+`VehicleSync` (`app/features/vehicles/vehicle-sync.ts`, lazy code only; injected by the vehicle panel, the trips page and the account page) keeps vehicles saved to an account in step with `/api/account/vehicles`, and adds the account's vehicles to this browser.
+
+- Links are kept with the vehicles in `roadtrip:vehicles` (`VehicleStore`): user id, revision, the content last in step and last sent, and a pending removal. `selectedId` is absent until a choice is made (the farthest-ranging account vehicle is then taken) and null for no vehicle.
+- Versions are compared by content. Both changed: the account's keeps the id and this browser's becomes a second, linked vehicle. A vehicle removed elsewhere is unlinked, never re-created.
+- Account trips and vehicles share `AccountQueue`, so that deleting all account data never runs beside a pass.
+- It never writes to a trip: `TripSettings.mpg` changes only when the user chooses or saves a vehicle.
+
 ## Hosting
 
 The build output is `dist/roadtrip-planner/browser`. The host must serve `index.html` for unknown paths. Self-hosting (`deploy/`) and the cache headers a host needs are in `README.md`.
