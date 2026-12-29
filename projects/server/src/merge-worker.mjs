@@ -16,3 +16,5 @@ parentPort.on('message', (updates) => {
   }
   parentPort.postMessage('done');
 });
+// Yjs is loaded: from here on, time taken is the merge's.
+parentPort.postMessage('ready');

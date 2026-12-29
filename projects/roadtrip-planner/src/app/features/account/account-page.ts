@@ -117,7 +117,7 @@ type Deletion = Choice & { readonly user: string };
           }
         }
         <div class="border-surface flex flex-wrap gap-2 border-t pt-3">
-          @if (trips.length || vehicles.remote()?.length) {
+          @if (trips.length) {
             <app-button label="Download account data" (pressed)="download()" />
           }
           <app-button

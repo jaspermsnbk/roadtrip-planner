@@ -25,6 +25,8 @@ class FakeServer {
   loseAnswer = false;
   /** Saves are refused with this status. */
   refuse: number | null = null;
+  /** Holds back the answer to the next save until it settles. */
+  hold: Promise<void> | null = null;
   readonly writes: { user: string; method: string; id: string }[] = [];
   private revisions = 0;
 
@@ -99,7 +101,15 @@ describe('VehicleSync', () => {
       server: 'https://trips.example/server',
       user,
       status,
-      fetch: async (path: string, init?: RequestInit) => server.handle(path, init),
+      fetch: async (path: string, init?: RequestInit) => {
+        const response = server.handle(path, init);
+        if (init?.method === 'PUT' && server.hold) {
+          const held = server.hold;
+          server.hold = null;
+          await held;
+        }
+        return response;
+      },
       // The app learns who the cookie now belongs to.
       refresh: async () => user.set(server.cookie === 'ada' ? ada : ben),
     };
@@ -341,6 +351,47 @@ describe('VehicleSync', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  for (const action of ['delete', 'unlink'] as const) {
+    for (const first of [true, false]) {
+      const save = first ? 'the first save' : 'a save';
+      it(`does not lose a ${action} made while ${save} is on its way`, async () => {
+        await start();
+        const { id } = store.save(car('Wagon'));
+        let answer!: () => void;
+        const hold = () => (server.hold = new Promise<void>((done) => (answer = done)));
+        if (first) hold();
+        sync.link(id, 'ada');
+        if (!first) {
+          await sync.refresh();
+          hold();
+          store.save(car('Wagon', 40), id);
+        }
+        const sent = server.writes.length;
+        const pass = sync.refresh();
+        await vi.waitFor(() => expect(server.writes.length).toBe(sent + 1));
+        sync[action](id, 'ada');
+        answer();
+        await pass;
+        await sync.refresh();
+        await sync.refresh();
+
+        expect(server.names('ada')).toEqual([]);
+        expect(names()).toEqual(action === 'delete' ? [] : ['Wagon']);
+        expect(store.links()).toEqual({});
+        expect(sync.notices()).toEqual([]);
+      });
+    }
+  }
+
+  it('takes the next vehicle after the chosen one is deleted', async () => {
+    const { id } = await linked();
+    server.put('ada', { ...car('Tanker', 30, 100), id: 'tanker' });
+    await sync.refresh();
+    sync.delete(id, 'ada');
+    await sync.refresh();
+    expect(store.selected()!.id).toBe('tanker');
   });
 
   it('keeps entries it cannot read, here and on the server', async () => {

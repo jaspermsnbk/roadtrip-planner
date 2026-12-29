@@ -12,13 +12,14 @@ import {
   type SyncResponse,
 } from '../../roadtrip-planner/src/app/features/coediting/protocol';
 import {
+  IncompleteUpdateError,
   inspectUpdates,
   newPartOf,
 } from '../../roadtrip-planner/src/app/features/coediting/inspect-update';
 import { checkSharedDoc } from '../../roadtrip-planner/src/app/features/coediting/shared-doc';
 import { addActivity, describeChanges } from './activity';
 import { ApiError } from './errors';
-import type { MergeGuard } from './merge-guard';
+import type { MergeGuard, Trial } from './merge-guard';
 import { bearer, jsonBody } from './request';
 import type { Store } from './store';
 
@@ -27,6 +28,8 @@ export interface RoomDependencies {
   readonly maxRoomBytes: number;
   readonly guard: MergeGuard;
   readonly now: () => Date;
+  /** Who is asking, so that one caller cannot fill the merge queue. */
+  readonly client: (context: Context) => string;
   /** The signed-in user a new room belongs to, if any. */
   readonly owner: (context: Context) => string | null;
   readonly limits: {
@@ -39,7 +42,7 @@ export interface RoomDependencies {
 
 export function addRoomRoutes(
   app: Hono,
-  { store, guard, maxRoomBytes, now, owner, limits, body }: RoomDependencies,
+  { store, guard, maxRoomBytes, now, client, owner, limits, body }: RoomDependencies,
 ): void {
   const tooLarge = () =>
     new ApiError(413, 'too-large', 'This trip is too large to edit together on this server.');
@@ -49,7 +52,7 @@ export function addRoomRoutes(
     const input = await fields(context);
     const initial = bytes(input['update'], 'update');
     inspect([initial]);
-    await guard.check([initial]);
+    await guard.turn(client(context), (trial) => trial([initial]));
     const doc = new Y.Doc();
     apply(doc, initial);
     checkComplete(doc);
@@ -63,40 +66,20 @@ export function addRoomRoutes(
 
   app.post('/api/rooms/:id/sync', limits.sync, body, async (context) => {
     const id = context.req.param('id') ?? '';
+    const key = bearer(context);
     // Before the body is looked at, so that nothing is done for a caller without the key.
-    store.checkRoomKey(id, bearer(context));
+    store.checkRoomKey(id, key);
     const input = await fields(context);
     const theirs = bytes(input['sv'], 'sv');
     const update = input['update'] === undefined ? null : bytes(input['update'], 'update');
-    const tried = update && (await rehearse(store, guard, id, bearer(context), update));
-    // From here on nothing waits, so no other request can write in between.
-    let revision = store.checkRoomKey(id, bearer(context));
-    let changed = false;
-    let content: { state: Uint8Array; activity: string } | undefined;
-    if (tried) {
-      content = tried.content;
-      const doc = new Y.Doc();
-      Y.applyUpdate(doc, content.state);
-      const before = checkSharedDoc(doc);
-      doc.on('update', () => (changed = true));
-      apply(doc, tried.fresh);
-      checkComplete(doc);
-      if (changed) {
-        const after = check(doc, before.id);
-        const state = Y.encodeStateAsUpdate(doc);
-        if (state.length > maxRoomBytes) throw tooLarge();
-        const at = now().toISOString();
-        const log = JSON.parse(content.activity) as Activity[];
-        const texts = describeChanges(before, after);
-        content = {
-          state,
-          activity: JSON.stringify(addActivity(log, editorName(input['name']), texts, at)),
-        };
-        revision = store.saveRoom(id, content.state, content.activity, at);
-      }
-    }
-    if (!changed && input['revision'] === revision) return context.body(null, 204);
-    const { state, activity } = content ?? store.roomContent(id);
+    const merged =
+      update &&
+      (await guard.turn(client(context), (trial) =>
+        merge(trial, id, key, update, editorName(input['name'])),
+      ));
+    const revision = merged ? merged.revision : store.checkRoomKey(id, key);
+    if (!merged?.changed && input['revision'] === revision) return context.body(null, 204);
+    const { state, activity } = merged ?? store.roomContent(id);
     let missing: Uint8Array;
     try {
       missing = Y.diffUpdate(state, theirs);
@@ -111,6 +94,37 @@ export function addRoomRoutes(
     };
     return context.json(answer);
   });
+
+  /**
+   * Reads the room, tries the update on it and saves the result, all in one turn of the guard: no
+   * other change can be made in between. Returns the room as it then is.
+   */
+  async function merge(trial: Trial, id: string, key: string, update: Uint8Array, name: string) {
+    store.checkRoomKey(id, key);
+    const content = store.roomContent(id);
+    // Everything that must hold before the update is applied here, which blocks every request and
+    // cannot be interrupted.
+    const fresh = readUpdate(() => newPartOf(content.state, update));
+    inspect([content.state, fresh]);
+    await trial([content.state, fresh]);
+    // The room may have been ended meanwhile.
+    const revision = store.checkRoomKey(id, key);
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, content.state);
+    const before = checkSharedDoc(doc);
+    let changed = false;
+    doc.on('update', () => (changed = true));
+    apply(doc, fresh);
+    checkComplete(doc);
+    if (!changed) return { ...content, revision, changed };
+    const after = check(doc, before.id);
+    const state = Y.encodeStateAsUpdate(doc);
+    if (state.length > maxRoomBytes) throw tooLarge();
+    const at = now().toISOString();
+    const log = JSON.parse(content.activity) as Activity[];
+    const activity = JSON.stringify(addActivity(log, name, describeChanges(before, after), at));
+    return { state, activity, revision: store.saveRoom(id, state, activity, at), changed };
+  }
 
   app.delete('/api/rooms/:id', limits.end, (context) => {
     store.deleteRoom(context.req.param('id') ?? '', bearer(context));
@@ -138,29 +152,6 @@ function apply(doc: Y.Doc, update: Uint8Array): void {
   }
 }
 
-/**
- * Everything that must hold before an update is applied here, which blocks every request and cannot
- * be interrupted. Returns the part to apply and the room as it was tried on; should another change
- * arrive meanwhile, the trial is made again.
- */
-async function rehearse(
-  store: Store,
-  guard: MergeGuard,
-  id: string,
-  key: string,
-  update: Uint8Array,
-): Promise<{ content: { state: Uint8Array; activity: string }; fresh: Uint8Array }> {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const revision = store.checkRoomKey(id, key);
-    const content = store.roomContent(id);
-    const fresh = readUpdate(() => newPartOf(content.state, update));
-    inspect([content.state, fresh]);
-    await guard.check([content.state, fresh]);
-    if (store.checkRoomKey(id, key) === revision) return { content, fresh };
-  }
-  throw new ApiError(503, 'busy', 'The trip is changing too fast. Try again shortly.', 2);
-}
-
 /** Refuses what a trip cannot hold, or would be slow to merge. */
 function inspect(updates: readonly Uint8Array[]): void {
   readUpdate(() => inspectUpdates(updates));
@@ -170,6 +161,7 @@ function readUpdate<T>(read: () => T): T {
   try {
     return read();
   } catch (error) {
+    if (error instanceof IncompleteUpdateError) throw incomplete();
     if (error instanceof TripDataError) throw new ApiError(422, 'invalid-trip', error.message);
     throw new ApiError(400, 'invalid-request', 'update is not a Yjs update');
   }
@@ -177,13 +169,12 @@ function readUpdate<T>(read: () => T): T {
 
 /** An update that builds on changes the document lacks would be held back, unchecked. */
 function checkComplete(doc: Y.Doc): void {
-  if (doc.store.pendingStructs || doc.store.pendingDs) {
-    throw new ApiError(
-      409,
-      'incomplete',
-      'The update builds on changes this server does not have.',
-    );
-  }
+  if (doc.store.pendingStructs || doc.store.pendingDs) throw incomplete();
+}
+
+/** Tells the client to send everything it has. */
+function incomplete(): ApiError {
+  return new ApiError(409, 'incomplete', 'The update builds on changes this server does not have.');
 }
 
 function check(doc: Y.Doc, tripId?: string) {

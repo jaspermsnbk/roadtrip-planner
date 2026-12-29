@@ -149,7 +149,8 @@ export class VehicleStore {
       const pending = fromAccount && link && (link.revision !== null || link.sent !== null);
       return {
         vehicles: vehicles.filter((vehicle) => vehicle.id !== id),
-        selectedId: selectedId === id ? null : selectedId,
+        // Deleting is no choice of "no vehicle": the next in line may be taken.
+        selectedId: selectedId === id ? undefined : selectedId,
         links: pending ? { ...rest, [id]: { ...link, removed: link.revision ?? '' } } : rest,
       };
     });

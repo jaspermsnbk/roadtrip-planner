@@ -1,5 +1,5 @@
 /**
- * Shared trips, API trips, co-edited trips account trips and account vehicles in SQLite, through Node's own `node:sqlite`: no native module to build,
+ * Shared trips, API trips, co-edited trips, account trips and account vehicles in SQLite, through Node's own `node:sqlite`: no native module to build,
  * and the few statements here need nothing more.
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';

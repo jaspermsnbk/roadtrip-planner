@@ -379,7 +379,14 @@ export class VehicleSync {
     if (response.ok) {
       const body = (await response.json().catch(() => ({}))) as { revision?: unknown };
       if (typeof body.revision !== 'string') throw new Halt(true);
-      this.patchLink(id, user, { revision: body.revision, base: content, sent: null });
+      // A removal asked for while this was on its way is of what has just been saved.
+      const removal = this.vehicles.links()[id]?.removed !== undefined;
+      this.patchLink(id, user, {
+        revision: body.revision,
+        base: content,
+        sent: null,
+        ...(removal ? { removed: body.revision } : {}),
+      });
       this.problems.update(({ [id]: _, ...rest }) => rest);
       return;
     }
