@@ -1,5 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { ProviderError, type RouteRequest } from '@roadtrip/core';
+import { SavedRoutes } from '../offline/saved-routes';
 import { RouteState } from './route-state';
 import { DENVER, MOAB, VEGAS, setUp } from './test-setup.spec-helper';
 
@@ -90,6 +91,25 @@ describe('RouteState', () => {
     state.retry();
     await settled('ready');
     expect(state.error()).toBeNull();
+  });
+
+  it('uses the route it saved when the router cannot be reached', async () => {
+    const { store, route, state, settled } = await start();
+    const saved = TestBed.inject(SavedRoutes);
+    const kept = { legs: [], distanceMeters: 1, durationSeconds: 2, geometry: [], hasTolls: false };
+    const load = vi.spyOn(saved, 'load').mockResolvedValue(kept);
+    route.mockRejectedValue(new ProviderError('network', 'down'));
+    store.addStop(DENVER);
+    store.addStop(MOAB);
+    await settled('ready');
+    expect(state.route()).toBe(kept);
+    expect(load).toHaveBeenCalledWith(store.trip()!.id, expect.any(String));
+
+    // Other failures are the router's answer, and are shown.
+    route.mockRejectedValue(new ProviderError('not-found', 'no road'));
+    store.addStop(VEGAS);
+    await settled('error');
+    expect(load).toHaveBeenCalledTimes(1);
   });
 
   it('follows the open trip', async () => {

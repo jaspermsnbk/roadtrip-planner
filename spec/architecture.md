@@ -225,12 +225,22 @@ The build output is `dist/roadtrip-planner/browser`. The host must serve `index.
 
 ## Installing and updates
 
-Production builds are an installable PWA with `@angular/service-worker` (`ngsw-config.json`). The registered script is `public/sw.js`, which imports Angular's worker and keeps it away from other origins and from `server/` and `tiles/` beside the app, so **map tiles are never cached**. T19's offline tiles need their own handling there.
+Production builds are an installable PWA with `@angular/service-worker` (`ngsw-config.json`). The registered script is `public/sw.js`, which imports Angular's worker and keeps it away from other origins and from `server/` and `tiles/` beside the app, so **map tiles are not cached** by it. The one exception is in "Offline access".
 
 - App files are cached at install, by content hash. A new build is offered through `app/pwa/update-prompt.ts`; nothing reloads by itself. A new top-level file type must be added to the asset group, and editing a hashed file on the server after the build breaks the cached app.
 - `config.json` and the map styles (`map-style.json`, `deploy/map-style.json`) are not hashed, so a deployment may replace them. They are fetched from the network first; the copy kept is used only when that fails or takes over 3 s. `app/pwa/keep-settings.ts` asks for `config.json` and the configured map style (if on the app's origin) once the service worker takes control, so that a single visit leaves a copy.
 - Patterns in `ngsw-config.json` with a leading `/` are not prefixed with the base href. Keep `dataGroups` URLs relative. The `!/server/**` and `!/tiles/**` navigation exclusions do not apply on a subpath deployment; there only `public/sw.js`, which works from its own address, keeps the worker away from those paths.
 - The development server has no service worker. `e2e/pwa.spec.ts` builds the app to test it.
+
+## Offline access
+
+`app/features/offline` (lazy code only). Trips and notes are in IndexedDB and the app is installed by the service worker, so they need nothing more; edits are sent by account sync and co-editing once online.
+
+- `SavedRoutes` keeps each trip's last route (10 trips) in Cache Storage. `RouteState` uses it when the router cannot be reached and the places are unchanged.
+- `OfflineMap` saves one map: the tiles within `CORRIDOR_METERS` of a route, whole zoom levels from the coarsest, at most `MAX_TILES` and `MAX_BYTES`. What is saved is described in `localStorage` `roadtrip:offline-map`.
+- Only tiles under the app's own `tiles/`, named by a kept style (`map-style.json` or `deploy/map-style.json`), may be saved (`basemap.ts`). Any other basemap, the default OpenStreetMap raster one included, is never saved.
+- `public/sw.js` answers a `tiles/` request from the saved map only when the network does not (3 s), and adds nothing to it. Angular's worker never sees these requests.
+- Glyphs are not saved: MapLibre draws the labels with a local font when they cannot be fetched.
 
 ## Tests
 

@@ -1,8 +1,9 @@
 /*
- * The registered service worker: Angular's, kept away from what it must not handle. Map tiles may
- * not be cached or prefetched (the OpenStreetMap tile usage policy), and requests to other origins,
- * or to the server and tiles a deployment puts beside the app, go to the network as if there were
- * no service worker.
+ * The registered service worker: Angular's, kept away from what it must not handle. Requests to
+ * other origins, or to the server and tiles a deployment puts beside the app, never reach it: nothing
+ * here caches them, and OpenStreetMap's tiles may not be (its tile usage policy). The one exception
+ * is the deployment's own tiles that the user saved for offline use (`features/offline`): when the
+ * network cannot give one, the saved copy does.
  */
 const base = new URL('./', self.location.href).pathname;
 
@@ -23,6 +24,22 @@ self.fetch = async (input, init) => {
   return response;
 };
 
+const SAVED_TILES = `roadtrip-offline-map:${base}`;
+const TILE_TIMEOUT_MS = 3000;
+
+async function tile(request) {
+  const saved = await caches
+    .match(request, { cacheName: SAVED_TILES, ignoreVary: true })
+    .catch(() => undefined);
+  if (!saved) return network(request);
+  try {
+    const response = await network(request, { signal: AbortSignal.timeout(TILE_TIMEOUT_MS) });
+    return response.ok ? response : saved;
+  } catch {
+    return saved;
+  }
+}
+
 self.addEventListener('fetch', (event) => {
   const { origin, pathname } = new URL(event.request.url);
   if (
@@ -32,6 +49,14 @@ self.addEventListener('fetch', (event) => {
   ) {
     // Listeners added later, Angular's included, never see it.
     event.stopImmediatePropagation();
+  }
+  if (
+    origin === self.location.origin &&
+    pathname.startsWith(`${base}tiles/`) &&
+    event.request.method === 'GET' &&
+    event.request.mode !== 'navigate'
+  ) {
+    event.respondWith(tile(event.request));
   }
 });
 

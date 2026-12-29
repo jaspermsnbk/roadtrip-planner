@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, expectNoAxeViolations, test } from './fixtures';
+import { stubServices } from './stubs';
 
 const TYPES: Record<string, string> = {
   '.css': 'text/css',
@@ -21,6 +22,7 @@ const TYPES: Record<string, string> = {
   '.js': 'text/javascript',
   '.json': 'application/json',
   '.mjs': 'text/javascript',
+  '.mvt': 'application/x-protobuf',
   '.png': 'image/png',
   '.svg': 'image/svg+xml',
   '.webmanifest': 'application/manifest+json',
@@ -91,7 +93,12 @@ test.beforeAll(async () => {
     try {
       const body =
         replaced.get(file) ??
-        (file === 'map-style.json' ? BLANK_STYLE : await readFile(join(root, file)));
+        (file === 'map-style.json'
+          ? BLANK_STYLE
+          : // An empty tile is a valid one.
+            file.startsWith('tiles/basemap/')
+            ? ''
+            : await readFile(join(root, file)));
       response.writeHead(200, {
         'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream',
         'Cache-Control': 'no-cache',
@@ -241,6 +248,79 @@ test('leaves other origins, the server and tiles alone', async ({ page, context 
   replaced.set('server/index.html', '');
   const response = await page.goto(`${address}/server/health`);
   expect(response!.fromServiceWorker()).toBe(false);
+});
+
+test('saves the map along the route, and shows the trip without a network', async ({
+  page,
+  context,
+}) => {
+  // As a deployment with its own PMTiles server does.
+  const template = `${address}/tiles/basemap/{z}/{x}/{y}.mvt`;
+  replaced.set('tiles/basemap.json', JSON.stringify({ tiles: [template], maxzoom: 14 }));
+  const style = {
+    version: 8,
+    sources: { basemap: { type: 'vector', url: `${address}/tiles/basemap.json` } },
+    layers: [{ id: 'water', type: 'fill', source: 'basemap', 'source-layer': 'water' }],
+  };
+  // Playwright's routes do reach the service worker's requests for the style: answer in place of
+  // the fixtures' blank one, and fail like the server once it is down.
+  await context.route('**/map-style.json', (route) =>
+    down ? route.abort() : route.fulfill({ json: style }),
+  );
+  await stubServices(page);
+  await install(page);
+  for (const name of ['Denver', 'Moab']) {
+    await page.getByRole('combobox', { name: 'Add a stop by name' }).fill(name);
+    await page.getByRole('option', { name }).click();
+  }
+  const panel = page.getByRole('region', { name: 'Offline' });
+  await expect(panel).toContainText('The map is not saved on this device.');
+  // Looking at the map keeps nothing by itself.
+  expect((await cached(page)).filter((url) => url.includes('/tiles/'))).toEqual([]);
+
+  await panel.getByRole('button', { name: 'Save map for offline' }).click();
+  await expect(panel).toContainText('Map saved for', { timeout: 60_000 });
+  await expect(panel).toContainText('It shows streets along the route.');
+  await expectNoAxeViolations(page);
+  const tiles = (await cached(page)).filter((url) => url.includes('/tiles/basemap/'));
+  expect(tiles.length).toBeGreaterThan(100);
+  expect(tiles.filter((url) => !url.startsWith(`${address}/tiles/`))).toEqual([]);
+
+  down = true;
+  await page.route('http://localhost:8002/**', (route) => route.abort());
+  // The map's own requests, from its web worker, are answered from what was saved.
+  const tile = page.waitForResponse(
+    (response) => response.url().includes('/tiles/basemap/') && response.ok(),
+  );
+  await page.reload();
+  expect((await tile).fromServiceWorker()).toBe(true);
+  await mapReady(page);
+  const trip = page.getByRole('region', { name: 'Trip details' });
+  await expect(trip.getByRole('list', { name: 'Stops' }).locator('li')).toHaveCount(2);
+  // The route kept from before stands in for the router.
+  await expect(trip).toContainText('Total: 100 mi, 1 h');
+  const answered = (url: string) =>
+    page.evaluate(
+      (url) =>
+        fetch(url).then(
+          (response) => response.ok,
+          () => false,
+        ),
+      url,
+    );
+  expect(await answered(tiles[0])).toBe(true);
+  // Far from the route: never saved.
+  expect(await answered(template.replace('{z}/{x}/{y}', '14/1/1'))).toBe(false);
+
+  await context.setOffline(true);
+  await expect(panel).toContainText('You are offline.');
+  await context.setOffline(false);
+
+  await panel.getByRole('button', { name: 'Remove offline map' }).click();
+  await expect(panel).toContainText('The map is not saved on this device.');
+  await expect
+    .poll(async () => (await cached(page)).filter((url) => url.includes('/tiles/')))
+    .toEqual([]);
 });
 
 /** Publishes a changed build, and has the service worker look for it. */
