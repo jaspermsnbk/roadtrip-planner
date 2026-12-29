@@ -18,7 +18,7 @@ All are environment variables.
 | Variable                 | Default                   | Meaning                                                                                                                     |
 | ------------------------ | ------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | `HOST`, `PORT`           | `127.0.0.1`, `8787`       | Where to listen. Set `HOST=0.0.0.0` to accept other machines.                                                               |
-| `DB_PATH`                | `data/roadtrip.sqlite`    | The database. Back it up with its `-wal` file, or while the server is stopped.                                              |
+| `DB_PATH`                | `data/roadtrip.sqlite`    | The database. To back it up, see [Backups](#backups).                                                                       |
 | `CORS_ORIGINS`           | none                      | Comma-separated origins of web apps that may call the server, or `*`.                                                       |
 | `ROUTING_URL`            | none                      | Valhalla base URL, for the proxy and the API's itinerary and cost.                                                          |
 | `GEOCODING_URL`          | none                      | Photon base URL, for the proxy.                                                                                             |
@@ -41,6 +41,17 @@ All are environment variables.
 | `AUTH_HEADER_EMAIL`      | none                      | Header with the email address, for display. Read only with `AUTH_HEADER_SUB`.                                               |
 
 A service without a URL is off. Respect the terms of any public service you point at (see the main `README.md`).
+
+## Backups
+
+`backup.mjs`, built beside `main.mjs`, copies the database while the server runs. It reads `DB_PATH`; copying the file itself misses recent writes, which are in the `-wal` file.
+
+```bash
+node dist/server/backup.mjs backup /mnt/backups --keep 14   # or BACKUP_DIR and BACKUP_KEEP
+node dist/server/backup.mjs restore /mnt/backups/roadtrip-YYYYMMDDTHHMMSSZ.sqlite
+```
+
+`restore` replaces everything stored, saves the current database beside it first, and needs the server restarted afterwards. Keep backups on another disk, and as private as the database. See also [the compose stack](../../README.md#backups) and [the chart](../../deploy/chart/README.md#backups).
 
 ## Exposing it
 

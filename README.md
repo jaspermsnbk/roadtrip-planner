@@ -61,6 +61,25 @@ Valhalla and Photon fetch their data only when their volume is empty. To change 
 
 Large regions need a lot of disk, memory and build time. For the whole planet, Photon's [README](https://github.com/komoot/photon#requirements) gives about 95 GB of disk and recommends 64 GB of memory, and the Protomaps basemap is over 100 GB.
 
+### Backups
+
+The stored trips, in `roadtrip_server-data`, are the only data that cannot be fetched again. To copy them to the host while the server runs:
+
+```bash
+docker compose -f deploy/compose.yaml exec server node backup.mjs backup /tmp/backup --keep 1
+docker compose -f deploy/compose.yaml cp server:/tmp/backup/. ./roadtrip-backup
+```
+
+Move the file to another disk or machine; to do this daily, run both commands from the host's cron. To restore one, which replaces everything stored since:
+
+```bash
+docker compose -f deploy/compose.yaml exec -T server sh -c 'cat > /tmp/restore.sqlite' < roadtrip-YYYYMMDDTHHMMSSZ.sqlite
+docker compose -f deploy/compose.yaml exec server node backup.mjs restore /tmp/restore.sqlite
+docker compose -f deploy/compose.yaml restart server
+```
+
+To upgrade, back up, check out a release tag and run `docker compose -f deploy/compose.yaml up -d --build`. On Kubernetes, see the [chart's README](deploy/chart/README.md#backups).
+
 ### Opening it to others
 
 - The stack listens on `127.0.0.1` only. Read [Exposing it](projects/server/README.md#exposing-it) before changing `WEB_BIND`: there is no built-in sign-in, and stored trips never expire.

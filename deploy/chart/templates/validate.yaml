@@ -18,3 +18,22 @@
 {{- fail "server.authHeaders.name and email are read only with server.authHeaders.sub" }}
 {{- end }}
 {{- end }}
+{{- if .Values.server.backup.enabled }}
+{{- if not (and .Values.server.enabled .Values.server.persistence.enabled) }}
+{{- fail "server.backup needs server.enabled and server.persistence.enabled" }}
+{{- end }}
+{{- $destination := .Values.server.backup.destination }}
+{{- if not $destination }}
+{{- fail "server.backup.destination is required: a volume on other storage than the data volume" }}
+{{- end }}
+{{- if hasKey $destination "emptyDir" }}
+{{- fail "server.backup.destination cannot be an emptyDir: it is deleted with the pod" }}
+{{- end }}
+{{- $data := .Values.server.persistence.existingClaim | default (include "roadtrip.componentName" (list . "server")) }}
+{{- if eq (dig "persistentVolumeClaim" "claimName" "" $destination) $data }}
+{{- fail "server.backup.destination cannot be the data volume itself" }}
+{{- end }}
+{{- if lt (int .Values.server.backup.keep) 1 }}
+{{- fail "server.backup.keep must be at least 1" }}
+{{- end }}
+{{- end }}

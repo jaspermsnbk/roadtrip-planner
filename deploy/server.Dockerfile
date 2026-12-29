@@ -10,7 +10,8 @@ RUN pnpm build:server
 
 FROM node:24-bookworm-slim
 WORKDIR /app
-COPY --from=build /app/dist/server/main.mjs /app/dist/server/merge-worker.mjs ./
+COPY --from=build /app/dist/server/main.mjs /app/dist/server/merge-worker.mjs \
+  /app/dist/server/backup.mjs ./
 # A new volume mounted here takes this owner.
 RUN mkdir /data && chown node:node /data
 USER node

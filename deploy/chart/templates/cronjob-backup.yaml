@@ -1,0 +1,82 @@
+{{- if .Values.server.backup.enabled }}
+{{- $backup := .Values.server.backup }}
+{{- $server := .Values.server }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "roadtrip.componentName" (list . "backup") }}
+  labels:
+    {{- include "roadtrip.labels" (list . "backup") | nindent 4 }}
+spec:
+  schedule: {{ $backup.schedule | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 900
+      template:
+        metadata:
+          labels:
+            # Not the server's labels: its Service must not send requests here.
+            {{- include "roadtrip.selectorLabels" (list . "backup") | nindent 12 }}
+        spec:
+          enableServiceLinks: false
+          automountServiceAccountToken: false
+          {{- with .Values.global.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $server.tolerations }}
+          tolerations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          # The data volume is ReadWriteOnce: only the server's node can mount it.
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      {{- include "roadtrip.selectorLabels" (list . "server") | nindent 22 }}
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            fsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: backup
+              image: "{{ $server.image.repository }}:{{ $server.image.tag | default .Chart.AppVersion }}"
+              imagePullPolicy: {{ $server.image.pullPolicy }}
+              command: [node, backup.mjs, backup]
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: [ALL]
+              env:
+                - name: DB_PATH
+                  value: /data/roadtrip.sqlite
+                - name: BACKUP_DIR
+                  value: /backup
+                - name: BACKUP_KEEP
+                  value: {{ $backup.keep | int64 | quote }}
+              resources:
+                {{- toYaml $backup.resources | nindent 16 }}
+              volumeMounts:
+                # Writable: readers of a live SQLite database write to its -shm file.
+                - name: data
+                  mountPath: /data
+                - name: backup
+                  mountPath: /backup
+          volumes:
+            {{- include "roadtrip.dataVolume" (list . "server" $server.persistence) | nindent 12 }}
+            - name: backup
+              {{- with $backup.destination }}
+              {{- toYaml . | nindent 14 }}
+              {{- end }}
+{{- end }}
