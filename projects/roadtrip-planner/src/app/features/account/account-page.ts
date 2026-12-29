@@ -147,7 +147,7 @@ type Deletion = Choice & { readonly user: string };
         } @else {
           <p class="mb-3">
             {{ target.all.length }} {{ target.all.length === 1 ? 'trip' : 'trips' }} will be deleted
-            from your account. This cannot be undone.
+            from your account, and so are the vehicles saved to it. This cannot be undone.
           </p>
           @if (target.all.length) {
             <ul class="mb-3 max-h-32 list-disc overflow-y-auto pl-5 break-words" tabindex="0">

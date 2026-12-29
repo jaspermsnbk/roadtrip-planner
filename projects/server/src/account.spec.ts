@@ -427,3 +427,161 @@ describe('account trips and who is meant', () => {
     expect(await list('ada')).toHaveLength(1);
   });
 });
+
+describe('account vehicles', () => {
+  const wagon = { id: 'wagon', kind: 'fuel', name: 'Wagon', mpg: 30, tankGallons: 12 };
+  const put = (
+    who: Who,
+    value: unknown,
+    revision: string | null = null,
+    id = 'wagon',
+    headers?: Record<string, string>,
+  ) =>
+    // Set up per test below.
+    ({ who, value, revision, id, headers });
+  const vehicles = async (call: ReturnType<typeof setUp>['call'], who: Who) =>
+    (await (await call(who, 'GET', '/api/account/vehicles')).json()) as {
+      vehicles: { id: string; vehicle: unknown; revision: string }[];
+      usedBytes: number;
+      maxBytes: number;
+    };
+  const send = async (
+    call: ReturnType<typeof setUp>['call'],
+    args: ReturnType<typeof put>,
+  ): Promise<Response> =>
+    call(
+      args.who,
+      'PUT',
+      `/api/account/vehicles/${args.id}`,
+      { vehicle: args.value, revision: args.revision },
+      args.headers,
+    );
+
+  it('saves, lists, updates and deletes a vehicle', async () => {
+    const { call } = setUp();
+    const created = await send(call, put('ada', wagon));
+    expect(created.status).toBe(201);
+    const first = await setUpRevision(created);
+    expect((await vehicles(call, 'ada')).vehicles).toEqual([
+      { id: 'wagon', vehicle: wagon, revision: first },
+    ]);
+
+    const updated = await send(call, put('ada', { ...wagon, name: 'Estate' }, first));
+    expect(updated.status).toBe(200);
+    const second = await setUpRevision(updated);
+    expect(second).not.toBe(first);
+    expect(
+      (await call('ada', 'DELETE', `/api/account/vehicles/wagon?revision=${first}`)).status,
+    ).toBe(409);
+    expect(
+      (await call('ada', 'DELETE', `/api/account/vehicles/wagon?revision=${second}`)).status,
+    ).toBe(204);
+    expect((await call('ada', 'DELETE', '/api/account/vehicles/wagon')).status).toBe(404);
+    expect((await vehicles(call, 'ada')).vehicles).toEqual([]);
+  });
+
+  it('never shows or changes another user’s vehicles', async () => {
+    const { call } = setUp();
+    const first = await setUpRevision(await send(call, put('ada', wagon)));
+    expect((await vehicles(call, 'ben')).vehicles).toEqual([]);
+    expect(await code(await call('ben', 'DELETE', '/api/account/vehicles/wagon'))).toEqual([
+      404,
+      'not-found',
+    ]);
+    expect(await code(await send(call, put('ben', wagon, first)))).toEqual([404, 'not-found']);
+    expect(await code(await call(null, 'GET', '/api/account/vehicles'))).toEqual([
+      401,
+      'signed-out',
+    ]);
+    expect((await send(call, put('ben', { ...wagon, name: 'Ben’s' }))).status).toBe(201);
+    expect((await vehicles(call, 'ada')).vehicles).toMatchObject([{ vehicle: wagon }]);
+  });
+
+  it('refuses a stale revision and writes nothing', async () => {
+    const { call } = setUp();
+    const first = await setUpRevision(await send(call, put('ada', wagon)));
+    await send(call, put('ada', { ...wagon, name: 'Estate' }, first));
+    expect(await code(await send(call, put('ada', { ...wagon, name: 'Mine' }, first)))).toEqual([
+      409,
+      'stale-revision',
+    ]);
+    expect(await code(await send(call, put('ada', { ...wagon, name: 'Mine' })))).toEqual([
+      409,
+      'stale-revision',
+    ]);
+    expect((await vehicles(call, 'ada')).vehicles).toMatchObject([{ vehicle: { name: 'Estate' } }]);
+  });
+
+  it('validates with parseVehicle and the id in the address', async () => {
+    const { call } = setUp();
+    expect((await send(call, put('ada', { ...wagon, mpg: -1 }))).status).toBe(400);
+    expect((await send(call, put('ada', { ...wagon, kind: 'jet' }))).status).toBe(400);
+    expect((await send(call, put('ada', wagon, null, 'other'))).status).toBe(400);
+    expect((await vehicles(call, 'ada')).vehicles).toEqual([]);
+  });
+
+  it('counts vehicles in the user’s storage and the server’s', async () => {
+    const bytes = Buffer.byteLength(JSON.stringify(wagon));
+    const { call, save, store } = setUp({ MAX_USER_STORAGE_BYTES: String(bytes + 10) });
+    await send(call, put('ada', wagon));
+    expect((await vehicles(call, 'ada')).usedBytes).toBe(bytes);
+    expect((await call('ada', 'GET', '/api/account/trips')).status).toBe(200);
+    expect(await code(await save('ada', trip()))).toEqual([507, 'account-full']);
+    expect(await code(await send(call, put('ada', { ...wagon, id: 'b' }, null, 'b')))).toEqual([
+      507,
+      'account-full',
+    ]);
+    expect((await send(call, put('ben', wagon))).status).toBe(201);
+    expect(() => store.create('share', 'x'.repeat(10), NOW)).not.toThrow();
+  });
+
+  it('keeps what this version cannot read, and is deleted with the account', async () => {
+    const { call, store } = setUp();
+    const future = { id: 'future', kind: 'hover', name: 'Hover' };
+    store.saveVehicle('ada', 'future', JSON.stringify(future), null);
+    expect((await vehicles(call, 'ada')).vehicles).toMatchObject([
+      { id: 'future', vehicle: future },
+    ]);
+    await send(call, put('ben', wagon));
+    expect((await call('ada', 'DELETE', '/api/account')).status).toBe(204);
+    expect((await vehicles(call, 'ada')).vehicles).toEqual([]);
+    expect((await vehicles(call, 'ben')).vehicles).toHaveLength(1);
+  });
+
+  it('refuses other origins, and someone else signed in', async () => {
+    const { call } = setUp();
+    const OTHER = { Origin: 'http://evil.test' };
+    expect(await code(await send(call, put('ada', wagon, null, 'wagon', OTHER)))).toEqual([
+      403,
+      'origin-not-allowed',
+    ]);
+    expect(await code(await call('ada', 'GET', '/api/account/vehicles', undefined, OTHER))).toEqual(
+      [403, 'origin-not-allowed'],
+    );
+    const meant = { 'X-Roadtrip-User': publicId('ada') };
+    expect(await code(await send(call, put('ben', wagon, null, 'wagon', meant)))).toEqual([
+      409,
+      'user-changed',
+    ]);
+    expect((await vehicles(call, 'ben')).vehicles).toEqual([]);
+  });
+
+  it('keeps the total after a restart', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vehicles-'));
+    try {
+      const data = JSON.stringify(wagon);
+      const first = new Store(join(dir, 'a.db'), 1_000_000);
+      first.saveVehicle('ada', 'wagon', data, null);
+      first.close();
+      const second = new Store(join(dir, 'a.db'), Buffer.byteLength(data));
+      expect(() => second.create('share', 'x', NOW)).toThrow('no room');
+      second.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+async function setUpRevision(response: Response): Promise<string> {
+  return ((await response.json()) as { revision: string }).revision;
+}

@@ -1,5 +1,5 @@
 /**
- * Shared trips, API trips, co-edited trips and account trips in SQLite, through Node's own `node:sqlite`: no native module to build,
+ * Shared trips, API trips, co-edited trips, and account trips and vehicles in SQLite, through Node's own `node:sqlite`: no native module to build,
  * and the few statements here need nothing more.
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -23,6 +23,13 @@ export interface AccountTripSummary {
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly stopCount: number;
+  readonly revision: string;
+}
+
+export interface AccountVehicleEntry {
+  readonly id: string;
+  /** As stored. A newer version may have saved what this one cannot read, so it is not parsed here. */
+  readonly vehicle: unknown;
   readonly revision: string;
 }
 
@@ -74,6 +81,14 @@ export class Store {
         bytes INTEGER NOT NULL,
         PRIMARY KEY (user_id, id)
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS account_vehicles (
+        user_id TEXT NOT NULL,
+        id TEXT NOT NULL,
+        data TEXT NOT NULL,
+        revision TEXT NOT NULL,
+        bytes INTEGER NOT NULL,
+        PRIMARY KEY (user_id, id)
+      ) STRICT;
     `);
     // Who was signed in when the item was made; null for no one. Databases from before lack it.
     for (const table of ['items', 'rooms']) {
@@ -85,7 +100,8 @@ export class Store {
     const sum = this.db
       .prepare(
         `SELECT COALESCE(SUM(bytes), 0) AS used FROM (SELECT bytes FROM items
-          UNION ALL SELECT bytes FROM rooms UNION ALL SELECT bytes FROM account_trips)`,
+          UNION ALL SELECT bytes FROM rooms UNION ALL SELECT bytes FROM account_trips
+          UNION ALL SELECT bytes FROM account_vehicles)`,
       )
       .get()!;
     this.used = Number(sum['used']);
@@ -253,10 +269,77 @@ export class Store {
     this.used -= Number(row['bytes']);
   }
 
-  /** Bytes the user's account trips take, and the most they may. */
+  /** The user's vehicles, with their revisions. */
+  listVehicles(userId: string): AccountVehicleEntry[] {
+    return this.db
+      .prepare('SELECT id, data, revision FROM account_vehicles WHERE user_id = ? ORDER BY id')
+      .all(userId)
+      .map((row) => ({
+        id: row['id'] as string,
+        vehicle: JSON.parse(row['data'] as string) as unknown,
+        revision: row['revision'] as string,
+      }));
+  }
+
+  /** As `saveTrip`: `expected` is the revision the caller last had, or null for a new vehicle. */
+  saveVehicle(
+    userId: string,
+    id: string,
+    data: string,
+    expected: string | null,
+  ): { revision: string; created: boolean } {
+    const row = this.vehicleRow(userId, id);
+    if (!row && expected !== null) throw notFound();
+    if (row?.['data'] === data) return { revision: row['revision'] as string, created: false };
+    if (row && row['revision'] !== expected) {
+      throw new ApiError(
+        409,
+        'stale-revision',
+        'This vehicle was changed elsewhere since you last had it.',
+      );
+    }
+    const bytes = Buffer.byteLength(data);
+    const growth = bytes - Number(row?.['bytes'] ?? 0);
+    if (growth > 0) {
+      if (this.usage(userId).usedBytes + growth > this.maxUserBytes) {
+        throw new ApiError(507, 'account-full', 'Your account has no room for this vehicle.');
+      }
+      this.reserve(growth);
+    }
+    const revision = randomBytes(REVISION_BYTES).toString('base64url');
+    this.db
+      .prepare(
+        `INSERT INTO account_vehicles (user_id, id, data, revision, bytes) VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT (user_id, id) DO UPDATE
+          SET data = excluded.data, revision = excluded.revision, bytes = excluded.bytes`,
+      )
+      .run(userId, id, data, revision, bytes);
+    this.used += growth;
+    return { revision, created: !row };
+  }
+
+  /** With `expected`, only the vehicle as the caller last had it is deleted. */
+  deleteVehicle(userId: string, id: string, expected?: string): void {
+    const row = this.vehicleRow(userId, id);
+    if (!row) throw notFound();
+    if (expected !== undefined && row['revision'] !== expected) {
+      throw new ApiError(
+        409,
+        'stale-revision',
+        'This vehicle was changed elsewhere since you last had it.',
+      );
+    }
+    this.db.prepare('DELETE FROM account_vehicles WHERE user_id = ? AND id = ?').run(userId, id);
+    this.used -= Number(row['bytes']);
+  }
+
+  /** Bytes the user's account trips and vehicles take, and the most they may. */
   usage(userId: string): { usedBytes: number; maxBytes: number } {
     const row = this.db
-      .prepare('SELECT COALESCE(SUM(bytes), 0) AS used FROM account_trips WHERE user_id = ?')
+      .prepare(
+        `SELECT (SELECT COALESCE(SUM(bytes), 0) FROM account_trips WHERE user_id = ?1)
+          + (SELECT COALESCE(SUM(bytes), 0) FROM account_vehicles WHERE user_id = ?1) AS used`,
+      )
       .get(userId)!;
     return { usedBytes: Number(row['used']), maxBytes: this.maxUserBytes };
   }
@@ -278,6 +361,7 @@ export class Store {
     this.db.exec('BEGIN');
     try {
       this.db.prepare('DELETE FROM account_trips WHERE user_id = ?').run(userId);
+      this.db.prepare('DELETE FROM account_vehicles WHERE user_id = ?').run(userId);
       for (const table of ['items', 'rooms']) {
         this.db.prepare(`UPDATE ${table} SET user_id = NULL WHERE user_id = ?`).run(userId);
       }
@@ -302,6 +386,12 @@ export class Store {
   private tripRow(userId: string, id: string) {
     return this.db
       .prepare('SELECT data, revision, bytes FROM account_trips WHERE user_id = ? AND id = ?')
+      .get(userId, id);
+  }
+
+  private vehicleRow(userId: string, id: string) {
+    return this.db
+      .prepare('SELECT data, revision, bytes FROM account_vehicles WHERE user_id = ? AND id = ?')
       .get(userId, id);
   }
 

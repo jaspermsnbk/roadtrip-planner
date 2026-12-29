@@ -23,13 +23,17 @@ import {
   type VehicleDraft,
 } from '@roadtrip/core';
 import { GEOCODING_PROVIDER } from '../../providers/geocoding.provider';
+import { Button } from '../../ui/button';
 import { Checkbox } from '../../ui/checkbox';
+import { Dialog } from '../../ui/dialog';
 import { Panel } from '../../ui/panel';
 import { Select } from '../../ui/select';
 import { CoEditing } from '../coediting/co-editing';
 import { formatDistance } from '../route-builder/format';
 import { RouteState } from '../route-builder/route-state';
 import { TripStore } from '../trips/trip-store';
+import { AccountVehicleControls } from './account-vehicle-controls';
+import { AccountVehicles } from './account-vehicles';
 import { VehicleForm } from './vehicle-form';
 import { VehicleStore } from './vehicle-store';
 
@@ -65,7 +69,7 @@ const percent = (share: number) => `${Math.round(share * 100)}%`;
 /** Planner slot owned by T14 and T15: the traveler's vehicles and how far they get. */
 @Component({
   selector: 'app-vehicle-panel',
-  imports: [Checkbox, Panel, Select, VehicleForm],
+  imports: [AccountVehicleControls, Button, Checkbox, Dialog, Panel, Select, VehicleForm],
   template: `
     <app-panel heading="Vehicle and range">
       <div class="flex flex-col gap-3 text-sm">
@@ -122,6 +126,8 @@ const percent = (share: number) => `${Math.round(share * 100)}%`;
             }
           </div>
         }
+
+        <app-account-vehicle-controls [vehicle]="vehicles.selected()" />
 
         @if (range(); as range) {
           <p>{{ range.summary }}</p>
@@ -222,11 +228,22 @@ const percent = (share: number) => `${Math.round(share * 100)}%`;
           }
         }
       </div>
+      <app-dialog header="Delete vehicle?" [(visible)]="deleting">
+        <p class="mb-3 break-words">
+          “{{ pending()?.name }}” is saved to your account, so deleting it also removes it from your
+          account and your other devices.
+        </p>
+        <div class="flex justify-end gap-2">
+          <app-button label="Cancel" variant="secondary" (pressed)="deleting.set(false)" />
+          <app-button label="Delete vehicle" (pressed)="confirmDelete()" />
+        </div>
+      </app-dialog>
     </app-panel>
   `,
 })
 export class VehiclePanel {
   protected readonly vehicles = inject(VehicleStore);
+  private readonly account = inject(AccountVehicles);
   private readonly store = inject(TripStore);
   private readonly route = inject(RouteState);
   private readonly coEditing = inject(CoEditing);
@@ -234,6 +251,9 @@ export class VehiclePanel {
   private readonly injector = inject(Injector);
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
 
+  /** Asks first about deleting a vehicle that is in the account. */
+  protected readonly deleting = signal(false);
+  protected readonly pending = signal<Vehicle | null>(null);
   /** The open form, if any. */
   protected readonly editing = signal<{ readonly vehicle: Vehicle | null } | null>(null);
   /** Says that a stop was added, until the next choice here or another trip. */
@@ -385,8 +405,22 @@ export class VehiclePanel {
     this.focus(button);
   }
 
-  protected remove({ id }: Vehicle): void {
-    this.vehicles.remove(id);
+  protected remove(vehicle: Vehicle): void {
+    if (this.account.inAccount(vehicle.id)) {
+      this.pending.set(vehicle);
+      this.deleting.set(true);
+      return;
+    }
+    this.vehicles.remove(vehicle.id);
+    this.focus('.add');
+  }
+
+  protected confirmDelete(): void {
+    const vehicle = this.pending();
+    this.deleting.set(false);
+    if (!vehicle) return;
+    // The account's copy is deleted by the next pass, which keeps trying while offline.
+    this.vehicles.remove(vehicle.id);
     this.focus('.add');
   }
 

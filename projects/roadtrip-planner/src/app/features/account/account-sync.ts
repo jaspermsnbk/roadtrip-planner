@@ -23,6 +23,7 @@ import {
   type AccountState,
   type TripLink,
 } from './account-links';
+import { AccountVehicles } from '../vehicles/account-vehicles';
 import { Session, SignInRequiredError } from './session';
 
 /** Edits are gathered this long before being sent: the server takes 20 writes a minute. */
@@ -362,6 +363,7 @@ export class AccountSync {
         notices: state.notices.filter((notice) => notice.user !== user),
       });
       this.problems.set({});
+      this.injector.get(AccountVehicles).forgetUser(user);
       this.listing.update(
         (listing) =>
           listing && {
