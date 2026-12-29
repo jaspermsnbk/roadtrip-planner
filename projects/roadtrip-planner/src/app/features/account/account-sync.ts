@@ -129,6 +129,8 @@ export class AccountSync {
   private empty: ReadonlySet<string> = new Set();
   /** Trips made before the signed-in user was known. */
   private readonly waiting = new Set<string>();
+  /** `user:trip` of account trips that could not be brought in, not tried again until a reload. */
+  private readonly failedPulls = new Set<string>();
   private readonly loaded = signal(false);
 
   /** The signed-in user's account, or null while it is not known. */
@@ -219,6 +221,7 @@ export class AccountSync {
       if (!this.loaded()) return;
       const trips = this.store.trips();
       this.userId();
+      this.session.status();
       untracked(() => this.adopt(trips));
     });
     // Every edit, rename and new trip.
@@ -549,6 +552,9 @@ export class AccountSync {
       // saved once it is, not asked about.
       if (this.session.status() === 'unknown') {
         for (const { id, stopCount } of trips) if (fresh(id, stopCount)) this.waiting.add(id);
+      } else {
+        // Signed out for good: whoever signs in next did not make these.
+        this.waiting.clear();
       }
       return;
     }
@@ -560,8 +566,11 @@ export class AccountSync {
       if (!fresh(id, stopCount) && !this.waiting.has(id)) continue;
       links = { ...links, [id]: { user, revision: null, base: null, at: null, sent: null } };
     }
-    this.waiting.clear();
-    if (links !== state.links && this.write({ ...state, links })) this.soon(0);
+    if (links === state.links) this.waiting.clear();
+    else if (this.write({ ...state, links })) {
+      this.waiting.clear();
+      this.soon(0);
+    }
   }
 
   /** Runs `task` while no pass or other action does, in this tab or another. */
@@ -635,7 +644,9 @@ export class AccountSync {
           this.problem(tripId, { state: 'failed', message: describeProblem(error) });
         }
       }
-      if (await this.pull(user, trips)) next = 0;
+      // More at once only while it gets somewhere: trips that cannot be brought in wait a minute.
+      const { added, more } = await this.pull(user, trips);
+      if (more && added) next = 0;
     } catch (error) {
       if (error instanceof Halt) {
         this.offline.set(error.offline);
@@ -654,9 +665,13 @@ export class AccountSync {
    * known, so that a large account does not hold up what is already here. True when some are left
    * for the next pass.
    */
-  private async pull(user: string, trips: readonly AccountTrip[]): Promise<boolean> {
+  private async pull(
+    user: string,
+    trips: readonly AccountTrip[],
+  ): Promise<{ added: number; more: boolean }> {
     this.pruneOff(user, trips);
     let fetched = 0;
+    let added = 0;
     for (const { id: tripId } of trips) {
       this.check(user);
       const state = this.stored();
@@ -665,6 +680,7 @@ export class AccountSync {
         here ||
         state.links[tripId] ||
         state.off[tripId] === user ||
+        this.failedPulls.has(`${user}:${tripId}`) ||
         this.store.isDeleted(tripId)
       ) {
         continue;
@@ -672,19 +688,26 @@ export class AccountSync {
       // A trip this browser still shares, deleted here: the sharing has to end first.
       if (this.coEditing!.roleIn(tripId) === 'owner') continue;
       // The rest on the next pass, so that what the user asks for need not wait for all of them.
-      if (fetched++ >= PULL_PER_PASS) return true;
+      if (fetched++ >= PULL_PER_PASS) return { added, more: true };
+      const failed = () => this.failedPulls.add(`${user}:${tripId}`);
       try {
         const response = await this.send(user, `${PATH}/${encodeURIComponent(tripId)}`);
-        if (response.status === 404) continue;
+        if (response.status === 404) {
+          failed();
+          continue;
+        }
         if (!response.ok) throw halt(response);
         const { trip, revision } = await answered(response, tripId);
         this.check(user);
         const base = hashOf(trip);
         // A link first: should the tab close in between, it is dropped or matches.
-        if (!this.setLink(tripId, { user, revision, base, at: trip.updatedAt, sent: null }))
+        if (!this.setLink(tripId, { user, revision, base, at: trip.updatedAt, sent: null })) {
+          failed();
           continue;
+        }
         try {
           await this.store.addAccountTrip(trip, false);
+          added++;
         } catch (error) {
           this.forget(tripId);
           throw error;
@@ -693,10 +716,11 @@ export class AccountSync {
         // One trip that cannot be read must not keep the others out.
         if (error instanceof Halt || error instanceof StorageError) throw error;
         if (!(error instanceof Error)) throw error;
+        failed();
         console.error(error);
       }
     }
-    return false;
+    return { added, more: false };
   }
 
   /** Forgets trips removed from this device that the account no longer holds either. */

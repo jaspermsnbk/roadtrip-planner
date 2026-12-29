@@ -432,16 +432,75 @@ describe('AccountSync', () => {
 
   it('brings in a large account a part at a time, so that actions need not wait', async () => {
     await start();
-    for (let n = 0; n < 25; n++)
+    for (let n = 0; n < 25; n++) {
       server.put('ada', {
-        ...createTrip({ now: new Date().toISOString(), name: `Trip ${n}` }),
+        ...createTrip({ now: new Date().toISOString(), name: `T${n}` }),
         id: `t${n}`,
       });
+    }
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      await sync.refresh();
+      expect(store.trips()).toHaveLength(21);
+      // Without asking again: the pass that added some schedules the next at once.
+      await vi.waitFor(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+        expect(store.trips()).toHaveLength(26);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not let trips that cannot be brought in starve the others or loop', async () => {
+    await start();
+    for (let n = 0; n < 25; n++) {
+      const trip = { ...createTrip({ now: new Date().toISOString(), name: `T${n}` }), id: `t${n}` };
+      server.put(
+        'ada',
+        n < 3 ? ({ id: trip.id, stops: [], broken: true } as unknown as Trip) : trip,
+      );
+    }
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
     await sync.refresh();
-    expect(store.trips().length).toBeGreaterThan(5);
-    expect(store.trips().length).toBeLessThan(26);
     await sync.refresh();
-    expect(store.trips()).toHaveLength(26);
+    // The default trip and the 22 that can be read.
+    expect(store.trips()).toHaveLength(23);
+    // The broken ones are not asked for again.
+    const handle = server.handle.bind(server);
+    const asked: string[] = [];
+    server.handle = (path, init) => {
+      asked.push(path);
+      return handle(path, init);
+    };
+    await sync.refresh();
+    expect(asked.filter((path) => path !== '/api/account/trips')).toEqual([]);
+    expect(store.trips()).toHaveLength(23);
+  });
+
+  it('does not give trips made before the session was known to a later user', async () => {
+    signIn(null);
+    status.set('unknown');
+    await start();
+    await store.createTrip('Coast');
+    add('Moab');
+    TestBed.tick();
+    // The server answers that nobody is signed in.
+    status.set('anonymous');
+    TestBed.tick();
+    signIn(ben);
+    TestBed.tick();
+    await sync.refresh();
+    expect(server.of('ben').size).toBe(0);
+    expect(sync.toAsk().map((trip) => trip.name)).toEqual(['Coast']);
+  });
+
+  it('keeps device-only removals while the account cannot be listed', async () => {
+    const id = await linked();
+    await sync.delete(id, () => store.deleteTrip(id));
+    server.online = false;
+    await sync.refresh();
+    expect(readAccountState(window).off[id]).toBe('ada');
   });
 
   it('forgets a device-only removal once the account no longer holds the trip', async () => {
@@ -453,7 +512,7 @@ describe('AccountSync', () => {
     expect(readAccountState(window).off).toEqual({});
   });
 
-  it('does not overwrite a local trip with unsent edits when pulling', async () => {
+  it('keeps both versions when a linked trip changed on both sides, while pulling others', async () => {
     const id = await linked();
     const theirs = server.stored('ada', id)!;
     server.put('ada', { ...theirs, name: 'Elsewhere' });
