@@ -36,7 +36,7 @@ Tickets are mirrored to GitHub issues: after adding a ticket or changing a statu
 | T16 | Co-editing (v2) | F11 | T11 | done |
 | T17 | GPX/KML import (v2) | F12 | v1 | done |
 | T18 | Typical traffic (v2, tier unconfirmed) | F14 | T05, T11 | in progress |
-| T19 | Offline access (v2) | F16 | T12 | todo |
+| T19 | Offline access (v2) | F16 | T12 | in progress |
 | T21 | Rename a trip from the planning page | F19 | T02 | done |
 | T22 | Self-hosting follow-ups | F20 | T13 | in progress |
 | T23 | PWA and offline follow-ups | F18 | T12 | in progress |
