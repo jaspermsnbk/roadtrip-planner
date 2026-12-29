@@ -32,6 +32,11 @@ services:
       USER_AGENT: ${USER_AGENT:-roadtrip-planner-server}
       # The web container is the reverse proxy.
       TRUST_PROXY: '1'
+      # Requests per client per minute; see ../projects/server/README.md.
+      RATE_LIMIT_READ: ${RATE_LIMIT_READ:-120}
+      RATE_LIMIT_WRITE: ${RATE_LIMIT_WRITE:-20}
+      RATE_LIMIT_UPSTREAM: ${RATE_LIMIT_UPSTREAM:-120}
+      RATE_LIMIT_SYNC: ${RATE_LIMIT_SYNC:-600}
     volumes:
       - server-data:/data
     restart: unless-stopped
@@ -40,7 +45,7 @@ services:
     image: ghcr.io/valhalla/valhalla-scripted:3.9.3
     environment:
       # Read on the first start only, when the volume holds no tiles.
-      tile_urls: ${VALHALLA_TILE_URLS:-https://download.geofabrik.de/europe/andorra-latest.osm.pbf}
+      tile_urls: ${VALHALLA_TILE_URLS-https://download.geofabrik.de/europe/andorra-latest.osm.pbf}
     volumes:
       - valhalla-data:/custom_files
     restart: unless-stopped
@@ -54,7 +59,8 @@ services:
       JAVA_OPTS: ${PHOTON_JAVA_OPTS:-}
     volumes:
       - photon-data:/photon/data
-    restart: unless-stopped
+    # Every retry of a failed first start downloads the database again, so give up after a few.
+    restart: on-failure:3
 
   pmtiles:
     image: protomaps/go-pmtiles:v1.31.2

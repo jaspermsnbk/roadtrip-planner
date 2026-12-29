@@ -3,6 +3,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { filter } from 'rxjs';
 import { AccountBar } from './features/account/account-bar';
+import { Session } from './features/account/session';
 import { Help } from './features/tutorial/help';
 import { UpdatePrompt } from './pwa/update-prompt';
 
@@ -41,6 +42,11 @@ import { UpdatePrompt } from './pwa/update-prompt';
         </ul>
       </nav>
       <app-help />
+      @if (session.server) {
+        <a routerLink="/account" routerLinkActive="underline" ariaCurrentWhenActive="page"
+          >Account</a
+        >
+      }
     </header>
     <app-account-bar class="print:hidden" />
     <app-update-prompt class="print:hidden" />
@@ -50,6 +56,7 @@ import { UpdatePrompt } from './pwa/update-prompt';
   `,
 })
 export class App {
+  protected readonly session = inject(Session);
   private readonly main = viewChild.required<ElementRef<HTMLElement>>('main');
 
   constructor() {

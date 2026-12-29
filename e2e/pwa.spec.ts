@@ -362,6 +362,12 @@ test('saves the map along the route, and shows the trip without a network', asyn
     .poll(async () => (await cached(page)).filter((url) => url.includes('/tiles/')))
     .toEqual([]);
 });
+/** The account page is what names the user. Ends on the planner. */
+async function expectSignedIn(page: Page): Promise<void> {
+  await page.getByRole('link', { name: 'Account', exact: true }).click({ timeout: 20_000 });
+  await expect(page.locator('app-account-page dd').first()).toHaveText('Ada', { timeout: 20_000 });
+  await page.getByRole('link', { name: 'Planner' }).click();
+}
 
 /** Publishes a changed build, and has the service worker look for it. */
 async function offerNewVersion(page: Page): Promise<void> {
@@ -412,7 +418,7 @@ for (const mode of ['redirects', 'refuses'] as const) {
     forwardAuth = mode;
     replaced.set('config.json', JSON.stringify({ shareServerUrl: 'server' }));
     await page.goto(address);
-    await expect(page.getByText('Signed in as Ada')).toBeVisible();
+    await expectSignedIn(page);
     // No reload: the worker takes over the first page, which then has it keep what it needs.
     await waitForApp(page, ['/config.json', '/map-style.json']);
 
@@ -421,7 +427,7 @@ for (const mode of ['redirects', 'refuses'] as const) {
     await mapReady(page);
     await expect(page.getByText('your session has ended')).toBeVisible();
     await page.getByRole('button', { name: 'Sign in again' }).click();
-    await expect(page.getByText('Signed in as Ada')).toBeVisible({ timeout: 20_000 });
+    await expectSignedIn(page);
   });
 }
 
@@ -443,7 +449,7 @@ for (const mode of ['redirects', 'refuses'] as const) {
     expect(refused.filter((url) => url.includes('manifest'))).toEqual([]);
 
     await install(page);
-    await expect(page.getByText('Signed in as Ada')).toBeVisible();
+    await expectSignedIn(page);
 
     // The service worker's script can be fetched again.
     await page.evaluate(async () => {
@@ -462,7 +468,7 @@ for (const mode of ['redirects', 'refuses'] as const) {
     const signedIn = page.waitForRequest((request) => request.url().startsWith(signInAddress));
     await page.getByRole('button', { name: 'Sign in again' }).click();
     await signedIn;
-    await expect(page.getByText('Signed in as Ada')).toBeVisible({ timeout: 20_000 });
+    await expectSignedIn(page);
     await expect(message).toBeHidden();
     await expect(page).toHaveURL(`${address}/`);
 

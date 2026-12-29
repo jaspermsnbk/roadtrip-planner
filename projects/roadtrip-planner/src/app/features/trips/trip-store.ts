@@ -9,7 +9,7 @@ import {
   parseSettings,
   parseStop,
   parseTrip,
-  parseTripFile,
+  parseBackupFile,
   parseTripName,
   serializeTripFile,
   type LngLat,
@@ -195,14 +195,18 @@ export class TripStore {
   }
 
   /**
-   * Adds the trip in a backup file as a new trip, opens it and resolves with its id. It never
-   * replaces a saved trip. An invalid file throws `TripDataError` and changes nothing.
+   * Adds the trips in a backup file as new trips, opens the last and resolves with their ids. It
+   * never replaces a saved trip. An invalid file throws `TripDataError` and changes nothing.
    */
-  importTrip(content: string): Promise<string> {
+  importBackup(content: string): Promise<string[]> {
     return this.task(async () => {
-      const trip = { ...parseTripFile(content), id: createId() };
-      await this.save(trip);
-      return trip.id;
+      const ids: string[] = [];
+      for (const parsed of parseBackupFile(content)) {
+        const trip = { ...parsed, id: createId() };
+        await this.save(trip);
+        ids.push(trip.id);
+      }
+      return ids;
     });
   }
 

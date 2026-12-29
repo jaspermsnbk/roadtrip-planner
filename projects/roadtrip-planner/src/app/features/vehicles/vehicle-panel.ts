@@ -26,6 +26,7 @@ import { GEOCODING_PROVIDER } from '../../providers/geocoding.provider';
 import { Checkbox } from '../../ui/checkbox';
 import { Panel } from '../../ui/panel';
 import { Select } from '../../ui/select';
+import { CoEditing } from '../coediting/co-editing';
 import { formatDistance } from '../route-builder/format';
 import { RouteState } from '../route-builder/route-state';
 import { TripStore } from '../trips/trip-store';
@@ -128,7 +129,12 @@ const percent = (share: number) => `${Math.round(share * 100)}%`;
             <p class="text-muted-color">{{ note }}</p>
           }
           @if (range.otherMpg; as other) {
-            <p>Costs for this trip use {{ other.trip }} mpg, not this vehicle’s.</p>
+            <p>
+              Costs for this trip use {{ other.trip }} mpg, not this vehicle’s.
+              @if (shared()) {
+                This trip is shared: changing it changes the estimate for everyone editing.
+              }
+            </p>
             <button
               type="button"
               class="use-mpg border-surface-500 min-h-8 self-start rounded border px-3"
@@ -223,6 +229,7 @@ export class VehiclePanel {
   protected readonly vehicles = inject(VehicleStore);
   private readonly store = inject(TripStore);
   private readonly route = inject(RouteState);
+  private readonly coEditing = inject(CoEditing);
   private readonly geocoding = inject(GEOCODING_PROVIDER);
   private readonly injector = inject(Injector);
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
@@ -235,6 +242,9 @@ export class VehiclePanel {
     source: this.tripId,
     computation: () => '',
   });
+
+  /** Others edit this trip too, so its settings are not this traveler's alone. */
+  protected readonly shared = computed(() => !!this.coEditing.link());
 
   protected readonly options = computed(() => [
     ...(this.vehicles.selected() ? [] : [{ value: '', label: 'Choose a vehicle' }]),
@@ -356,7 +366,7 @@ export class VehiclePanel {
     this.added.set('');
     this.vehicles.select(id);
     const vehicle = this.vehicles.selected();
-    if (vehicle?.kind === 'fuel') this.useMpg(vehicle.mpg);
+    if (vehicle?.kind === 'fuel') this.followMpg(vehicle.mpg);
   }
 
   protected open(vehicle: Vehicle | null): void {
@@ -365,7 +375,7 @@ export class VehiclePanel {
 
   protected save(draft: VehicleDraft): void {
     const vehicle = this.vehicles.save(draft, this.editing()!.vehicle?.id);
-    if (vehicle.kind === 'fuel') this.useMpg(vehicle.mpg);
+    if (vehicle.kind === 'fuel') this.followMpg(vehicle.mpg);
     this.close();
   }
 
@@ -380,7 +390,11 @@ export class VehiclePanel {
     this.focus('.add');
   }
 
-  /** The cost estimate follows the vehicle in use. */
+  /** The cost estimate follows the vehicle in use, except on a shared trip: there it is asked for. */
+  private followMpg(mpg: number): void {
+    if (!this.shared()) this.useMpg(mpg);
+  }
+
   protected useMpg(mpg: number): void {
     if (this.store.trip() && this.store.trip()!.settings.mpg !== mpg) {
       this.store.updateSettings({ mpg });

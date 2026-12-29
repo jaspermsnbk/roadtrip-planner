@@ -35,18 +35,18 @@ Tickets are mirrored to GitHub issues: after adding a ticket or changing a statu
 | T15 | EV charging (v2) | F8 | T14 | done |
 | T16 | Co-editing (v2) | F11 | T11 | done |
 | T17 | GPX/KML import (v2) | F12 | v1 | done |
-| T18 | Typical traffic (v2, tier unconfirmed) | F14 | T05, T11 | todo |
-| T19 | Offline access (v2) | F16 | T12 | todo |
+| T18 | Typical traffic (v2, tier unconfirmed) | F14 | T05, T11 | in progress |
+| T19 | Offline access (v2) | F16 | T12 | in progress |
 | T21 | Rename a trip from the planning page | F19 | T02 | done |
-| T22 | Self-hosting follow-ups | F20 | T13 | todo |
-| T23 | PWA and offline follow-ups | F18 | T12 | todo |
-| T24 | Co-editing follow-ups | F11 | T16 | todo |
-| T25 | Choosing a vehicle changes the shared fuel estimate | F7, F11 | T14, T16 | todo |
+| T22 | Self-hosting follow-ups | F20 | T13 | in progress |
+| T23 | PWA and offline follow-ups | F18 | T12 | in progress |
+| T24 | Co-editing follow-ups | F11 | T16 | in progress |
+| T25 | Choosing a vehicle changes the shared fuel estimate | F7, F11 | T14, T16 | in progress |
 | T26 | Container images and CI | F20 | T13 | done |
 | T27 | Helm chart templates | F20 | T13 | done |
 | T28 | Argo CD application and first deploy | F20 | T26, T27 | done |
 | T29 | Self-hosted map region | F20 | T28 | done |
-| T30 | Backups and operations | F20 | T28 | todo |
+| T30 | Backups and operations | F20 | T28 | in progress |
 
 Not ticketed: F13 (cut), F15 (cut), F17 (parked).
 | T31 | Off-cluster map builds | F20 | T27 | in progress |
@@ -55,8 +55,9 @@ Not ticketed: F13 (cut), F15 (cut), F17 (parked).
 | T34 | Web app: signed-in user | F19 | T32 | done |
 | T35 | Web app: trips linked to your account | F19 | T33, T34 | done |
 | T36 | Helm chart: protect the identity headers | F19, F20 | T27, T32 | done |
-| T37 | Keep vehicles in your account | F7, F19 | T33, T35 | todo |
-| T37 | Show routing coverage on the map | F20 | T31 | todo |
-| T38 | Account page | F19 | T34, T35 | todo |
+| T37 | Show routing coverage on the map | F20 | T31 | in progress |
+| T38 | Account page | F19 | T34, T35 | in progress |
 | T39 | Sign in with Google or a passkey, and merge duplicate accounts | F19, F20 | T38, T40 | todo |
-| T40 | Turn accounts on in production | F19, F20 | T28, T35, T36 | todo |
+| T40 | Turn accounts on in production | F19, F20 | T28, T35, T36 | in progress |
+| T41 | Keep vehicles in your account | F7, F19 | T33, T35 | todo |
+| T42 | Trips save to your account and load on every visit | F19 | T35, T38 | todo |

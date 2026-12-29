@@ -1,0 +1,139 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "andorra",
+        "parent": "europe",
+        "name": "Andorra",
+        "urls": { "pbf": "https://download.geofabrik.de/europe/andorra/andorra-latest.osm.pbf" }
+      },
+      "geometry": {
+        "type": "MultiPolygon",
+        "coordinates": [
+          [
+            [
+              [1.516233, 42.4276],
+              [1.458482, 42.5052],
+              [1.425075, 42.55933],
+              [1.473946, 42.61324],
+              [1.569551, 42.64955],
+              [1.714938, 42.61601],
+              [1.740776, 42.55528],
+              [1.65738, 42.46718],
+              [1.559832, 42.45295],
+              [1.516233, 42.4276]
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "central-america",
+        "name": "Central America",
+        "urls": {
+          "pbf": "https://download.geofabrik.de/central-america/central-america-latest.osm.pbf"
+        }
+      },
+      "geometry": {
+        "type": "MultiPolygon",
+        "coordinates": [
+          [
+            [
+              [-87.633134, 18.209785],
+              [-61.689092, 9.958074],
+              [-77.38116, 8.46813],
+              [-99.82733, 9.313548],
+              [-92.186966, 14.827992],
+              [-90.461426, 16.075837],
+              [-91.075974, 16.895888],
+              [-88.773651, 18.03277],
+              [-87.909851, 18.158086],
+              [-87.633134, 18.209785]
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "north-america",
+        "name": "North America",
+        "urls": {
+          "pbf": "https://download.geofabrik.de/north-america/north-america-latest.osm.pbf"
+        }
+      },
+      "geometry": {
+        "type": "MultiPolygon",
+        "coordinates": [
+          [
+            [
+              [-114.551021, 8.243424],
+              [-92.155895, 14.770235],
+              [-91.73003, 16.072624],
+              [-91.26217, 17.18693],
+              [-88.98711, 17.94322],
+              [-88.66034, 18.13192],
+              [-88.38969, 18.48],
+              [-82.89581, 23.95012],
+              [-114.551021, 8.243424],
+              [-114.551021, 8.243424]
+            ]
+          ],
+          [
+            [
+              [180.0, 56.309896],
+              [180.0, 50.021873],
+              [170.903298, 50.021873],
+              [170.991189, 54.393365],
+              [180.0, 56.309896],
+              [180.0, 56.309896]
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "us",
+        "parent": "north-america",
+        "name": "United States of America",
+        "urls": { "pbf": "https://download.geofabrik.de/north-america/us/us-latest.osm.pbf" }
+      },
+      "geometry": {
+        "type": "MultiPolygon",
+        "coordinates": [
+          [
+            [
+              [-180.0, 60.09775],
+              [-92.51618, 48.59744],
+              [-83.05735, 41.86716],
+              [-74.78511, 45.0327],
+              [-70.12673, 46.39077],
+              [-79.97974, 24.65233],
+              [-99.10011, 26.47949],
+              [-103.1254, 28.94289],
+              [-114.7576, 32.66248],
+              [-180.0, 60.09775]
+            ]
+          ],
+          [
+            [
+              [180.0, 50.02187],
+              [170.9033, 50.02187],
+              [170.9912, 54.39337],
+              [180.0, 56.3099],
+              [180.0, 50.02187],
+              [180.0, 50.02187]
+            ]
+          ]
+        ]
+      }
+    }
+  ]
+}

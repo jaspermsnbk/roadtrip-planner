@@ -94,7 +94,7 @@ One document per trip (IndexedDB `roadtrip:trip:<id>`) and one index of summarie
 
 `app/features/coediting` (lazy code only). `CoEditing` starts a `SyncSession` for the open trip when this browser holds a key for it; the session exchanges Yjs updates with the server's room over HTTP and applies the answers to `TripStore.doc`, which saves and publishes them. `shared-doc.ts` (`checkSharedDoc`) and `protocol.ts` are also imported by the server, so they, `trip-doc.ts` and `order-key.ts` must stay free of Angular and the DOM. A change to the document layout must be allowed in `checkSharedDoc` and `inspectUpdates`, or the server refuses it.
 
-- Bytes from elsewhere go through `newPartOf` (when there is a document to add them to) and then `inspectUpdates`, and only what they return and accept is applied. The server also rehearses the apply in a worker with a time limit (`merge-guard.ts`).
+- Bytes from elsewhere go through `newPartOf` (when there is a document to add them to) and then `inspectUpdates`, and only what they return and accept is applied. An update that would wait for missing changes is refused there too (`IncompleteUpdateError`). The server also rehearses the apply in a worker with a time limit (`merge-guard.ts`), and reads, tries and saves a room in one turn of that guard: any new write to a room's state must be made in a turn.
 - `inspectUpdates` runs before any `Y.applyUpdate` of such bytes. Applying cannot be interrupted and can take quadratic time, so it refuses whatever a trip does not use (lists, text, other root types) and bounds editing sessions, history and concurrent writes (`UPDATE_LIMITS`). A document that needs a `Y.Array` or `Y.Text` needs a new bound there first.
 - Delete trips through `CoEditing.deleteTrip`, not `TripStore`, so that a shared trip's room is ended or stays listed.
 
@@ -185,6 +185,8 @@ MapLibre's stylesheet is not in the initial styles: it is built as `maplibre.css
 `projects/server` (Hono, `node:sqlite`) holds the share service, co-editing sync, the public API and the provider proxy, and reuses core for validation, routing, scheduling and costs. It is bundled by esbuild into one file. The proxy forwards only the requests core's adapters make: a change to what an adapter sends must be allowed in `proxy.ts` too. The app's side is `features/share/share-server.ts`.
 
 ## Runtime configuration
+
+`coverageUrl` (empty by default) is the outline of the routed area: `map/coverage.ts` loads it and `features/planner/coverage-map-layers.ts` draws it; `deploy/maps/build-maps.sh` writes the file.
 
 `public/config.json` is read at startup; edit the deployed copy, no rebuild. Keys and defaults are in `app/config/runtime-config.ts`. Invalid values, or a file that does not load within 5 seconds, fall back to the defaults. Relative URLs resolve against the app's base URL. Service URLs are base URLs with no trailing slash (one is stripped on load), so adapters append `/path`. The service worker fetches it from the network first: see "Installing and updates".
 

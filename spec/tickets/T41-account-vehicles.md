@@ -1,4 +1,4 @@
-# T37 Keep vehicles in your account
+# T41 Keep vehicles in your account
 Let a signed-in user keep their vehicles on the server and use them on another device. Today they stay in one browser's `localStorage` (`roadtrip:vehicles`).
 - Local-first stays: vehicles work without an account, and nothing is uploaded until the user chooses to save it.
 - Server: per-user vehicle routes beside account trips, with the same identity, origin and `X-Roadtrip-User` checks. Validate with core's `parseVehicle`, detect stale revisions, and count vehicles against the storage limits.
