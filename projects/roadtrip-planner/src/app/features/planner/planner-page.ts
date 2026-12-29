@@ -30,10 +30,12 @@ import { TripMap } from './trip-map';
   host: { class: 'flex h-full flex-col md:flex-row' },
   template: `
     <h1 class="sr-only">Trip planner</h1>
-    <!-- cdkScrollable: dragging a stop to an edge scrolls a long list. -->
+    <!-- cdkScrollable: dragging a stop to an edge scrolls a long list. The panel is "relative"
+         because sr-only text is absolutely positioned: without a positioned ancestor it sits at
+         its place in the panel's full length and makes the whole page scroll. -->
     <div
       cdkScrollable
-      class="border-surface min-h-0 flex-1 overflow-y-auto md:w-96 md:flex-none md:border-r"
+      class="border-surface relative min-h-0 flex-1 overflow-y-auto md:w-96 md:flex-none md:border-r"
       role="region"
       aria-label="Trip details"
       tabindex="0"

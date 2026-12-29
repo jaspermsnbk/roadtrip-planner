@@ -62,7 +62,8 @@ import { UpdatePrompt } from './pwa/update-prompt';
     </header>
     <app-account-bar class="print:hidden" />
     <app-update-prompt class="print:hidden" />
-    <main #main id="main" tabindex="-1" class="min-h-0 flex-1 overflow-y-auto">
+    <!-- Positioned, so that sr-only text cannot make the page scroll: see the planner's panel. -->
+    <main #main id="main" tabindex="-1" class="relative min-h-0 flex-1 overflow-y-auto">
       <router-outlet />
     </main>
   `,
