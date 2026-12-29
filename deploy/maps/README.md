@@ -56,7 +56,8 @@ Photon and the basemap are set separately, in the chart's
 One build of all of North America (a local 19.6 GB `.osm.pbf`, Valhalla 3.9.3), on 2026-12-28:
 
 - Machine: x86_64, 20 threads, 30 GiB of RAM; `BUILD_THREADS=8`, `BUILD_MEMORY=20g`.
-- Time: 1 h 18 min, without any download or merge.
+- Time: 1 h 18 min for one local extract, so no map download or merge (Valhalla still fetched its
+  timezone polygons and default speeds).
 - Result: 25.2 GB in `MAPS_DIR/current`, of which `valhalla_tiles.tar` is 25.1 GB. An update holds
   two copies in the volume, about 50 GB.
 - Memory: it finished within the cap (Docker also lets a capped container swap). The peak was not
