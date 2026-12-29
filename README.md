@@ -20,7 +20,7 @@ Tests use fakes and recorded answers, never live services.
 
 ## Self-hosting
 
-The app is a static single-page app. The simplest deployment is any web server over the output of `pnpm build` (`dist/roadtrip-planner/browser`), with `config.json` and the map style edited to point at services you may use. [`deploy/compose.yaml`](deploy/compose.yaml) runs everything on one machine instead.
+The app is a static single-page app. The simplest deployment is any web server over the output of `pnpm build` (`dist/roadtrip-planner/browser`), with `config.json` and the map style edited to point at services you may use. The licenses of the bundled libraries are written to `dist/roadtrip-planner/3rdpartylicenses.txt`, one level above that folder: publish that file with the app (the web image serves it at `/3rdpartylicenses.txt`). [`deploy/compose.yaml`](deploy/compose.yaml) runs everything on one machine instead.
 
 **How far this was tested:** `pnpm build` and `pnpm build:server`, `docker compose config`, and the nginx configuration (with nginx 1.28 on the host, not the 1.30 image) in front of the built app, the server (with a stand-in for routing and search) and `pmtiles serve` with a small Andorra extract, where the map drew; and Photon 1.3.0 with its start script and the Andorra database, on Java 21 on the host. **No image was built and no container was started**, so the Dockerfiles, the compose stack and Valhalla have not been run.
 
@@ -36,6 +36,8 @@ Places along the route are **not** self-hosted: the server forwards those search
 
 ### Start it
 
+You need Docker with Compose v2 (the `docker compose` command, not the old `docker-compose`) and BuildKit, which Docker's current builder is: the Dockerfiles use features the legacy builder lacks.
+
 The defaults cover Andorra, which is small enough to try things out. The map opens over the United States, so zoom to your region, or search for a place in it.
 
 1. Make the basemap. Pick a current daily build at [maps.protomaps.com/builds](https://maps.protomaps.com/builds/) (old ones are removed) and cut out your region; `--bbox` is west, south, east, north.
@@ -49,15 +51,24 @@ The defaults cover Andorra, which is small enough to try things out. The map ope
 
 2. Optionally, `cp deploy/.env.example deploy/.env` and edit it.
 3. `docker compose -f deploy/compose.yaml up -d --build`
-4. Open <http://localhost:8080>. Routing and search answer only once Valhalla has built its tiles and Photon has unpacked its database; watch `docker compose -f deploy/compose.yaml logs -f`.
+4. Open <http://localhost:8080>. Routing and search answer only once Valhalla has built its tiles and Photon has unpacked its database; watch `docker compose -f deploy/compose.yaml logs -f`. Photon gives up after three failed restarts, so that a broken download is not repeated for ever: fix the cause, then run the `up` command again.
 
 ### Another region
 
-- `VALHALLA_TILE_URLS`: one or more `.osm.pbf` extracts, for example from [Geofabrik](https://download.geofabrik.de/).
+- `VALHALLA_TILE_URLS`: an `.osm.pbf` extract, for example from [Geofabrik](https://download.geofabrik.de/). Prefer one that covers your whole area (see below).
 - `PHOTON_DB_URL`: a `photon-db-*-1.0-latest.tar.bz2` file for your country or continent from [GraphHopper's downloads](https://download1.graphhopper.com/public/).
 - The basemap: run the `extract` command again with another `--bbox`.
 
-Valhalla and Photon fetch their data only when their volume is empty. To change region or refresh the data, run `docker compose -f deploy/compose.yaml down`, then `docker volume rm roadtrip_valhalla-data roadtrip_photon-data`, and start again. Leave `roadtrip_server-data` alone: it holds the stored trips.
+For routing, prefer one merged extract to a list of several. If no single download covers your area, merge the files with [`osmium merge`](https://docs.osmcode.org/osmium/latest/osmium-merge.html), set `VALHALLA_TILE_URLS=` (empty) in `deploy/.env`, and put the result in the empty Valhalla volume before starting:
+
+```bash
+osmium merge first.osm.pbf second.osm.pbf -o region.osm.pbf
+docker compose -f deploy/compose.yaml run --rm --no-deps \
+  -v "$PWD/region.osm.pbf:/region.osm.pbf:ro" --entrypoint cp \
+  valhalla /region.osm.pbf /custom_files/
+```
+
+Valhalla and Photon fetch their data only when their volume is empty. To change region or refresh the data, run `docker compose -f deploy/compose.yaml down`, then `docker volume rm roadtrip_valhalla-data roadtrip_photon-data`, and start again (with a merged extract, copy it in again first). Leave `roadtrip_server-data` alone: it holds the stored trips.
 
 Large regions need a lot of disk, memory and build time. For the whole planet, Photon's [README](https://github.com/komoot/photon#requirements) gives about 95 GB of disk and recommends 64 GB of memory, and the Protomaps basemap is over 100 GB.
 
@@ -65,7 +76,7 @@ Large regions need a lot of disk, memory and build time. For the whole planet, P
 
 - The stack listens on `127.0.0.1` only. Read [Exposing it](projects/server/README.md#exposing-it) before changing `WEB_BIND`: there is no built-in sign-in, and stored trips never expire.
 - Put a reverse proxy with HTTPS in front, and set `PUBLIC_URL` to the address people use (no trailing slash; the app must be at the root of its host). Browsers install a web app only over HTTPS or on localhost.
-- Behind such a second proxy the server sees all visitors as one client for its rate limits. Raise the `RATE_LIMIT_*` settings in `compose.yaml`, or have nginx take the client address from your proxy ([`real_ip`](https://nginx.org/en/docs/http/ngx_http_realip_module.html)).
+- Behind such a second proxy the server sees all visitors as one client for its rate limits. Raise the `RATE_LIMIT_*` settings in `deploy/.env` (they reach the server through `compose.yaml`), or have nginx take the client address from your proxy ([`real_ip`](https://nginx.org/en/docs/http/ngx_http_realip_module.html)) in `deploy/nginx.conf.template`. That file is built into the image, so apply edits with `docker compose -f deploy/compose.yaml up -d --build`.
 - To change the app's service addresses, edit `deploy/config.json` or `deploy/map-style.json` and restart `web`.
 
 ### Cache headers
